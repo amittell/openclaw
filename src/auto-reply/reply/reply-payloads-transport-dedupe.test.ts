@@ -146,7 +146,8 @@ describe("reply dedupe uses the plugin's delivery destination", () => {
 
   it.each([
     { sent: ["Deployment finished."], reply: "Deployment finished.", delivered: false },
-    { sent: ["Deployment finished"], reply: "Deployment finished!!!", delivered: false },
+    // #208260: only an exact repeat of a same-route send is suppressed; a paraphrase is delivered.
+    { sent: ["Deployment finished"], reply: "Deployment finished!!!", delivered: true },
     {
       sent: ["Deployment finished."],
       reply: "Deployment finished. Actually it failed.",
@@ -165,7 +166,7 @@ describe("reply dedupe uses the plugin's delivery destination", () => {
     {
       sent: ["Deployment finished.", "Tests passed."],
       reply: "Deployment finished. Tests passed.",
-      delivered: false,
+      delivered: true,
     },
   ])(
     "reply $reply after same-route sends of $sent: delivered=$delivered",
