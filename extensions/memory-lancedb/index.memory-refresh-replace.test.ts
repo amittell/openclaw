@@ -10,6 +10,12 @@ import {
 } from "./index.test-support.js";
 import { installTmpDirHarness } from "./test-helpers.js";
 
+// MemoryDB writes one explicit-schema Arrow table per add, not a row array.
+function addedRow(tableAdd: ReturnType<typeof vi.fn>, call: number): Record<string, unknown> {
+  const table = tableAdd.mock.calls[call]?.[0] as import("apache-arrow").Table | undefined;
+  return table?.get(0)?.toJSON() ?? {};
+}
+
 describe("memory plugin e2e", () => {
   const { getDbPath, getTmpDir } = installTmpDirHarness({ prefix: "openclaw-memory-test-" });
 
@@ -116,10 +122,7 @@ describe("memory plugin e2e", () => {
 
       // Verify add was called for new entry
       expect(tableAdd).toHaveBeenCalledTimes(1);
-      const addCall = (tableAdd.mock.calls as unknown[][][])[0]?.[0]?.[0] as Record<
-        string,
-        unknown
-      >;
+      const addCall = addedRow(tableAdd, 0);
       expect(addCall.text).toBe("Updated memory text with new information");
       expect(addCall.importance).toBe(0.9);
 
@@ -336,10 +339,7 @@ describe("memory plugin e2e", () => {
       expect(tableAdd).toHaveBeenCalledTimes(2);
 
       // Second add call should restore original content with original ID
-      const rollbackAddCall = (tableAdd.mock.calls as unknown[][][])[1]?.[0]?.[0] as Record<
-        string,
-        unknown
-      >;
+      const rollbackAddCall = addedRow(tableAdd, 1);
       expect(rollbackAddCall.text).toBe(existingEntry.text);
       expect(rollbackAddCall.importance).toBe(existingEntry.importance);
       expect(rollbackAddCall.category).toBe(existingEntry.category);
@@ -529,10 +529,7 @@ describe("memory plugin e2e", () => {
       expect(result.details.operation).toBe("replaced");
 
       // The new entry must carry over the original category and importance.
-      const addCall = (tableAdd.mock.calls as unknown[][][])[0]?.[0]?.[0] as Record<
-        string,
-        unknown
-      >;
+      const addCall = addedRow(tableAdd, 0);
       expect(addCall.text).toBe("Updated text only - no category or importance supplied");
       expect(addCall.category).toBe("decision"); // inherited from existingEntry
       expect(addCall.importance).toBe(0.9); // inherited from existingEntry
@@ -751,10 +748,7 @@ describe("memory plugin e2e", () => {
 
       // The new row inserted into the table must carry the same id.
       expect(tableAdd).toHaveBeenCalledTimes(1);
-      const addCall = (tableAdd.mock.calls as unknown[][][])[0]?.[0]?.[0] as Record<
-        string,
-        unknown
-      >;
+      const addCall = addedRow(tableAdd, 0);
       expect(addCall.id).toBe(existingId);
       expect(addCall.text).toBe("Updated memory text with new information");
     } finally {

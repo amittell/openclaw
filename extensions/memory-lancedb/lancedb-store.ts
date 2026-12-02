@@ -276,30 +276,7 @@ export class MemoryDB {
         ...this.storedVisibility(visibility),
       };
       const storedEntry: StoredMemoryRow = { ...fullEntry, agentId };
-      // The write shape is already known; avoid LanceDB's row inference and Arrow's
-      // generated null-sentinel predicates. Keep the existing nullable table schema.
-      const schema = createMemoryTableSchema(this.vectorDim);
-      const columns: Record<string, Arrow.Data> = {};
-      for (const field of schema.fields) {
-        // SAFETY: createMemoryTableSchema enumerates exactly the StoredMemoryRow keys.
-        const value = storedEntry[field.name as keyof StoredMemoryRow];
-        const builder = makeBuilder({ type: field.type });
-        if (value == null) {
-          builder.setValid(0, false);
-        } else {
-          builder.append(value);
-          if (field.name === "vector") {
-            // Native float builders would otherwise coerce null elements to zero.
-            for (let index = 0; index < Math.min(entry.vector.length, this.vectorDim); index++) {
-              if (entry.vector[index] === null) {
-                builder.children[0]!.setValid(index, false);
-              }
-            }
-          }
-        }
-        columns[field.name] = builder.finish().toVector().data[0]!;
-      }
-      await table.add(new Table(schema, columns));
+      await table.add(this.memoryRowTable(storedEntry));
       return fullEntry;
     });
   }
@@ -441,9 +418,36 @@ export class MemoryDB {
   async storeRaw(agentId: string, entry: MemoryEntry): Promise<MemoryEntry> {
     const { visibility, ...fields } = entry;
     await this.useTable((table) =>
-      table.add([{ ...fields, ...this.storedVisibility(visibility), agentId }]),
+      table.add(this.memoryRowTable({ ...fields, ...this.storedVisibility(visibility), agentId })),
     );
     return entry;
+  }
+
+  // The write shape is already known; avoid LanceDB's row inference and Arrow's
+  // generated null-sentinel predicates. Keep the existing nullable table schema.
+  private memoryRowTable(row: StoredMemoryRow): Arrow.Table {
+    const schema = createMemoryTableSchema(this.vectorDim);
+    const columns: Record<string, Arrow.Data> = {};
+    for (const field of schema.fields) {
+      // SAFETY: createMemoryTableSchema enumerates exactly the StoredMemoryRow keys.
+      const value = row[field.name as keyof StoredMemoryRow];
+      const builder = makeBuilder({ type: field.type });
+      if (value == null) {
+        builder.setValid(0, false);
+      } else {
+        builder.append(value);
+        if (field.name === "vector") {
+          // Native float builders would otherwise coerce null elements to zero.
+          for (let index = 0; index < Math.min(row.vector.length, this.vectorDim); index++) {
+            if (row.vector[index] === null) {
+              builder.children[0]!.setValid(index, false);
+            }
+          }
+        }
+      }
+      columns[field.name] = builder.finish().toVector().data[0]!;
+    }
+    return new Table(schema, columns);
   }
 
   /** Tags rows by id for an operator; returns how many rows were updated. */
