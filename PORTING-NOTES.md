@@ -5986,3 +5986,148 @@ release-line commits (`8de821bd9ec8`, `4da6be4cebaa`). All 11 files it touches e
   6 of 6 pass (85 tests, 39 s).
 
 Not done: the full suite, and any deploy (Alex, #713: no deploy without his approval).
+
+## 12.1: the carry moves to the v2026.12.1 tag (2026-12-02)
+
+Upstream v2026.12.1 (`6a27c358fd6c`) starts a new release line cut from `main`; it is not a descendant of
+v2026.11.12. It is 3,466 commits ahead of 11.12 and 1,317 behind, merge base `48cd549b1c48` (11-16). Alex, room #739:
+"Start 12.1 carry on M4", qualified on the M4 as before, with no deploy until he says go. No stable tag newer than
+v2026.12.1 existed at 11:57 AM EST or at 2:21 PM EST; v2026.11.13 (tagged 11-30) is on the 11.x line, before 12.1.
+
+**The merge** (`4dfd941be6c4`, first parent the 11.12 carry `270da4c16e17`, second the tag). 210 files changed on both
+sides and 43 conflicted. rh-bot's local `f28e59788dac` (fix/yield-exec-continuation) and its docs commit
+`86613ee12ba6` are not carried: they duplicate upstream #203554, which 12.1 contains (#210486 is closed).
+
+Dropped as now upstream (the merge takes the tag's files; the fork's net delta in each was only the carried PR):
+
+| Carried as                              | Upstream in 12.1 | What                                                                                                        |
+| --------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `906a4d8b7a31` port of #178677          | `81c9c3b2dac`    | cron creator-channel reauthorization                                                                        |
+| `7755b026c495` port of #191649          | `ddde862df2b`    | prompt-cache provider prefix observability                                                                  |
+| `ec06c3a5efab` pick of #199365          | `f06e5cda8f7`    | gateway-executed CLI send transcript writes; the pick-time SAFETY comment in `send.ts` goes too             |
+| `ef720f212f03` recall authority recheck | `b66dc6fa3a2`    | superseded: 12.1 hides revoked conversations from recall; the fork's delta equalled the pick in all 4 files |
+
+Also checked and not fork debt: #151921 (`07c5ac29475`) was already on both lines; #195612 was already on the
+11.12 line; the #200854 port and its revert net to zero. Kept, because 12.1 lacks them: Kit's #206376 picks
+(`57c370421653`, `2b2cf7eabc6b`), #196362 (`d3eedeb99f56`), #198452 (`d1cb53791da7`), `5b87cf6d31c8` (7 lines in
+`vitest.database-worker-core-paths.mjs`), the fork's SQLite primary-descriptor fallback (12.1 still throws "SQLite
+descriptor custody changed during admission"), and every open PR of Alex's the carry holds (#190472 branch-native,
+#190572, #192999, #196115, #185388 and the rest); none is in 12.1.
+
+#191857 is refreshed, not dropped: the carry held an older revision, and its 12.1-era head `762905e46bfc` (main base
+`6deafbdf9dc`, which contains #204260) is applied with `git merge-file` of the PR head's delta onto each 12.1 file.
+
+Semantic conflicts and how each was resolved:
+
+- #204260 / #204178: child completions settle into history and their dispositions are dropped. The #191857 kernel
+  lines (`recordPrivateConsumption` in the history-settled path and in the requester batch) go onto 12.1's body as
+  the PR head has them. The fork's line-cap split `subagent-registry-lifecycle-private-consumption.test-support.ts`
+  is deleted; its "settles completionTarget=%s visibleFinal=%s as %s" case is inline again.
+- #197807 pages `sessions_history`. The fork's `compactionId` span read rides 12.1's paged loop and its payload
+  keeps `shadowedCount` / `returnedCount`; the server already refuses `compactionId` with a cursor
+  (`resolveChatHistorySelectorError`). The tool description is 12.1's terse text plus the fork's one sentence.
+- #202789 unifies SQLite admission. The fork's primary-descriptor fallback stays on the unified block.
+- #198916 folded `message-tool-terminal.loop.test.ts`; the fork's `beforeEach` reset goes with it.
+- 12.1 removed `assertProviderLoginAuthority`; the fork's line-cap extraction
+  `chat-send-provider-login-authority.ts` is deleted, and `markCronJobActive` lost `isMessageActionAuthorityCurrent`.
+- #208260 cut final-reply dedupe to exact text and deleted `isMessagingToolDuplicateNormalized`. The fork's
+  duplicate-send guard (`message-tool-execution.send-guards.ts`) imported it, and the merge failed in every `tsgo`
+  lane and at import time. The guard keeps the 11.12 near-duplicate rule, copied into its own module unchanged
+  (`hasTextBeyondSentTexts` is byte-identical to 11.12's). A suppressed send is reported to the model as already
+  delivered, so #208260's reason (a final reply lost to the ratio) does not apply to it.
+- #203920 deleted `captureGatewayToolCallerAssertion`. The fork's non-owner `assign_owner` tree rule called it so a
+  retired caller would report its own authority error; 12.1 checks authority once at admission, so the call is
+  dropped and a lineage lookup failure is reported as itself.
+- #200533 gave `finish()` an end cause and the receipt `release` / `relinquish`. The fork's answered-turn replay
+  receipt gains both as no-ops (it holds no custody, as 12.1's `consumedPendingInputReceipt`); its four tests call
+  `finish("interrupted", "failed")`, the mapping upstream used for its own tests.
+- 12.1's #202104 postgres compaction test builds a `work` without the fork's required `checkpoint`; it now passes
+  `{ entryId: "compaction", shadowedEntryCount: 20 }` (rows 1-20 are summarized). The test skips without a
+  PostgreSQL connection.
+- The owner-only stub test's `createOpenClawTools` mocks take #206821's rest-tuple signature.
+- Smaller hand resolutions: `session-store.ts` (fork `isFromFallback` + 12.1 `visibleActivityAt`), `bash-tools.exec-run.ts`
+  (fork `notifyRequester` + 12.1 `timeoutSec` / `deadlineSource`), `session-accessor.pending-inputs.ts` (fork
+  `requestHash` on 12.1's consumed and owner receipts), `session-event-target.ts` (12.1 header and
+  `retainScheduledOrigin` + fork `requester`), `tool-resolution.ts`, `gateway-cli/run.ts` and four import-only
+  unions, `memory-lancedb/doctor-contract-api.ts` (the fork's row-deletion migration takes 12.1's `custody: true`
+  on migrate only), `plugin-sdk-surface-report.mts` (12.1 budgets + the fork's #158145 +3: 3926 and 2261), and the
+  fork-transport test's summary (12.1's preamble + the fork's checkpoint line).
+
+Two clean-merge artifacts were caught by a scan for lines the merge holds more often than either side: a duplicated
+destructured key in `cron/job-read-view.ts` and a duplicated paragraph in `docs/install/updating.md`; both take the
+tag's file. No test title is duplicated beyond either side (238 test files scanned). Of the 208 files both sides
+changed, every line the fork removed that 12.1 also changed is either in a file that takes the tag's version or was
+carried by hand (`chat-history-handler.response-page.ts` now takes 12.1's `messageModelIndex`).
+
+Regenerated on the M4: `config-baseline.counts.json` / `.sha256` and the three codex-runtime prompt snapshots.
+
+**Carried on top** (Alex, room #741): `9822a8b45a01`, upstream #210920 at `38cafe44fac5` (open; "fix(telegram):
+deliver approval prompts when the gateway's public origin is localhost"). It leaves the "Review in OpenClaw" URL
+button out of a system-agent approval prompt when `gateway.publicOrigin` is loopback, which Telegram rejects ("Wrong
+HTTP URL") and which failed the whole send. Both files it touches are identical in its base `f7694c3d17f`, the tag
+and the carry, so it applies unchanged.
+
+**Line caps.** 12.1 left six files the carry touches at or near their caps (700 production, 1,000 tests), and the
+carry put them over. Each is a separate pure-motion commit, as in 11.10, with no case dropped:
+
+| Commit         | File (carry count / cap)                                  | Moved to                                                                                       |
+| -------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `0e5ba9b861a7` | `src/gateway/tool-resolution.ts` (701 / 700)              | `directInvocationBaseTools` in `tool-resolution-direct-invocation.ts`                          |
+| `d27aadc3e227` | `src/config/sessions/types.ts` (702 / 700)                | `SessionEntryTurnMarkers` in `session-entry-turn-markers.types.ts`                             |
+| `740773afeaa6` | `src/agents/tools/sessions-tool.ts` (702 / 700)           | `assertNonOwnerAssignmentInTree` in `sessions-owner-assignment.ts`                             |
+| `525cf6edd53c` | `session-accessor.pending-inputs.ts` (712 / 700)          | `answeredReplay`, `consumedReceiptWithHash` in `session-accessor.pending-input-replay.ts`      |
+| `6b5728d4141b` | `attempt-session-runtime-prepare.test.ts` (1,006 / 1,000) | the ownership-order case, into `attempt-session-runtime-prepare.session-hooks.test-support.ts` |
+| `6a63b0ccbffa` | `sessions-history-tool.test.ts` (1,066 / 1,000)           | the three span cases, into `sessions-history-tool.compaction-span.test-support.ts`             |
+
+**Fork tests and code aligned with 12.1** (each was red in the first related-test run at the merge, 8 tests in 4
+files; each passes after its commit):
+
+- `921d95fcfcce` (#197807): the two span cases asserted 11.12's counted `nextOffset` and a spliced page. They now
+  expect the reader's `nextOffset`, and the byte-cap case uses a reader that honors `limit`, so it proves the
+  smaller complete re-read.
+- `76bc655eee7a` (#208260): two carried #151921 rows in `reply-payloads-transport-dedupe.test.ts` expected a
+  punctuation-only tail and a joined pair of sends to suppress the final. Under exact-text dedupe both are
+  delivered, which #208260 records as accepted. The fork's send guard (above) is unaffected.
+- `a594082fbf90` (`9dc69b2b017`, 12.1 retired the patched apache-arrow): `MemoryDB.store` writes an explicit-schema
+  Arrow table, but the fork's `storeRaw` (the `memory_refresh` rollback) still passed a row array to LanceDB's row
+  inference. `storeRaw` now shares `store`'s table builder, and the three refresh tests read the row from the table.
+- `1e0f863a9d0b` (#207559's "detection leaves an explicit dbPath byte-identical"): the test expects every state
+  migration to report, and the fork's third detector (system-turn rows) found nothing in a table holding only an
+  envelope row. The fixture gains one system-turn row.
+
+**Qualification** on the M4 Pro, worktree `/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-u121` (Node
+26.12.1, pnpm 12.15.0, `TMPDIR=/Volumes/m4-store/alex/t121`), at `1e0f863a9d0b`, 18:38-19:15Z:
+
+- `pnpm build`: rc 0 in 95 s; `dist/build-info.json` names the head. 39 fork markers are in source and none is
+  missing from dist.
+- `check-changed --base v2026.12.1` (651 files changed against the tag): 38 lanes ok, 2 failed. The line-cap ratchet
+  and the format check now pass. The two failures:
+  - **Dead-export scan:** the carry has 24 entries, 16 production and 8 full-tree. All 24 match, by file and
+    name, the 11.12 carry's own qualification. Bare v2026.12.1 passes all three scans with 0 entries. They are
+    exports in fork code (for example `checkDuplicateSend`, `restoreOwnerOnlyToolShape`,
+    `resolveSessionTemperatureOverride`) that the carry has had since 11.12, so 12.1 did not add them.
+  - **Lint:** run with the same `run-oxlint` command, carry against bare v2026.12.1 in a control worktree at the
+    tag (`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-t121`).
+    - Extensions: 20 diagnostics on each side, identical.
+    - Core: 287 on the carry and 288 on the tag. 286 are identical. The tag's extra one is
+      `session-accessor.sqlite-bounded-context.test.ts` at 1,015 lines, which the carry does not hit.
+      `session-accessor.sqlite-history-query.ts` is over its cap on both sides: 708 lines on the carry and 719 on
+      the tag.
+    - So every lint red is inherited from 12.1. The carry adds none.
+- Related tests: 553 test files selected (206 changed directly, 347 siblings of changed source). The 34 Vitest
+  shards exit 0. The per-shard summaries sum to 555 files passed and 2 skipped, and 7,436 tests passed, 3 skipped,
+  0 failed. A file that runs in two shards is counted twice.
+
+The first run was on an unpublished first build of this merge and the pick, before the formatting, the moves and the
+alignments. It had 5 failed check-changed lanes: ratchet, format, dead export, and the two lint shards. It also had 8
+failed tests in 4 files, with 551 files passing. Run on their own after the fixes, the 13 test files the fixes touch
+passed, 196 tests.
+
+Not done, and one note:
+
+- The M4 was off the network for about 4 minutes (19:18-19:21Z: ARP incomplete at 192.168.210.200, while mac-mini,
+  kebab-builder and gpufarm answered). It was not a sleep or a reboot: uptime stayed 10 days, it was on AC, and the
+  control run finished with every step logged. Nothing needed re-running.
+- The full `pnpm test` suite; only the related set ran. No live Telegram proof of #210920. The #202104 postgres
+  compaction test skips without a PostgreSQL connection.
+- No deploy, and no restart on mac-mini or rh-bot.
