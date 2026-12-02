@@ -855,60 +855,6 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
     expect(restored.update?.content).toContain("## Tools\nread");
   });
 
-  it("prepares the session runtime in ownership-safe order and keeps prompt state live", async () => {
-    const fixture = createFixture();
-
-    const result = await fixture.prepare();
-
-    expect(mocks.restoreProjections).toHaveBeenCalledWith(
-      fixture.promptState.toolResults,
-      fixture.sessionManager[sessionManagerReadTranscriptBranch](),
-    );
-    expect(fixture.order.join(" ")).toBe(
-      "manager own-sessionManager own-ownsSessionManager prompt-state own-promptStateLease own-getUserTranscriptContexts " +
-        "agent-session own-session trust-handoff owned-boundary boundary settle-tracker arm-session-abort " +
-        "own-buildAbortSettlePromise own-yield context-guards own-removeToolResultContextGuard cache-trace " +
-        "payload-logger trajectory own-trajectoryRecorder transport",
-    );
-    expect(result.sessionPromptState).toBe(fixture.promptState);
-    expect(result.toolResultPromptProjectionState).toBe(fixture.promptState.toolResults);
-    expect(result.state).toEqual({
-      currentTurnImageFailureCount: 0,
-      prePromptMessageCount: 2,
-      promptCache: undefined,
-      systemPromptText: "runtime prompt",
-    });
-    expect(mocks.prepareSessionBoundary).toHaveBeenCalledWith(
-      expect.objectContaining({
-        abortSignal: fixture.input.runAbortSignal,
-        getUserTranscriptContexts: fixture.getUserTranscriptContexts,
-        preparedUserTurnMessage: { role: "user", content: "hello" },
-      }),
-    );
-    expect(fixture.externalAbortController.setActiveSessionAbort).toHaveBeenCalledWith(
-      fixture.abortActiveSession,
-    );
-    expect(fixture.resources.buildAbortSettlePromise).toBe(fixture.buildAbortSettlePromise);
-    expect(fixture.resources.getUserTranscriptContexts).toBe(fixture.getUserTranscriptContexts);
-    expect(fixture.onSessionYieldReady).toHaveBeenCalledWith({
-      abortActiveSession: fixture.abortActiveSession,
-      activeSession: fixture.activeSession,
-    });
-
-    result.state.prePromptMessageCount = 7;
-    result.state.promptCache = { cacheRead: 3 } as never;
-    result.state.systemPromptText = "updated prompt";
-    const guardInput = mocks.installContextGuards.mock.calls[0]?.[0];
-    expect(guardInput.getPrePromptMessageCount()).toBe(7);
-    expect(guardInput.getPromptCache()).toEqual({ cacheRead: 3 });
-    expect(guardInput.getPromptCacheRetention()).toBe("long");
-    expect(guardInput.getCompactionReplayEnabled()).toBe(true);
-    expect(guardInput.getSystemPrompt()).toBe("updated prompt");
-    guardInput.onCurrentTurnImageFailure(2);
-    guardInput.onCurrentTurnImageFailure(1);
-    expect(result.state.currentTurnImageFailureCount).toBe(2);
-  });
-
   it("publishes every cleanup owner before a later transport failure", async () => {
     const fixture = createFixture();
     mocks.prepareTransport.mockRejectedValueOnce(new Error("transport failed"));
@@ -1051,4 +997,4 @@ describe("trajectory preparation through the public runtime", () => {
   });
 });
 
-registerPreparedSessionHookTests(createFixture);
+registerPreparedSessionHookTests(createFixture, mocks);
