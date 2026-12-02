@@ -67,7 +67,8 @@ export function registerCompactionSpanHistoryTests(
       shadowedCount: 5,
       returnedCount: 2,
       offset: 0,
-      nextOffset: 2,
+      // #197807: the next window starts at the reader's nextOffset, not at a count of display rows.
+      nextOffset: 3,
       hasMore: true,
       totalMessages: 5,
     });
@@ -75,35 +76,47 @@ export function registerCompactionSpanHistoryTests(
     expect(Value.Check(tool.outputSchema!, details)).toBe(true);
   });
 
-  it("reports the span rows the byte cap dropped and keeps paging past them", async () => {
+  it("re-reads a smaller span window at the byte cap and pages from the reader's offset", async () => {
     const span = Array.from({ length: 30 }, (_, index) => ({
       role: "assistant",
       content: `shadowed-${index + 1} ${"x".repeat(10_000)}`,
       __openclaw: { seq: index + 1 },
     }));
-    const { tool } = historyFixture({
-      messages: span,
-      offset: 0,
-      nextOffset: 30,
-      hasMore: false,
-      totalMessages: 30,
+    // The reader honors `limit` with the newest rows of the span, as chat.history does.
+    const { tool, requests } = historyFixture((request) => {
+      const limit = (request.params as { limit?: number }).limit ?? span.length;
+      const messages = span.slice(-limit);
+      return {
+        messages,
+        offset: 0,
+        nextOffset: messages.length,
+        hasMore: messages.length < span.length,
+        totalMessages: span.length,
+      };
     });
 
     const details = readHistoryDetails(
       await tool.execute("span-cap", { sessionKey: "main", compactionId: "checkpoint-1" }),
     );
     const returned = details.messages as unknown[];
-    const oldestReturnedSeq = readMessageSeq(returned[0]);
+    const reads = requests
+      .filter((request) => request.method === "chat.history")
+      .map((request) => request.params as { compactionId?: string; limit?: number });
 
+    // #197807: the byte cap asks the reader for a smaller complete window instead of splicing.
+    expect(reads.length).toBeGreaterThan(1);
+    expect(reads.every((params) => params.compactionId === "checkpoint-1")).toBe(true);
+    expect(reads.at(-1)?.limit).toBe(returned.length);
     expect(returned.length).toBeGreaterThan(0);
     expect(returned.length).toBeLessThan(span.length);
+    expect(readMessageSeq(returned.at(-1))).toBe(span.length);
     expect(details).toMatchObject({
       shadowedCount: 30,
       returnedCount: returned.length,
       truncated: true,
       droppedMessages: true,
       hasMore: true,
-      nextOffset: 30 - oldestReturnedSeq! + 1,
+      nextOffset: returned.length,
     });
   });
 
