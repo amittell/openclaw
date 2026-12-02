@@ -12,6 +12,10 @@ import { readSessionEntryReadOnlyInWorker } from "./session-entry-read-runtime.j
 import type { PendingInputSnapshot } from "./session-pending-input-operations.types.js";
 import type { SessionPendingInputReceipt } from "./session-pending-input-receipt.types.js";
 import type { PendingInputScope } from "./session-pending-input-store.js";
+import {
+  consumedPendingInputReceipt,
+  parseSessionPendingInputMessage,
+} from "./session-pending-input-value.js";
 import type { SessionEntry } from "./types.js";
 
 /** Bounded window for the answered-turn marker; mirrors the heartbeat duplicate guard. */
@@ -175,22 +179,25 @@ async function classifyCommittedPendingInputReplay(params: {
  * Applies the answered-turn replay rule where pending-input staging matched a committed row
  * (stagePreparedPendingInput in ./session-accessor.pending-inputs.ts): "admit" re-runs the turn,
  * undefined means the session row rotated after the stage snapshot (the caller's admission is
- * no longer current), and an answered turn returns its terminal consumed receipt.
+ * no longer current), and an answered turn returns its terminal consumed receipt. Private
+ * completion retries (trackCompletion) are always admitted.
  */
-export async function resolveCommittedPendingInputReplay(params: {
-  scope: PendingInputScope;
-  store: { sessionKey: string; assertCurrent: () => void };
-  options: { assertCurrent: () => void };
-  idempotencyKey: string;
-  requestHash: string;
-  committed: NonNullable<PendingInputSnapshot["committed"]>;
-}): Promise<SessionPendingInputReceipt | "admit" | undefined> {
-  const { store, options, requestHash, committed } = params;
+export async function answeredReplay(
+  scope: PendingInputScope,
+  store: { sessionKey: string; assertCurrent: () => void },
+  options: { assertCurrent: () => void; trackCompletion?: boolean },
+  identity: { idempotencyKey: string },
+  requestHash: string,
+  committed: NonNullable<PendingInputSnapshot["committed"]>,
+): Promise<SessionPendingInputReceipt | "admit" | undefined> {
+  if (options.trackCompletion) {
+    return "admit";
+  }
   const replay = await classifyCommittedPendingInputReplay({
-    scope: params.scope,
+    scope,
     sessionKey: store.sessionKey,
     assertCurrent: store.assertCurrent,
-    idempotencyKey: params.idempotencyKey,
+    idempotencyKey: identity.idempotencyKey,
     requestHash,
     committedTimestamp: committed.message.timestamp,
   });
@@ -214,5 +221,21 @@ export async function resolveCommittedPendingInputReplay(params: {
     finish: () => {},
     release: () => {},
     relinquish: () => {},
+  };
+}
+
+/** A consumed row's receipt, carrying the stage-time request hash the answered-turn marker needs. */
+export function consumedReceiptWithHash(
+  inputId: string,
+  messageJson: string,
+  requestHash: string,
+): ReturnType<typeof consumedPendingInputReceipt> & { requestHash: string } {
+  return {
+    ...consumedPendingInputReceipt(
+      inputId,
+      parseSessionPendingInputMessage(messageJson),
+      "Pending input has already been consumed",
+    ),
+    requestHash,
   };
 }

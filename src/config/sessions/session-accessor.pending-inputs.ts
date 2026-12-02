@@ -17,7 +17,10 @@ import { hasSqliteWorkerOutcomeUnknown } from "../../infra/sqlite-worker-contrac
 import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { rethrowIncognitoSessionError } from "../../state/incognito-session-error.js";
 import { runOpenClawAgentWriteAdmission } from "../../state/openclaw-agent-write-admission.js";
-import { resolveCommittedPendingInputReplay } from "./session-accessor.pending-input-replay.js";
+import {
+  answeredReplay,
+  consumedReceiptWithHash,
+} from "./session-accessor.pending-input-replay.js";
 import {
   preparePendingInputRequest,
   resolveCommittedPendingInputRequestHash,
@@ -409,14 +412,7 @@ async function stagePreparedPendingInput(
         throw new Error("Pending input idempotency key conflicts with the accepted input");
       }
       if (existing.consumed_event_id != null) {
-        return {
-          ...consumedPendingInputReceipt(
-            existing.input_id,
-            parseSessionPendingInputMessage(existing.message_json),
-            "Pending input has already been consumed",
-          ),
-          requestHash,
-        };
+        return consumedReceiptWithHash(existing.input_id, existing.message_json, requestHash);
       }
       assertUnowned();
       // A queued row alone does not authorize retry after failed terminal settlement.
@@ -585,17 +581,7 @@ async function stagePreparedPendingInput(
       }
       // The answered-turn replay rule (fork; session-accessor.pending-input-replay.ts). Upstream's
       // "already-delivered" check only finds the input in the transcript, not its answer.
-      // trackCompletion retries keep 9.5's contract and are always admitted.
-      const replay = options.trackCompletion
-        ? "admit"
-        : await resolveCommittedPendingInputReplay({
-            scope,
-            store,
-            options,
-            idempotencyKey: identity.idempotencyKey,
-            requestHash,
-            committed,
-          });
+      const replay = await answeredReplay(scope, store, options, identity, requestHash, committed);
       if (replay !== "admit") {
         // Rotated (undefined) or answered (a terminal consumed receipt).
         return replay;
