@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Errored, Loading, Show, createSignal, createUniqueId, lazy, onSettled } from "solid-js";
+import { Show, createSignal, createUniqueId, lazy, onSettled } from "solid-js";
 import { Icon } from "../../../components/solid/icon.tsx";
 import { Kbd, KeyboardShortcut, ShortcutHint } from "../../../components/solid/kbd.tsx";
 import { Menu, type MenuEntry, type MenuHandle } from "../../../components/solid/menu.tsx";
@@ -18,15 +18,12 @@ import type { MicrophonePickerProps } from "../composer-microphone-picker.ts";
 import { ComposerContent } from "./chat-composer-content.tsx";
 import type { createChatComposerContext } from "./chat-composer-frame.ts";
 import { ChatLazyBoundary } from "./chat-lazy-boundary.tsx";
-import { voiceStatusLabel } from "./chat-voice-activity.tsx";
+import { MicrophoneActivity, voiceStatusLabel } from "./chat-voice-activity.tsx";
 
 registerEnglishCatalog(registerSessionNavigationEnglish);
 
 const MicrophoneMenu = lazy(() => import("./chat-composer-microphone-menu.tsx"), {
   export: "MicrophoneMenu",
-});
-const MicrophoneActivity = lazy(() => import("./chat-microphone-activity.tsx"), {
-  export: "MicrophoneActivity",
 });
 
 // The device affordance and microphone hint share one pointer-intent window.
@@ -366,7 +363,7 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
     <openclaw-tooltip
       prop:content={
         props.preparingAttachments
-          ? t("chat.composer.preparingAttachments")
+          ? (props.videoPreparationStatus?.message ?? t("chat.composer.preparingAttachments"))
           : showShortcutTooltip()
             ? ""
             : (sendStatus() ?? label())
@@ -403,14 +400,21 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
         onClick={(event) => props.onSend(event)}
         disabled={!hasSendableContent()}
         aria-label={sendStatus() ?? description()}
-        aria-busy={sendBusy() || props.preparingAttachments ? "true" : "false"}
+        aria-busy={
+          sendBusy() || (props.videoPreparationStatus?.busy ?? props.preparingAttachments)
+            ? "true"
+            : "false"
+        }
       >
         {sendBusy() ? <span class="btn__spinner" aria-hidden="true" /> : <Icon name="arrowUp" />}
         <span class="agent-chat__control-label">{label()}</span>
       </button>
     </openclaw-tooltip>
   );
-  const TalkAction = (action: { camera?: boolean }) => (
+  // A run that outlives the call keeps going; the person can rejoin Talk while it runs.
+  const rejoinTalkWhileRunning = () =>
+    props.canAbort && !hasSendableContent() && !hasComposedContent() && props.onToggleVoice;
+  const TalkAction = (action: { camera?: boolean; running?: boolean }) => (
     <openclaw-tooltip
       class={{ "chat-mobile-talk-action": !action.camera }}
       prop:content={
@@ -442,7 +446,7 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
               props.voiceStatus === "error"
             : !props.connected ||
               props.sending ||
-              props.isBusy ||
+              (props.isBusy && !action.running) ||
               Boolean(props.submitDisabledReason)
         }
         aria-label={action.camera ? cameraLabel() : t("chat.composer.realtimeTalkCapability")}
@@ -498,15 +502,10 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
                 aria-label={t("chat.composer.stopVoiceInput")}
               >
                 {voiceErrored() ? null : (
-                  // The decorative meter must not suspend or replace the Stop button.
-                  <Errored fallback={() => null}>
-                    <Loading fallback={null}>
-                      <MicrophoneActivity
-                        status={props.voiceStatus}
-                        inputLevel={props.voiceInputLevel}
-                      />
-                    </Loading>
-                  </Errored>
+                  <MicrophoneActivity
+                    status={props.voiceStatus}
+                    inputLevel={props.voiceInputLevel}
+                  />
                 )}
                 <span class="chat-send-btn__voice-stop-glyph">
                   <Icon name="stop" />
@@ -549,10 +548,19 @@ export function renderChatPrimaryActionsSolid(props: ChatRunControlsProps) {
               />
             </span>
           ) : null}
-          {!props.readDictation?.()?.active &&
-          !(props.canAbort && !hasSendableContent()) &&
-          !hasComposedContent() &&
-          props.onToggleVoice ? (
+          {!props.readDictation?.()?.active && rejoinTalkWhileRunning() ? (
+            <>
+              <span class="chat-mobile-primary-action">
+                <TalkAction running />
+              </span>
+              <span class="chat-mobile-primary-action chat-desktop-primary-action">
+                <PrimaryAction />
+              </span>
+            </>
+          ) : !props.readDictation?.()?.active &&
+            !(props.canAbort && !hasSendableContent()) &&
+            !hasComposedContent() &&
+            props.onToggleVoice ? (
             <>
               <span class="chat-mobile-primary-action">
                 <PrimaryAction mobile />

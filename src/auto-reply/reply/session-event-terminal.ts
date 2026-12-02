@@ -1,22 +1,22 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { collectErrorGraphCandidates } from "@openclaw/normalization-core/error-coercion";
-import { asNullableRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
+import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
 import {
   buildAgentRunTerminalOutcomeFromLifecycleEvent,
   classifyAgentRunTerminalOutcome,
   mergeAgentRunTerminalOutcome,
   type AgentRunTerminalOutcome,
 } from "../../agents/agent-run-terminal-outcome.js";
-import { FAILOVER_REASONS } from "../../agents/failover/signal.js";
 import {
   AGENT_RUN_SUPERSEDED_STOP_REASON,
   resolveAgentRunErrorLifecycleFields,
 } from "../../agents/run-termination.js";
 import { isWorkspaceAccessUnavailableError } from "../../agents/workspace-access.js";
 import { formatErrorMessage } from "../../infra/errors.js";
+import { isOperatorAuthorityUnavailable } from "../../infra/operator-authority-error.js";
 import { resolveSystemEventQueueKey } from "../../infra/system-event-ownership.js";
 import { claimSystemEventTurn } from "../../infra/system-events.js";
-import { createSubsystemLogger } from "../../logging/subsystem.js";
+import type { SubsystemLogger } from "../../logging/subsystem.js";
 import type { ReplyOperation } from "../../sessions/session-controller.contracts.js";
 import type {
   SessionEventOptions,
@@ -159,7 +159,7 @@ function resolveSessionEventReadmissionKind(
 }
 
 /** Wait before fresh authority, then return the next attempt's state if it may still run. */
-export async function prepareSessionEventReadmission(
+async function prepareSessionEventReadmission(
   readmission: SessionEventReadmission,
   signal: AbortSignal,
   facts: () => SessionEventReadmissionFacts,
@@ -188,73 +188,145 @@ export async function prepareSessionEventReadmission(
     : undefined;
 }
 
-export function resolveSessionEventTerminalErrorReason(
-  data: Record<string, unknown>,
-): SessionEventOutcome["errorReason"] {
-  const observation = data.errorObservation;
-  return data.phase === "error" && isRecord(observation)
-    ? FAILOVER_REASONS.find((reason) => reason === observation.failoverReason)
-    : undefined;
-}
-
-export function readmitSessionEventOccurrence(params: {
-  ownership: { release: () => unknown };
-  options: SessionEventOptions;
-  adopted: boolean;
+function readmitSessionEventOccurrence(params: {
   text: string;
+  options: SessionEventOptions &
+    Required<Pick<SessionEventOptions, "agentId" | "sessionKey" | "occurrences">>;
+  readmission: SessionEventReadmission;
+  adopted: boolean;
   occurrenceId: string;
-  assertAcceptanceCurrent?: SessionEventOptions["assertAcceptanceCurrent"];
-  nextReadmission: SessionEventReadmission;
-  sessionKey: string;
-  agentId: string;
-  occurrences: Parameters<typeof claimSystemEventTurn>[1];
-  failure?: Error | string;
-  retry: (
+  enqueue: (
     text: string,
     options: SessionEventOptions,
     readmission: SessionEventReadmission,
   ) => SessionEventReceipt;
-}): { readmittedReceipt?: SessionEventReceipt; failure?: Error | string } {
-  const { ownership, options, sessionKey, agentId, occurrences } = params;
-  // Passive custody survives only until some attempt adopts the occurrence.
-  const preservePassive =
+  log: Pick<SubsystemLogger, "error">;
+}): { receipt?: SessionEventReceipt; failure?: Error | string } {
+  const { options } = params;
+  // These fresh readmission options retain passive custody only until adoption.
+  options.preserveOccurrenceOnRejection =
     options.preserveOccurrenceOnRejection && !params.adopted ? true : undefined;
-  ownership.release();
   try {
-    // Re-admit under current policy and preserve only explicitly passive custody.
-    return {
-      readmittedReceipt: params.retry(
-        params.text,
-        {
-          ...options,
-          agentId,
-          sessionKey,
-          occurrences,
-          assertAcceptanceCurrent: params.assertAcceptanceCurrent,
-          preserveOccurrenceOnRejection: preservePassive,
-        },
-        params.nextReadmission,
-      ),
-      failure: params.failure,
-    };
+    return { receipt: params.enqueue(params.text, options, params.readmission) };
   } catch (error) {
-    if (!preservePassive) {
-      // The released occurrence carries no producer contract; consume it.
+    if (!options.preserveOccurrenceOnRejection) {
+      // A released occurrence without a producer contract must be consumed.
       claimSystemEventTurn(
-        resolveSystemEventQueueKey(sessionKey, agentId),
-        occurrences,
+        resolveSystemEventQueueKey(options.sessionKey, options.agentId),
+        options.occurrences,
         () => {},
-        agentId,
+        options.agentId,
       )?.cancel();
     }
     const failure = error instanceof Error ? error : String(error);
-    createSubsystemLogger("session-events").error("session event policy readmission rejected", {
+    params.log.error("session event policy readmission rejected", {
       source: options.source,
-      agentId,
-      sessionKey,
+      agentId: options.agentId,
+      sessionKey: options.sessionKey,
       eventId: params.occurrenceId,
       error: String(failure),
     });
     return { failure };
   }
+}
+
+/** A policy or provider wait can retain only an occurrence that has done no work. */
+type SessionEventTerminal = ReturnType<typeof resolveSessionEventTerminalOutcome>;
+
+export async function settleSessionEventAttempt(params: {
+  text: string;
+  options: SessionEventOptions &
+    Required<Pick<SessionEventOptions, "agentId" | "sessionKey" | "occurrences">>;
+  signal: AbortSignal;
+  occurrenceId: string;
+  ownership: { release: () => void; cancel: () => void };
+  retry: SessionEventReadmission;
+  facts: () => SessionEventReadmissionFacts;
+  waitingProvider?: string;
+  onSettling: (error?: Error | string) => SessionEventTerminal;
+  enqueue: (
+    text: string,
+    options: SessionEventOptions,
+    readmission: SessionEventReadmission,
+  ) => SessionEventReceipt;
+  log: Pick<SubsystemLogger, "error">;
+}): Promise<{
+  terminal: SessionEventTerminal;
+  receipt?: SessionEventReceipt;
+  failure?: Error | string;
+}> {
+  const { signal, ownership, options } = params;
+  const finish = (terminal: SessionEventTerminal) => {
+    if (terminal.status === "failed") {
+      params.log.error("session event execution failed", {
+        source: options.source,
+        agentId: options.agentId,
+        sessionKey: options.sessionKey,
+        eventId: params.occurrenceId,
+        error: String(terminal.failure),
+      });
+    }
+    return { terminal };
+  };
+  const next = await prepareSessionEventReadmission(params.retry, signal, params.facts);
+  const facts = params.facts();
+  const provider =
+    !next &&
+    facts.inputSettled &&
+    !facts.started &&
+    !facts.conversationResultCommitted &&
+    !facts.delivery.delivered &&
+    !facts.delivery.deliveryAttempted &&
+    !facts.delivery.deliveryAmbiguous &&
+    !facts.abandoned &&
+    !signal.aborted
+      ? params.waitingProvider
+      : undefined;
+  const terminal = params.onSettling();
+  if (next || provider !== undefined) {
+    try {
+      const automation = options.scheduledAutomation;
+      if (provider !== undefined) {
+        // The reply owner has settled. Keep the event claimed while other turns use the session.
+        await automation?.providerRunSlot?.wait(provider, signal);
+      }
+      if (automation?.readmitOperator) {
+        const admission = await automation.readmitOperator(signal);
+        options.scheduledAutomation = { ...automation, ...admission };
+      }
+      signal.throwIfAborted();
+    } catch (error) {
+      const stopped = params.onSettling(error instanceof Error ? error : String(error));
+      ownership.cancel();
+      return finish(stopped);
+    }
+    ownership.release();
+    const readmitted = readmitSessionEventOccurrence({
+      text: params.text,
+      options,
+      readmission: next ?? { ...params.retry, attempt: params.retry.attempt + 1 },
+      occurrenceId: params.occurrenceId,
+      adopted: facts.adopted,
+      enqueue: params.enqueue,
+      log: params.log,
+    });
+    return {
+      ...readmitted,
+      terminal:
+        provider !== undefined && readmitted.failure !== undefined
+          ? params.onSettling(readmitted.failure)
+          : terminal,
+    };
+  }
+  if (
+    (options.preserveOccurrenceOnRejection ||
+      (!signal.aborted && isOperatorAuthorityUnavailable(terminal.failure))) &&
+    !facts.adopted &&
+    !facts.started
+  ) {
+    ownership.release();
+  } else {
+    ownership.cancel();
+  }
+  return finish(terminal);
 }

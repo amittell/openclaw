@@ -16,7 +16,6 @@ import {
   isGatewayRestartDraining,
 } from "../process/gateway-work-admission.js";
 import { isPidAlive } from "../shared/pid-alive.js";
-import { UPDATE_ACTIVATION_TIMEOUT_REASON } from "../shared/update-outcome.js";
 import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths.js";
 import { readActiveGatewayLockIdentity } from "./gateway-lock.js";
 import { readGatewayOwnerLeaseAsync } from "./gateway-owner-lease.js";
@@ -748,11 +747,7 @@ async function collectUpdateFailureTriage() {
     // Success may change install roots; only recovery requires the original root.
     // Sentinels and diagnostic exports never authorize activation.
     const result = outputOverflow ? null : parseManagedUpdateResult(updaterOutput);
-    // A finalizer stopped at its deadline leaves recovery pending for this helper, like a
-    // killed updater; the same verified recovery restores service without a manual repair.
-    const finalizerTimedOut = !exit.signal && result?.status === "error" &&
-      result.reason === ${JSON.stringify(UPDATE_ACTIVATION_TIMEOUT_REASON)} && !result.recovery?.dataAtRisk;
-    if ((exit.signal || !result || finalizerTimedOut) && shouldRecoverInterruptedUpdater()) {
+    if (shouldRecoverInterruptedUpdater(exit.signal, result)) {
       await recoverInterruptedUpdater();
       return;
     }
@@ -906,7 +901,6 @@ async function spawnManagedServiceUpdateHandoff(
   const handoffNodeExecutable =
     params.execPath ?? (await resolveManagedHandoffNodeExecutable(serviceEnv, params.supervisor));
   const runtimeArgs = resolveRuntimeArgs(handoffNodeExecutable);
-  owner.requesterAuthority?.assertCurrent();
   owner.requesterAuthority?.signal?.throwIfAborted();
   // The helper and its parent retain one database identity through settlement.
   const identityStore = await prepareManagedHandoffParentStore({
@@ -917,7 +911,6 @@ async function spawnManagedServiceUpdateHandoff(
     onProcessIdentityWarning: createUpdateRunProcessIdentityWarning(params.runId, serviceEnv),
   });
   owner.leaseStore = identityStore;
-  owner.requesterAuthority?.assertCurrent();
   owner.requesterAuthority?.signal?.throwIfAborted();
   const updateLeaseDatabaseIdentity = identityStore.databaseIdentity;
   owner.leaseDatabaseIdentity = updateLeaseDatabaseIdentity;
@@ -1111,7 +1104,6 @@ async function spawnManagedServiceUpdateHandoff(
     helperLog = await fs.open(logPath, "a", 0o600).catch(() => undefined);
     // An earlier macOS Gateway's store keeps fencing its unsettled custody.
     await identityStore.assertCurrent();
-    owner.requesterAuthority?.assertCurrent();
     owner.requesterAuthority?.signal?.throwIfAborted();
     if (params.foregroundOrigin && isGatewayRestartDraining()) {
       throw new GatewayDrainingError();
@@ -1270,10 +1262,8 @@ async function spawnManagedServiceUpdateHandoff(
         if (!(await isCurrent())) {
           return;
         }
-        owner.requesterAuthority?.assertCurrent();
         await owner.beforePark?.();
         if (await isCurrent()) {
-          owner.requesterAuthority?.assertCurrent();
           owner.requesterAuthority?.signal?.throwIfAborted();
           if (!requiresAcceptance) {
             owner.parkReady = true;
@@ -1325,7 +1315,6 @@ export async function startManagedServiceUpdateHandoff(
   ) {
     throw new Error("Profile update requires its original Gateway admission and park owner.");
   }
-  params.requesterAuthority?.assertCurrent();
   params.requesterAuthority?.signal?.throwIfAborted();
   if (params.action && params.supervisor !== "systemd") {
     throw new Error(
@@ -1709,7 +1698,6 @@ export async function transferManagedServiceUpdateHandoff(
   ) {
     return false;
   }
-  active.requesterAuthority?.assertCurrent();
   active.requesterAuthority?.signal?.throwIfAborted();
   active.transferred = true;
   if ((await sendManagedServiceUpdateHandoffCommand(identity, "transfer")) !== "transferred") {

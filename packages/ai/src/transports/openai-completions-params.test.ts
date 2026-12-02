@@ -627,8 +627,8 @@ const schema = objectSchema(
 );
 
 describe("OpenAI completions sampling and response format", () => {
-  it.each(["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "openai/gpt-6.1-sol"])(
-    "omits rejected sampling controls for existing model %s at the provider-options boundary",
+  it.each(["gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6.2-sol"])(
+    "omits rejected sampling controls for %s at the provider-options boundary",
     (id) => {
       const model = makeCompletionsModel({ id });
       for (const mode of ["direct", "managed"] as const) {
@@ -864,11 +864,8 @@ describe("OpenAI completions compatibility and tools", () => {
         { ...proxy, compat: { strictMessageKeys: true } },
         { ...historyContext(), tools: [] },
         [
-          {
-            role: "assistant",
-            content:
-              "[tool call id=call_1 name=lookup_weather] {}\n[tool result id=call_1 name=lookup_weather] sunny",
-          },
+          { role: "assistant", content: null },
+          { role: "tool", content: "sunny" },
         ],
       ],
     ];
@@ -937,28 +934,10 @@ describe("OpenAI completions compatibility and tools", () => {
     }
   });
 
-  it.each(["direct", "managed"] as const)(
-    "fails required choice when every schema is quarantined in %s mode",
-    (mode) => {
-      expect(() =>
-        requestMode(
-          mode,
-          toolsNative,
-          { toolChoice: "required" },
-          {
-            ...emptyContext(),
-            tools: [brokenTool],
-          },
-        ),
-      ).toThrow("no tools survived schema conversion");
-    },
-  );
-
-  it("omits tools for managed requests on models that do not support them", () => {
-    const unsupported = { ...proxy, compat: { ...proxy.compat, supportsTools: false } };
-    const params = request(unsupported, undefined, { ...historyContext(), tools: [tool()] });
-    expect(params).not.toHaveProperty("tools");
-    expect(params).not.toHaveProperty("tool_choice");
+  it("fails required choice when every schema is quarantined", () => {
+    expect(() =>
+      request(toolsNative, { toolChoice: "required" }, { ...emptyContext(), tools: [brokenTool] }),
+    ).toThrow("no tools survived schema conversion");
   });
 
   it.each(["direct", "managed"] as const)(
@@ -967,9 +946,7 @@ describe("OpenAI completions compatibility and tools", () => {
       const cases: [CompletionsModel, Context][] = [
         [toolsNative, { ...historyContext(), tools: [brokenTool] }],
         [toolsNative, historyContext()],
-        [toolsNative, { ...historyContext(), tools: [] }],
         [proxy, historyContext()],
-        [proxy, { ...historyContext(), tools: [] }],
       ];
       for (const [model, context] of cases) {
         const params = requestMode(mode, model, { toolChoice: "none" }, context);

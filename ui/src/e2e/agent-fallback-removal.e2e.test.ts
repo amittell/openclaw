@@ -60,7 +60,6 @@ suite.define(() => {
           await page.goto(`${suite.server.baseUrl}settings/agents/mill/overview`);
           const editor = page.locator("openclaw-agents-page");
           await editor.locator(".agent-overview").waitFor();
-          // v2026.11.11 renders the fallback chain inline in Overview.
           const fallbacks = editor.locator("openclaw-multi-select.agent-fallbacks");
           await fallbacks.waitFor();
           const values = () =>

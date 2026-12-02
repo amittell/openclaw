@@ -10,7 +10,6 @@ import { SqliteReadOnlyInspectionContentionError } from "../../infra/sqlite-read
 import {
   channelToNpmTag,
   DEFAULT_GIT_CHANNEL,
-  EXTENDED_STABLE_TAG_UNSUPPORTED_REASON,
   resolveEffectiveUpdateChannel,
 } from "../../infra/update-channels.js";
 import { fetchNpmPackageTargetStatus } from "../../infra/update-check-package-target.js";
@@ -61,10 +60,7 @@ import { reportPreMutationUpdateResult } from "./update-command-admission-report
 import { createUpdateConfigFailure } from "./update-command-config-failure.js";
 import { readUpdateChannelConfig } from "./update-command-config.js";
 import type { UpdateCommandExecutor } from "./update-command-executor.js";
-import {
-  admitUpdatePackageRoot,
-  assertUpdatePackageActivationAdmission,
-} from "./update-command-package-activation.js";
+import { admitUpdatePackageRoot } from "./update-command-package-activation.js";
 import {
   inspectCheckoutLinkPackageSwitch,
   inspectNpmGlobalDestination,
@@ -315,12 +311,10 @@ export async function resolveUpdateCommandTarget(
       }
 
       const unsupportedMain = updateInstallKind === "package" && isMainPackageTarget(explicitTag);
-      if ((channel === "extended-stable" && explicitTag) || unsupportedMain) {
+      if (unsupportedMain) {
         await refuseUpdate(
-          unsupportedMain ? "unsupported-package-target" : EXTENDED_STABLE_TAG_UNSUPPORTED_REASON,
-          unsupportedMain
-            ? "`--tag main` cannot update a package install. Run `openclaw update --channel dev` to switch to the supported Git checkout and build flow."
-            : undefined,
+          "unsupported-package-target",
+          "`--tag main` cannot update a package install. Run `openclaw update --channel dev` to switch to the supported Git checkout and build flow.",
         );
         return undefined;
       }
@@ -365,12 +359,8 @@ export async function resolveUpdateCommandTarget(
 
       // Read-only native/root admission is complete. Own interruption settlement
       // before metadata can block, but defer mutable housekeeping until target admission.
-      if (updateInstallKind === "package" && !opts.dryRun) {
-        if (switchToPackage) {
-          assertUpdatePackageActivationAdmission(root, { serviceRoot: managedServiceRoot });
-        } else {
-          await admitUpdatePackageRoot(executor, root, managedServiceRoot, opts.run);
-        }
+      if (updateInstallKind === "package" && !switchToPackage && !opts.dryRun) {
+        await admitUpdatePackageRoot(executor, root, managedServiceRoot, opts.run);
       }
 
       const currentVersion = await readPackageVersion(root);
@@ -399,7 +389,10 @@ export async function resolveUpdateCommandTarget(
             ...reportOptions,
             controlPlaneUpdateSentinelMeta,
           };
-          throw new UnreportedUpdateAdmissionOutcome(report, { exitCode: 0 });
+          throw new UnreportedUpdateAdmissionOutcome(
+            report,
+            error.reason === "git-version-unsupported" ? undefined : { exitCode: 0 },
+          );
         });
         if (manager) {
           packageManager = manager;
@@ -427,22 +420,7 @@ export async function resolveUpdateCommandTarget(
             packageInstallEnv = withNodeRuntimePath(packageInstallEnv, packageUpdateNodeRunner);
           }
           if (packageInstallTarget.manager === "npm") {
-            // A checkout link interrupted between renames must only be restored
-            // under the checkout lease, which still owns linked swaps.
-            let destination = await inspectNpmGlobalDestination(
-              root,
-              packageInstallTarget,
-              switchToPackage ? { dryRun: true } : opts,
-            );
-            if (
-              switchToPackage &&
-              !opts.dryRun &&
-              destination.kind === "owned" &&
-              destination.interruptedLink
-            ) {
-              await admitUpdatePackageRoot(executor, root, managedServiceRoot, opts.run);
-              destination = await inspectNpmGlobalDestination(root, packageInstallTarget, opts);
-            }
+            const destination = await inspectNpmGlobalDestination(root, packageInstallTarget, opts);
             if (destination.kind !== "owned" && destination.kind !== "empty") {
               await refuseUpdate(destination.reason, destination.message, destination.failureFacts);
               return undefined;
@@ -456,27 +434,22 @@ export async function resolveUpdateCommandTarget(
               warn(destination.releaseBoundService.warning);
               packageInstallTarget = destination.releaseBoundService.installTarget;
             }
-            if (
-              switchToPackage &&
-              destination.kind === "empty" &&
-              packageInstallTarget.packageRoot
-            ) {
-              // The empty npm slot, not the distinct checkout, owns package publication.
-              const verdict = managedServicePlan?.service?.serviceUpdateVerdict;
-              if (
-                verdict?.kind === "owned" &&
-                verdict.refreshDefinition &&
-                !managedServiceRootRedirect &&
-                prepared.shouldRestart &&
-                process.platform !== "win32"
-              ) {
-                managedServiceRoot ??= discoveredRoot;
-              }
-              root = packageInstallTarget.packageRoot;
-            }
           }
-          if (switchToPackage && !opts.dryRun) {
-            await admitUpdatePackageRoot(executor, root, managedServiceRoot, opts.run);
+          if (switchToPackage && packageInstallTarget.packageRoot) {
+            // A switch from Git updates the package destination, which owns this update's
+            // lease and publication recovery; the installed target's continuation checks them.
+            if (
+              packageInstallTarget.manager === "npm" &&
+              managedServicePlan?.service &&
+              prepared.shouldRestart &&
+              process.platform !== "win32"
+            ) {
+              managedServiceRoot ??= discoveredRoot;
+            }
+            root = packageInstallTarget.packageRoot;
+            if (!opts.dryRun) {
+              await admitUpdatePackageRoot(executor, root, managedServiceRoot, opts.run);
+            }
           }
           const npmLifecycleGate = resolveNpmLifecyclePolicyGate(packageInstallTarget);
           if (npmLifecycleGate.error) {
@@ -503,7 +476,7 @@ export async function resolveUpdateCommandTarget(
               env: packageInstallEnv,
             });
           let targetMetadata: Awaited<ReturnType<typeof fetchNpmPackageTargetStatus>> | undefined;
-          if (channel === "extended-stable") {
+          if (channel === "extended-stable" && !explicitTag) {
             const extendedStable = await resolveExtendedStablePackage({
               installKind: updateInstallKind,
               timeoutMs,

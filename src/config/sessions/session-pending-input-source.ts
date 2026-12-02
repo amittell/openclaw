@@ -1,12 +1,15 @@
-import type { PersistedUserTurnMessage } from "../../sessions/user-turn-transcript.types.js";
+import type { AgentRunTerminalOutcome } from "../../agents/agent-run-terminal-outcome.types.js";
+import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { resolveSqliteSessionKey } from "./session-accessor.sqlite-scope.js";
 import { withSessionActorStorage } from "./session-actor-storage-acquisition.js";
 import { captureSessionActorStorageOwner } from "./session-actor-storage-binding.js";
+import type { SessionPendingInputEndCause } from "./session-pending-input-end-cause.types.js";
 import type { PendingInputSourceSnapshot } from "./session-pending-input-operations.types.js";
-import type { SessionPendingInputState } from "./session-pending-input-receipt.types.js";
 import type { PendingInputScope } from "./session-pending-input-store.js";
-import { parseSessionPendingInputMessage } from "./session-pending-input-value.js";
-import { SessionTranscriptProjectionUnavailableError } from "./session-transcript-projection-error.js";
+import {
+  parseSessionPendingInputMessage,
+  readSessionPendingInputEndCause,
+} from "./session-pending-input-value.js";
 import { withSessionTranscriptReadSource } from "./session-transcript-read-source.js";
 import { sessionStoreLane } from "./session-transcript-worker-resources.js";
 import { readMessageIdempotencyKey } from "./transcript-message-identity.js";
@@ -15,6 +18,7 @@ async function readPendingInputSource<T>(
   scope: PendingInputScope,
   idempotencyKey: string,
   pendingOnly: boolean,
+  includeCompletion: boolean,
   consume: (snapshot: PendingInputSourceSnapshot) => T,
 ) {
   const sessionId = scope.sessionId;
@@ -37,6 +41,7 @@ async function readPendingInputSource<T>(
               sessionId,
               idempotencyKey,
               pendingOnly,
+              includeCompletion,
             },
           },
           binding.authority,
@@ -74,6 +79,7 @@ async function readPendingInputSource<T>(
           sessionId,
           idempotencyKey,
           pendingOnly,
+          includeCompletion,
         },
         env: captured.env,
         source: {
@@ -91,26 +97,22 @@ async function readPendingInputSource<T>(
   );
 }
 
-export type SubmittedInputWithSource = {
-  message: PersistedUserTurnMessage;
-  source: "pending" | "transcript";
-  messageSeq?: number;
-  disposition?: {
-    inputId: string;
-    state: SessionPendingInputState;
-    consumed: boolean;
-    userStopped: boolean;
-  };
-};
-
-type SubmittedInputReadOptions = { includeSource: true; strictRetryComparison?: true };
-
-/** Read one admitted source without authorizing replay. Chat retries require a conclusive read. */
+/** Read one admitted source for explicit retry comparison; this never authorizes replay. */
 export function readSessionSubmittedInput(
   scope: PendingInputScope,
   idempotencyKey: string,
-  options: SubmittedInputReadOptions,
-): Promise<SubmittedInputWithSource | undefined>;
+  options: { includeSource: true; includeCompletion?: boolean },
+): Promise<
+  | {
+      message: PersistedUserTurnMessage;
+      source: "pending" | "transcript";
+      messageSeq?: number;
+      state?: string;
+      endCause?: SessionPendingInputEndCause;
+      completion?: AgentRunTerminalOutcome;
+    }
+  | undefined
+>;
 export function readSessionSubmittedInput(
   scope: PendingInputScope,
   idempotencyKey: string,
@@ -118,45 +120,34 @@ export function readSessionSubmittedInput(
 export async function readSessionSubmittedInput(
   scope: PendingInputScope,
   idempotencyKey: string,
-  options?: SubmittedInputReadOptions,
+  options?: { includeSource: true; includeCompletion?: boolean },
 ) {
-  return readPendingInputSource(scope, idempotencyKey, false, (snapshot) => {
-    if (!snapshot.current) {
-      if (options?.strictRetryComparison) {
-        throw new SessionTranscriptProjectionUnavailableError(scope.sessionId, "window-changed");
+  return readPendingInputSource(
+    scope,
+    idempotencyKey,
+    false,
+    options?.includeCompletion === true,
+    (snapshot) => {
+      if (!snapshot.current) {
+        return undefined;
       }
-      return undefined;
-    }
-    const { pending, committed, committedMessageSeq } = snapshot;
-    const message = pending ? parseSessionPendingInputMessage(pending.message_json) : committed;
-    if (!message || readMessageIdempotencyKey(message) !== idempotencyKey) {
-      if (options?.strictRetryComparison && pending) {
-        throw new Error("Retained pending input does not match its idempotency key");
+      const { pending, committed, committedMessageSeq } = snapshot;
+      const message = pending ? parseSessionPendingInputMessage(pending.message_json) : committed;
+      if (!message || readMessageIdempotencyKey(message) !== idempotencyKey) {
+        return undefined;
       }
-      return undefined;
-    }
-    if (!options?.includeSource) {
-      return message;
-    }
-    const result: SubmittedInputWithSource = {
-      message,
-      source: pending ? "pending" : "transcript",
-      ...(committedMessageSeq !== undefined ? { messageSeq: committedMessageSeq } : {}),
-    };
-    if (pending) {
-      const { state } = pending;
-      if (state !== "queued" && state !== "cancelled" && state !== "interrupted") {
-        throw new Error("Pending input has an invalid disposition");
-      }
-      // Both the disk kernel and actor memory return the row in the same snapshot as the bytes.
-      result.disposition = {
-        inputId: pending.input_id,
-        state,
-        consumed: pending.consumed_event_id != null,
-        userStopped:
-          message.display === false || message["__openclaw"]?.pendingInputCancelledByUser === true,
-      };
-    }
-    return result;
-  });
+      return options?.includeSource
+        ? {
+            message,
+            ...(snapshot.completion ? { completion: snapshot.completion } : {}),
+            // A consumed receipt still supplies the original request, not its aggregate transcript.
+            source: pending ? ("pending" as const) : ("transcript" as const),
+            ...(pending && pending.consumed_event_id == null
+              ? { state: pending.state, endCause: readSessionPendingInputEndCause(pending) }
+              : {}),
+            ...(committedMessageSeq !== undefined ? { messageSeq: committedMessageSeq } : {}),
+          }
+        : message;
+    },
+  );
 }

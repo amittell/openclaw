@@ -60,7 +60,6 @@ function prepareJobs(jobs: CronJob[], cached: Projections, compact: boolean) {
 }
 
 function prepareJob(job: CronJob, defaultAgentId: string | undefined, compact: boolean) {
-  // Stored jobs carry the store-private toolsAllowProvenance the reauthorization flag reads.
   const row = freezeTrustedJsonSnapshot({
     ...(compact ? compactCronListJob(toPublicCronJob(job)) : cronJobReadView(job)),
     effectiveAgentId: tryResolveCronJobEffectiveAgentId(job, defaultAgentId) ?? null,

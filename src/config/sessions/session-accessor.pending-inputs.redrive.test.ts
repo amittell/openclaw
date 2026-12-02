@@ -3,8 +3,8 @@ import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgentRunTerminalOutcome } from "../../agents/agent-run-terminal-outcome.js";
 import { rotateAgentEventLifecycleGeneration } from "../../infra/agent-events.js";
+import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
-import type { PersistedUserTurnMessage } from "../../sessions/user-turn-transcript.types.js";
 import {
   closeOpenClawAgentDatabasesAsync,
   closeOpenClawAgentDatabasesForTest,
@@ -76,7 +76,7 @@ describe("committed source-turn re-drive", () => {
       ),
     ).toBe(true);
     expect(await listSessionPendingInputs(scope())).toEqual({ total: 0, items: [] });
-    original.finishPendingInput?.("interrupted");
+    original.finishPendingInput?.("interrupted", "failed");
 
     // The owning run then died without a done signal; a later RE-DRIVE of the SAME
     // source turn id arrives with a NEW run id. The message is already committed,
@@ -103,7 +103,7 @@ describe("committed source-turn re-drive", () => {
     expect(replayResult?.appended).toBe(false);
     expect(await loadTranscriptEvents(scope())).toEqual(committedTranscript);
     expect(await listSessionPendingInputs(scope())).toEqual({ total: 0, items: [] });
-    reDriven.finishPendingInput?.("interrupted");
+    reDriven.finishPendingInput?.("interrupted", "failed");
   });
 });
 
@@ -147,7 +147,7 @@ describe("trackCompletion retry of a committed channel-bound input", () => {
     expect(
       receipt.run(() => appendTranscriptMessageSync(scope(), { message: receipt.message })),
     ).toMatchObject({ ok: true, value: { appended: true } });
-    receipt.finish("interrupted");
+    receipt.finish("interrupted", "failed");
     rotateAgentEventLifecycleGeneration();
     await receipt.settled?.();
     await closeOpenClawAgentDatabasesAsync();
@@ -160,7 +160,7 @@ describe("trackCompletion retry of a committed channel-bound input", () => {
   afterEach(async () => {
     const retained = receipts.splice(0);
     for (const receipt of retained) {
-      receipt.finish("interrupted");
+      receipt.finish("interrupted", "failed");
     }
     await Promise.allSettled(retained.map(async (receipt) => receipt.settled?.()));
     await closeOpenClawAgentDatabasesAsync();

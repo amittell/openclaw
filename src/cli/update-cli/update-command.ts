@@ -1,5 +1,5 @@
 import { theme } from "../../../packages/terminal-core/src/theme.js";
-import { formatErrorMessage } from "../../infra/errors.js";
+import { prepareGitReleaseLayout } from "../../infra/git-release-paths.js";
 import type { PackageActivationRuntime } from "../../infra/package-update-activation-runtime.types.js";
 import { tryProcessCwd } from "../../infra/safe-cwd.js";
 import { UPDATE_RUN_ID_ENV } from "../../infra/update-control-plane-sentinel.js";
@@ -12,15 +12,13 @@ import { withSystemPackageOwnershipRun } from "../../infra/update-system-package
 import { resolveDebugProxySettings } from "../../proxy-capture/env.js";
 import { withDeferredDebugProxyCapture } from "../../proxy-capture/runtime-deferral.js";
 import { defaultRuntime } from "../../runtime.js";
+import { tryRunSystemServicePackageUpdate } from "../../update/cli.js";
 import { VERSION } from "../../version.js";
 import type { createUpdateProgress } from "./progress.js";
-import {
-  confirmUpdateDowngrade,
-  resolveGitInstallDir,
-  type UpdateCommandOptions,
-} from "./shared.js";
+import { confirmUpdateDowngrade, type UpdateCommandOptions } from "./shared.js";
 import {
   reportPreMutationUpdateResult,
+  tryRunReleaseUpdateCommand,
   withUpdateAdmissionReporting,
 } from "./update-command-admission-report.js";
 import { runAdmittedUpdate } from "./update-command-admitted.js";
@@ -52,12 +50,13 @@ import { resolveUpdateCommandTarget } from "./update-command-target.js";
 
 type PreparedUpdate = NonNullable<Awaited<ReturnType<typeof prepareUpdateCommand>>>;
 
-const RETAINED_RUNTIME_CLEANUP_BUDGET_MS = 2 * 60_000;
-
 export async function updateCommand(
   inputOpts: UpdateCommandOptions,
   executorOptions?: UpdateCommandExecutorOptions,
 ): Promise<void> {
+  if (!executorOptions && (await tryRunSystemServicePackageUpdate(inputOpts))) {
+    return;
+  }
   return await withSystemPackageOwnershipRun(() =>
     withDeferredDebugProxyCapture(async () => {
       const { tryRunImmutableUpdateCommand } = await import("./update-command-immutable.js");
@@ -122,6 +121,9 @@ async function updateCommandWithRuntime(
         async (configReadable, malformedConfig) => {
           // Late admission refusals retain the captured malformed-source report decision.
           reportHints.writeArtifacts = !malformedConfig;
+          if (await tryRunReleaseUpdateCommand(inputOpts, prepared, env)) {
+            return;
+          }
           if (inputOpts.dryRun && resolveDebugProxySettings(env).enabled) {
             defaultRuntime.error("Warning: Debug HTTP capture is disabled during update dry runs.");
           }
@@ -322,8 +324,15 @@ async function updateCommandInternal(
       });
     }
 
+    // Every Git install runs from releases behind the release link.
+    const gitRelease = updateInstallKind === "git";
+    const releaseLayoutWarning = gitRelease ? prepareGitReleaseLayout() : undefined;
+    if (releaseLayoutWarning) {
+      defaultRuntime.error(`Warning: ${releaseLayoutWarning}`);
+    }
     const finalizationContext = {
       opts,
+      gitRelease,
       root,
       previousInstallRoot: discoveredRoot,
       requestedChannel,
@@ -355,40 +364,6 @@ async function updateCommandInternal(
       });
       run.executorFence.assertCurrent();
       assertUpdatePackageActivationAdmission(root, { serviceRoot: managedServiceRoot });
-      // No-op updates never enter runtime retention. Retry older projections before
-      // finalization can change the installed process identity used by the census.
-      // The native process census can take 15 s, so skip it on short explicit timeouts.
-      if (
-        !opts.recovery &&
-        (timeoutMs === undefined || timeoutMs >= 10 * RETAINED_RUNTIME_CLEANUP_BUDGET_MS)
-      ) {
-        const deadline = performance.now() + RETAINED_RUNTIME_CLEANUP_BUDGET_MS;
-        try {
-          const { prepareRetainedUpdateRuntimeMaintenance } =
-            await import("../../commands/doctor-retained-runtime.js");
-          const maintain = await prepareRetainedUpdateRuntimeMaintenance(process.env, {
-            inspectService: false,
-            packageRoots: [root, discoveredRoot],
-          });
-          for (const line of await maintain(true, {
-            assertCurrent: () => {
-              executionGuards.assertCurrent();
-              if (performance.now() >= deadline) {
-                throw new Error("cleanup ran out of time; the next eligible update retries");
-              }
-            },
-          })) {
-            // The owner already logs why it kept a runtime. Keep JSON output machine-readable.
-            if (!line.startsWith("Runtime retained at ")) {
-              (opts.json ? defaultRuntime.error : defaultRuntime.log)(line);
-            }
-          }
-        } catch (error) {
-          defaultRuntime.error(
-            `Could not inspect retained updater runtimes: ${formatErrorMessage(error)}`,
-          );
-        }
-      }
     };
     if (packageAlreadyCurrent) {
       await activateCurrentCore();
@@ -495,6 +470,11 @@ async function updateCommandInternal(
       const installKey = captureUpdateCommandExecutorAuthority(fence).installKey;
       assertUpdatePackageActivationAdmission(installKey, { serviceRoot: managedServiceRoot });
       preUpdatePluginInstallRecords = await prepareMutableUpdateRuntime(env, fence);
+      // A Git release update never rewrites the tree this updater runs from.
+      if (gitRelease) {
+        mutableUpdatePrepared = true;
+        return;
+      }
       // Retention can walk the full dependency tree before the first staging step.
       // Record that work so the completed capacity check does not look stalled.
       const retentionStep = {
@@ -506,7 +486,7 @@ async function updateCommandInternal(
       const retentionStartedAt = Date.now();
       await progress.onStepStart?.(retentionStep);
       const retention = await retainRuntime({
-        mutationRoots: [root, ...(switchToGit ? [resolveGitInstallDir()] : [])],
+        mutationRoots: [root],
         installTarget,
         env,
         timeoutMs: updateStepTimeoutMs,
@@ -550,6 +530,9 @@ async function updateCommandInternal(
       invocationCwd,
       recoveryState,
       prepareMutableUpdate,
+      get retainedRuntimeDurationMs() {
+        return retainedRuntimeStep?.durationMs;
+      },
       onActivation: () => {
         presentation.suspend();
         progress.deferLedgerWrites();
@@ -563,6 +546,16 @@ async function updateCommandInternal(
     const { result } = executionState;
     if (retainedRuntimeStep) {
       result.steps.unshift(retainedRuntimeStep);
+    }
+    if (releaseLayoutWarning) {
+      result.steps.unshift({
+        name: "git-release-layout",
+        command: "select Git release layout",
+        cwd: root,
+        durationMs: 0,
+        exitCode: 0,
+        advisory: { kind: "recoverable-maintenance", message: releaseLayoutWarning },
+      });
     }
     result.runId = run.runId;
     if (result.status === "skipped" && result.reason === "already-current") {
@@ -606,6 +599,8 @@ async function updateCommandInternal(
             inspectActivatedUpdateState({
               result,
               root,
+              gitRelease,
+              candidateOpenedState: execution.candidateOpenedState,
               packageUpdateNodeRunner,
               schemaVersions: execution.schemaVersions,
               candidateSchemaVersions: execution.candidateSchemaVersions,

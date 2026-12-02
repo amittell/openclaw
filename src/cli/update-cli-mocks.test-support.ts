@@ -246,9 +246,9 @@ vi.mock("../infra/update-triage.js", async (importOriginal) => {
   };
 });
 
-// Keep CLI orchestration on the canonical Git updater boundary.
-vi.mock("../infra/update-runner-git.js", () => ({
-  updateGitCheckout: vi.fn(),
+// mock-isolation: the real runner builds Git worktrees; CLI orchestration tests own only its result.
+vi.mock("../infra/update-runner-git-release.js", () => ({
+  updateGitRelease: vi.fn(),
 }));
 
 vi.mock("../state/openclaw-database-preflight.js", () => ({
@@ -264,7 +264,6 @@ vi.mock("../state/openclaw-state-ownership-preflight.js", async (importOriginal)
 vi.mock("../infra/openclaw-root.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../infra/openclaw-root.js")>();
   return {
-    ...actual,
     resolveOpenClawPackageRoot: vi.fn(),
     resolveOpenClawPackageRootSync: vi.fn((options) =>
       options.moduleUrl ? actual.resolveOpenClawPackageRootSync(options) : process.cwd(),

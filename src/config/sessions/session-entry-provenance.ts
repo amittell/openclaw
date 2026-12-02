@@ -208,7 +208,7 @@ export type SessionCreatedVia = NonNullable<SessionRow["createdVia"]>;
 // types.ts imports from here, never the reverse (madge cycle guard).
 export function buildSessionCreationStamp(params: {
   via: SessionCreatedVia;
-  surface?: "plugin-dock";
+  surface?: SessionRow["createdSurface"];
   createdIndependently?: true;
   actor?: SessionCreatedActor;
   now?: number;
@@ -218,7 +218,7 @@ export function buildSessionCreationStamp(params: {
   inheritedGitContributorProfileIds?: string[];
 }): {
   createdVia: SessionCreatedVia;
-  createdSurface?: "plugin-dock";
+  createdSurface?: SessionRow["createdSurface"];
   createdIndependently?: true;
   createdActor?: SessionCreatedActor;
   createdAt: number;

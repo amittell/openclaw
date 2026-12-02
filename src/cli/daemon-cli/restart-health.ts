@@ -90,7 +90,6 @@ type GatewayRestartWaitOptions = {
   expectedBuildId?: string | null;
   requireRunningService?: boolean;
   requireHealthRpc?: boolean;
-  stateCustodyTransferred?: boolean;
   requireChannelHealth?: boolean;
   requireOwnedListener?: boolean;
   allowUnattributedDiagnosticProbe?: boolean;
@@ -256,7 +255,6 @@ export async function waitForGatewayHealthyRestart(
         env: params.env,
         expectedVersion: params.expectedVersion,
         expectedBuildId: params.expectedBuildId,
-        stateCustodyTransferred: params.stateCustodyTransferred,
         requireChannelHealth: params.requireChannelHealth,
         requireOwnedListener: params.requireOwnedListener,
         allowUnattributedDiagnosticProbe: params.allowUnattributedDiagnosticProbe,

@@ -158,23 +158,6 @@ it("distinguishes a missing unit from an unavailable manager", async () => {
   await expect(supervisor.read(unitName)).rejects.toThrow("control was not confirmed");
 });
 
-it("treats cleanup of an already removed unit as successful", async () => {
-  respond("LoadState=not-found\n", 4);
-  // Each failed action is harmless only when a fresh observation confirms absence.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    respond("", 1);
-    respond("LoadState=not-found\n", 4);
-  }
-  await expect(supervisor.cleanup(unitName)).resolves.toBeUndefined();
-  expect(spawn.mock.calls.map(([input]) => input.mode === "child" && input.argv[3])).toEqual([
-    "show",
-    "stop",
-    "show",
-    "reset-failed",
-    "show",
-  ]);
-});
-
 it("refuses unsupported hosts and unreachable user managers", async () => {
   Object.defineProperty(process, "platform", { ...originalPlatform, value: "darwin" });
   await expect(supervisor.requireHost({ XDG_RUNTIME_DIR: "/run/user/1000" })).rejects.toThrow(

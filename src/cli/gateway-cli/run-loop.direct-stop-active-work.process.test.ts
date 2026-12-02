@@ -10,10 +10,10 @@ import {
   withinTest,
 } from "../../../test/helpers/promise.js";
 import { resolveRuntimeWorkerUrl } from "../../infra/runtime-worker-url.js";
-import { SUPERVISOR_HINT_ENV_VARS } from "../../infra/supervisor-markers.js";
 import { resolveTestNodeExecPath } from "../../test-utils/node-process.js";
 import { gatewayDirectStopEntrypoints } from "../cli-entrypoint.test-support.js";
 import { formatCliProcessFailure } from "../cli-process-child.test-helpers.js";
+import { finalizationFixtureClockUrl } from "../update-finalization-clock.test-support.js";
 import { createProcessFixtures } from "./run-loop-process.test-support.js";
 
 const fixtures = createProcessFixtures("direct-stop fixture cleanup failed; retaining state");
@@ -24,19 +24,13 @@ function createFixtureEnv(prefix: string, nodeFixture: boolean) {
   const homeDir = path.join(fixtureDir, "home");
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(homeDir, { recursive: true });
-  const configPath = path.join(stateDir, "openclaw.json");
-  fs.writeFileSync(
-    configPath,
-    JSON.stringify({ logging: { file: path.join(fixtureDir, "gateway.log") } }),
-  );
   return {
     ...process.env,
-    ...Object.fromEntries(SUPERVISOR_HINT_ENV_VARS.map((key) => [key, undefined])),
     HOME: homeDir,
     NODE_ENV: undefined,
     NODE_DISABLE_COMPILE_CACHE: "1",
     NODE_OPTIONS: undefined,
-    OPENCLAW_CONFIG_PATH: configPath,
+    OPENCLAW_CONFIG_PATH: path.join(stateDir, "openclaw.json"),
     OPENCLAW_STATE_DIR: stateDir,
     OPENCLAW_NO_RESPAWN: "1",
     VITEST: undefined,
@@ -207,27 +201,13 @@ posixIt(
       import { runGatewayLoop } from ${JSON.stringify(sourceUrl("./run-loop.ts"))};
       import { openOpenClawStateDatabase } from ${JSON.stringify(sourceUrl("../../state/openclaw-state-db.ts"))};
       import { borrowOpenClawStateDatabaseForAsyncRead } from ${JSON.stringify(sourceUrl("../../state/openclaw-state-db-cache.ts"))};
+      import { startFinalizationFixtureClock, advanceFinalizationFixtureClock } from ${JSON.stringify(finalizationFixtureClockUrl)};
 
       const trace = (line) => writeSync(1, "process proof: " + line + "\\n");
       const successor = process.argv[1] === "successor";
       // This startup read owns its reference, independently of server maintenance.
       const readOwner = new AsyncResource("late-startup-native-read");
       let read;
-      // Keep native supervisor discovery and short cleanup timers on real time.
-      const schedule = globalThis.setTimeout;
-      const cancel = globalThis.clearTimeout;
-      const longTimers = new Map();
-      function holdShutdownTimers() {
-        globalThis.setTimeout = (callback, delay, ...args) => {
-          const timer = schedule(callback, delay, ...args);
-          if (delay >= 60_000) longTimers.set(timer, () => callback(...args));
-          return timer;
-        };
-        globalThis.clearTimeout = (timer) => {
-          longTimers.delete(timer);
-          return cancel(timer);
-        };
-      }
       process.on("message", (message) => {
         if (message === "inspect") {
           read.assertCurrent();
@@ -235,12 +215,7 @@ posixIt(
           trace("borrow-retained");
         } else if (message === "expire") {
           // Advance the existing stop timer and its hard-watchdog fallback, not wall time.
-          globalThis.setTimeout = schedule;
-          globalThis.clearTimeout = cancel;
-          for (const [timer, fire] of longTimers) {
-            cancel(timer);
-            fire();
-          }
+          advanceFinalizationFixtureClock(1_000_000);
           assert.fail("the process-owned hard watchdog did not terminate the Gateway");
         }
       });
@@ -251,7 +226,7 @@ posixIt(
             const database = openOpenClawStateDatabase();
             read = readOwner.runInAsyncScope(() => borrowOpenClawStateDatabaseForAsyncRead(database.path));
             assert(read);
-            holdShutdownTimers();
+            startFinalizationFixtureClock();
           }
           setImmediate(() => {
             trace(successor ? "successor-started" : "gateway-ready");

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
-import type { PersistedUserTurnMessage } from "../../sessions/user-turn-transcript.types.js";
 import { closeOpenClawAgentDatabasesForTest } from "../../state/openclaw-agent-db.js";
 import { loadExactSessionEntryReadOnly, upsertSessionEntryCore } from "./session-accessor.js";
 import {
@@ -59,7 +59,7 @@ describe("answered-turn marker at committed-input admission", () => {
     // The marker's hash is carried from staging: it is not recoverable afterwards.
     expect(recorder.getPendingInputRequestHash?.()).toBe(requestHash);
     await recorder.withPendingInput?.(() => recorder.persistApproved());
-    recorder.finishPendingInput?.("interrupted");
+    recorder.finishPendingInput?.("interrupted", "failed");
   };
 
   /** The same committed source bytes arriving again under a NEW, unrelated run id. */
@@ -132,7 +132,7 @@ describe("answered-turn marker at committed-input admission", () => {
       false,
     );
     expect(retry.isPendingInputConsumed?.()).toBe(true);
-    retry.finishPendingInput?.("interrupted");
+    retry.finishPendingInput?.("interrupted", "failed");
   });
 
   it("admits from a second recorder instance when the first run never answered", async () => {
@@ -143,7 +143,7 @@ describe("answered-turn marker at committed-input admission", () => {
     });
     expect(await retry.stageApproved?.({ runId: "retry-run", assertCurrent: () => {} })).toBe(true);
     expect(retry.isPendingInputConsumed?.()).toBe(false);
-    retry.finishPendingInput?.("interrupted");
+    retry.finishPendingInput?.("interrupted", "failed");
   });
 
   it("writes no marker when the session id rotated before the patch", async () => {

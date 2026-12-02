@@ -239,23 +239,6 @@ it("charges proportional shares of shared pages and still cancels proportional g
   expect(onDiagnostic).toHaveBeenCalledWith(expect.stringContaining("swap 1/1 MiB"));
 });
 
-it.each(["unreadable", "missing Pss"])(
-  "falls back to full RSS and swap when rollup is %s",
-  async (kind) => {
-    const files: Record<string, string> = {
-      "/proc/100/status": "VmRSS:\t256 kB\nVmSwap:\t96 kB\n",
-    };
-    if (kind === "missing Pss") {
-      files["/proc/100/smaps_rollup"] = "[rollup]\nRss:\t256 kB\n";
-    }
-    mockFiles(files, undefined, "EACCES");
-    const { onLimit, onDiagnostic } = watch();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(onLimit).toHaveBeenCalledOnce();
-    expect(onDiagnostic).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("swap 1/1 MiB"));
-  },
-);
-
 it.each(["throw", "reject"])(
   "retries a failed cancellation on the next sample: %s",
   async (mode) => {

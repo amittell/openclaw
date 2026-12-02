@@ -30,11 +30,7 @@ import {
   isInternalMessageChannel,
   normalizeMessageChannel,
 } from "../utils/message-channel.js";
-import {
-  captureCommandOwnerAssertion,
-  getCommandOwnerAuthority,
-  type CommandOwnerAssertion,
-} from "./command-owner-authority.js";
+import { getCommandOwnerAuthority, type CommandOwnerAssertion } from "./command-owner-authority.js";
 import { getCommandSenderAuthority } from "./command-sender-authority.js";
 import {
   formatAllowFromList,
@@ -49,7 +45,10 @@ export type CommandAuthorization = {
   ownerList: string[];
   senderId?: string;
   senderIsOwner: boolean;
-  /** Rechecks the host-admitted owner capability after awaited work, when one is present. */
+  /**
+   * @deprecated Never set. The owner decision is fixed when the command is admitted; kept
+   * only so published plugin SDK readers still compile. Remove with the next SDK break.
+   */
   assertOwnerCurrent?: () => void;
   isAuthorizedSender: boolean;
   /** Retains command-policy admission independently of owner-only authority. */
@@ -272,8 +271,7 @@ function resolveOwnerAllowFromList(
       continue;
     }
     const remainder = trimmed.slice(separatorIndex + 1).trim();
-    // Loaded channels own direct-target formatting. An update can still compare the exact
-    // user ID when Doctor has explicitly withheld that channel's formatter.
+    // Doctor can defer a channel before its formatter is available. Preserve its exact user ID.
     if (
       normalizeChatChannelId(prefix) &&
       /^[^:]+:user:[^:\s*]+$/i.test(trimmed) &&
@@ -440,7 +438,6 @@ function resolveCommandAuthorizationState(
     Array.isArray(ctx.GatewayClientScopes) &&
     ctx.GatewayClientScopes.includes("operator.admin");
   const ownerAllowlistConfigured = explicitOwners.length > 0;
-  const assertOwnerCurrent = captureCommandOwnerAssertion(ctx);
   const senderIsOwner =
     senderIsOwnerByIdentity ||
     senderIsOwnerByScope ||
@@ -479,7 +476,6 @@ function resolveCommandAuthorizationState(
       ownerList: explicitOwners,
       senderId: senderId || undefined,
       senderIsOwner,
-      ...(assertOwnerCurrent ? { assertOwnerCurrent } : {}),
       isAuthorizedSender: access === "commands",
       from: from || undefined,
       to: to || undefined,

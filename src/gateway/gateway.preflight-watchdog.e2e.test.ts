@@ -11,11 +11,9 @@ import {
 import { SESSION_TOTAL_TOKENS_VERSION } from "../config/sessions/types.js";
 import { findSessionControllerOperationByRunId } from "../sessions/session-controller.queries.js";
 import { createChatFixture } from "./gateway-chat-fixture.test-support.js";
-import { buildOpenAiResponsesTestModel } from "./test-openai-responses-model.js";
 
-type ChatFixtureConfigure = NonNullable<
-  NonNullable<Parameters<typeof createChatFixture>[1]>["configure"]
->;
+type ChatFixtureConfigure = NonNullable<Parameters<typeof createChatFixture>[1]>["configure"] & {};
+import { buildOpenAiResponsesTestModel } from "./test-openai-responses-model.js";
 
 const sessionKey = "agent:main:main";
 const summaryModel = "preflight-summary";

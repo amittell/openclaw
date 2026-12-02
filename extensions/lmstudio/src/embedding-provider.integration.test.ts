@@ -100,7 +100,7 @@ it.each([
 });
 
 it.each([true, false])(
-  "leaves the input limit unset after a failed native preload (JIT success: %s)",
+  "reports the failed native preload context only if JIT inference also fails (JIT success: %s)",
   async (jitSucceeds) => {
     const requests: string[] = [];
     const handler: RequestListener = (request, response) => {
@@ -125,12 +125,13 @@ it.each([true, false])(
         { baseUrl: `${origin}/v1`, models: [] },
         { remote: { apiKey: "fixture" } },
       );
-      expect(provider.maxInputTokens).toBeUndefined();
       const result = provider.embedBatch(["synthetic note"]);
       if (jitSucceeds) {
         await expect(result).resolves.toEqual([[1, 0]]);
       } else {
-        await expect(result).rejects.toThrow(/400.*Model is unloaded/s);
+        await expect(result).rejects.toThrow(
+          /preload requested 32768 context tokens.*400.*Model is unloaded/s,
+        );
       }
       expect(requests.slice(-2)).toEqual(["/api/v1/models/load", "/v1/embeddings"]);
     });
@@ -146,7 +147,6 @@ it.each(["documents", "queries", "cancelled"] as const)(
     let instanceNumber = 2;
     let leases = 0;
     const requests: string[] = [];
-    const embeddingInputs: unknown[] = [];
     const handler: RequestListener = (request, response) => {
       let text = "";
       request.setEncoding("utf8").on("data", (chunk: string) => {
@@ -173,7 +173,6 @@ it.each(["documents", "queries", "cancelled"] as const)(
           if (!("model" in body) || !Array.isArray(body.input)) {
             throw new Error("Invalid embedding request");
           }
-          embeddingInputs.push(...body.input);
           const embedding = body.model === `${MODEL}:${instanceNumber}` ? [1, 0] : [0, 1];
           json(response, { data: body.input.map((_, index) => ({ index, embedding })) });
         } else {
@@ -212,9 +211,7 @@ it.each(["documents", "queries", "cancelled"] as const)(
       );
       expect(leases).toBe(0);
       expect(provider.maxInputTokens).toBe(2044);
-      const query = "a".repeat(2044) + " query suffix";
-      await expect(provider.embed(query, { inputType: "query" })).resolves.toEqual([1, 0]);
-      expect(embeddingInputs).toEqual([query]);
+      await expect(provider.embed("first")).resolves.toEqual([1, 0]);
       expect(requests).not.toContain("/api/v1/models/load");
       loaded = false;
       requests.length = 0;

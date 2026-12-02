@@ -1,7 +1,7 @@
 // The fork's answered-turn replay rule for re-presented user turns, split out of
 // session-accessor.pending-inputs.ts (line cap). It owns the answered-turn marker: the
 // request hash a run records when it reaches `final`, and the terminal test that reads it.
-import type { PersistedUserTurnMessage } from "../../sessions/user-turn-transcript.types.js";
+import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { preparePendingInputMessage } from "./session-accessor.pending-input-request.js";
 import type { SessionAccessScope } from "./session-accessor.sqlite-contract.js";
 import {
@@ -212,5 +212,7 @@ export async function resolveCommittedPendingInputReplay(params: {
       return operation();
     },
     finish: () => {},
+    release: () => {},
+    relinquish: () => {},
   };
 }

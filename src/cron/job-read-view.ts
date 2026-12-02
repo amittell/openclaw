@@ -71,9 +71,9 @@ export function cronJobDefinitionFromReadView(
   const {
     effectiveAgentId: _effectiveAgentId,
     configRevision: _configRevision,
+    reauthorizationRequired: _reauthorizationRequired,
     streamExecutionHost: _streamExecutionHost,
     payloadSource: _payloadSource,
-    reauthorizationRequired: _reauthorizationRequired,
     nextRunAtMs: _nextRunAtMs,
     lastRunAtMs: _lastRunAtMs,
     lastRunStatus: _lastRunStatus,

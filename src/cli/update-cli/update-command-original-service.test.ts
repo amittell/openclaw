@@ -628,23 +628,15 @@ it.for([
 );
 
 it.skipIf(process.platform === "win32")(
-  "certifies and restores a checkout service when the npm destination is absent",
+  "certifies a running service before an empty package destination is published",
   async () => {
-    await fs.mkdir(path.join(rootA, ".git"));
-    await fs.rm(rootB, { recursive: true });
-    await withOriginalRun(updateRun(state.env), async (opts) => {
-      const original = await observeOriginalManagedServiceRuntime({ root: rootB, opts }, before);
-      expect(original).toMatchObject({ root: rootA, verified: true });
-      before.stopped = true;
-      mocks.running = false;
-      await expect(rollbackOriginal(opts, original, true)).resolves.toMatchObject({
-        rolledBack: false,
-        originalServiceRecovery: "healthy",
-      });
-      expect(mocks.nativeRestart).toHaveBeenCalledOnce();
-      expect(mocks.nativeInstall).not.toHaveBeenCalled();
-      expect(mocks.restart).not.toHaveBeenCalled();
-      await expect(fs.lstat(rootB)).rejects.toMatchObject({ code: "ENOENT" });
+    const root = state.path("not-yet-installed");
+    const run: Run = updateRun(state.env);
+    await withUpdateCommandExecutor(run.runId, async (executor) => {
+      run.executorFence = await executor.enter(root, { serviceRoot: rootA });
+      await expect(
+        observeOriginalManagedServiceRuntime({ root, opts: { json: true, run } }, before),
+      ).resolves.toMatchObject({ root: rootA, verified: true });
     });
   },
 );

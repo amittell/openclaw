@@ -8,10 +8,7 @@ import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { isDiagnosticFlagEnabled } from "../infra/diagnostic-flags.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { planEffectiveModelCatalogRows } from "../model-catalog/index.js";
-import {
-  getActiveRemoteModelCatalog,
-  type ActiveRemoteModelCatalog,
-} from "../model-catalog/remote-overlay.js";
+import { getActiveRemoteModelCatalog } from "../model-catalog/remote-overlay.js";
 import { getCurrentPluginMetadataSnapshot } from "../plugins/current-plugin-metadata-snapshot.js";
 import { resolvePluginMetadataSnapshot } from "../plugins/plugin-metadata-snapshot.js";
 import type { PluginMetadataSnapshot } from "../plugins/plugin-metadata-snapshot.types.js";
@@ -26,7 +23,7 @@ import { assignProviderModelOrder, compareModelCatalogEntries } from "./model-ca
 import { createPreparedModelCatalogProviderNormalizer } from "./model-catalog-provider-normalizer.js";
 import type { ModelCatalogEntry, ModelCatalogSnapshot } from "./model-catalog.types.js";
 import { normalizeCatalogRouteBaseUrl } from "./model-compat-catalog.js";
-import { createConfiguredProviderCatalogModelIdNormalizer } from "./model-ref-shared.js";
+import { createConfiguredProviderCatalogModelIdNormalizer } from "./model-selection-normalize.js";
 import { buildConfiguredModelCatalog } from "./model-selection-shared.js";
 import { createModelCatalogIdentityKeyResolver } from "./openai-model-routes.js";
 import type { AuthStorageData } from "./sessions/index.js";
@@ -49,8 +46,9 @@ export type BuildPreparedModelCatalogParams = {
 
 type ManifestModelCatalogCacheEntry = {
   snapshot: PluginMetadataSnapshot;
-  // Preserve exact identity without keeping a retired worker snapshot alive.
-  remoteCatalog: WeakRef<ActiveRemoteModelCatalog> | undefined;
+  // The config can outlive the remote snapshot; cached rows do not own that snapshot.
+  // Use null for absence so a collected snapshot and a no-overlay plan cannot compare equal.
+  remoteCatalog: WeakRef<NonNullable<ReturnType<typeof getActiveRemoteModelCatalog>>> | null;
   rows: ModelCatalogEntry[];
 };
 let manifestModelCatalogCache = new WeakMap<OpenClawConfig, ManifestModelCatalogCacheEntry>();
@@ -263,7 +261,7 @@ function loadManifestModelCatalogRows(
     cached?.snapshot === snapshot &&
     (remoteCatalog
       ? cached.remoteCatalog?.deref() === remoteCatalog
-      : cached.remoteCatalog === undefined)
+      : cached.remoteCatalog === null)
   ) {
     return cached.rows;
   }
@@ -297,7 +295,7 @@ function loadManifestModelCatalogRows(
   });
   manifestModelCatalogCache.set(config, {
     snapshot,
-    remoteCatalog: remoteCatalog ? new WeakRef(remoteCatalog) : undefined,
+    remoteCatalog: remoteCatalog ? new WeakRef(remoteCatalog) : null,
     rows,
   });
   return rows;

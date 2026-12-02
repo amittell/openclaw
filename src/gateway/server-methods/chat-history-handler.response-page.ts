@@ -19,12 +19,13 @@ export function resolveChatHistoryResponsePage(
       historyPage.encodedMessagesDeflate,
     );
   }
-  return historyPage.encodedResponse
+  const { encodedResponse, messageModelIndex } = historyPage;
+  return encodedResponse
     ? {
-        ...historyPage.encodedResponse,
-        messages: new SerializedJsonArray(historyPage.encodedResponse.messages),
-        activity: historyPage.encodedResponse.activity
-          ? new SerializedJsonArray(historyPage.encodedResponse.activity)
+        ...encodedResponse,
+        messages: new SerializedJsonArray(encodedResponse.messages, messageModelIndex),
+        activity: encodedResponse.activity
+          ? new SerializedJsonArray(encodedResponse.activity)
           : undefined,
       }
     : prepareChatHistoryResponsePage(historyPage, options);

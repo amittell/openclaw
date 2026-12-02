@@ -15,12 +15,7 @@ afterEach(async () => {
 });
 
 function isolatedOptions() {
-  return {
-    env: {
-      OPENCLAW_STATE_DIR: tempDirs.make("openclaw-update-compaction-"),
-      HOME: tempDirs.make("openclaw-update-compaction-home-"),
-    },
-  };
+  return { env: { OPENCLAW_STATE_DIR: tempDirs.make("openclaw-update-compaction-") } };
 }
 function timedStep(step: string, status: "completed" | "failed" = "completed") {
   return { step, status, startedAtMs: 1_000, endedAtMs: 2_000 };
@@ -151,7 +146,7 @@ describe("update run ledger compaction", () => {
     );
   });
 
-  it("keeps actionable rows through late cleanup", () => {
+  it("keeps actionable rows through late cleanup and counts unavoidable warning overflow", () => {
     const options = isolatedOptions();
     const run = ledger.createUpdateRun({ trigger: "cli" }, options);
     const write = (step: Parameters<typeof ledger.recordUpdateRunStep>[1]) =>
@@ -188,7 +183,19 @@ describe("update run ledger compaction", () => {
     );
     expect(report.markdown).toContain(browserWarning);
     expect(persisted.steps.some((step) => step.step === "diagnostic:disposable")).toBe(false);
-    expect(Buffer.byteLength(JSON.stringify(persisted.steps))).toBeLessThanOrEqual(16 * 1024);
+
+    cleanup("warning:recovery-artifact-cleanup:extra");
+    state.closeOpenClawStateDatabaseForTest();
+    const overflow = ledger.getUpdateRun(run.runId, options)!;
+    const overflowReport = renderUpdateRunReport(toPublicUpdateRun(overflow));
+    expect(Buffer.byteLength(JSON.stringify(overflow.steps))).toBeLessThanOrEqual(16 * 1024);
+    expect(overflowReport.lines).toContain("Update history truncated: 3 rows omitted.");
+    expect(overflowReport.lines).toContain(
+      "Failed: service-refresh — Service definition unchanged.",
+    );
+    expect(overflowReport.lines).toContainEqual(
+      expect.stringContaining("Gateway service definition refresh is owed"),
+    );
   });
 
   it("reads and compacts pre-timing rows without adding timing steps", () => {

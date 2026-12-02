@@ -64,6 +64,10 @@ import {
   SQLITE_SIDECAR_SUFFIXES,
 } from "./sqlite-files.js";
 import { probeSqliteDatabaseHeaders } from "./sqlite-header-probe.js";
+import {
+  assertDeferredSqliteContent,
+  type DeferredSqliteContentCheck,
+} from "./sqlite-snapshot-file.js";
 import { createVerifiedSqliteSnapshot } from "./sqlite-snapshot.js";
 import {
   createLegacyAuditDatabaseWitness,
@@ -94,7 +98,7 @@ function findLegacyAuditBackupStateChange(
 // The sealed inventory also bounds header answers to one backup capture.
 const sqliteHeaderAnswers = new WeakMap<BackupResourceInventory, Map<string, boolean>>();
 
-function stripSqliteSidecarSuffix(sourcePath: string): string {
+export function stripSqliteSidecarSuffix(sourcePath: string): string {
   const sidecarSuffix = SQLITE_SIDECAR_SUFFIXES.find((suffix) => sourcePath.endsWith(suffix));
   return sidecarSuffix ? sourcePath.slice(0, -sidecarSuffix.length) : sourcePath;
 }
@@ -313,8 +317,10 @@ export async function createBackupSqliteSnapshotPlan(params: {
   postgresAnchors: BackupManifestPostgresAnchor[];
   discoveredSourcePaths: Set<string>;
   sharedDatabaseSourcePath?: string;
+  deferredContentChecks: Map<string, DeferredSqliteContentCheck>;
 }> {
   const capturedSnapshots = new Map<BackupSqliteSourceGroup, string>();
+  const deferredContentChecks = new Map<string, DeferredSqliteContentCheck>();
   const snapshots: SqliteBackupAsset[] = [];
   const postgresSnapshots: Array<{ sourcePath: string; manifestSha256: string }> = [];
   const postgresAnchors: BackupManifestPostgresAnchor[] = [];
@@ -361,10 +367,11 @@ export async function createBackupSqliteSnapshotPlan(params: {
     let currentStage: keyof typeof stages = "online-copy";
     let hasPostgresAnchor: boolean | undefined;
     try {
-      const capture = () =>
-        createVerifiedSqliteSnapshot({
+      const capture = async () => {
+        const snapshot = await createVerifiedSqliteSnapshot({
           sourcePath: sourceDatabasePath,
           targetPath: sourcePath,
+          deferPublishedContentCheck: true,
           ...(params.onProgress
             ? {
                 onStage: (stage: keyof typeof stages, phase: "start" | "done", bytes: number) => {
@@ -460,13 +467,33 @@ export async function createBackupSqliteSnapshotPlan(params: {
             });
           },
         });
+        if (snapshot.deferredContentCheck) {
+          deferredContentChecks.set(path.resolve(sourcePath), {
+            identity: snapshot.deferredContentCheck.identity,
+            content: { sha256: snapshot.sha256, sizeBytes: snapshot.sizeBytes },
+          });
+        }
+      };
       const capturedPath = capturedSnapshots.get(sourceGroup);
       // Alias staging reuses the private image but still validates its journal binding.
-      await captureBackupSqliteSourceGroup(sourceGroup, () =>
-        capturedPath
-          ? fs.copyFile(capturedPath, sourcePath, fs.constants.COPYFILE_EXCL)
-          : capture(),
-      );
+      await captureBackupSqliteSourceGroup(sourceGroup, async () => {
+        if (capturedPath) {
+          const check = deferredContentChecks.get(path.resolve(capturedPath));
+          if (check) {
+            await assertDeferredSqliteContent(capturedPath, check);
+          }
+          await fs.copyFile(capturedPath, sourcePath, fs.constants.COPYFILE_EXCL);
+          // Keep both comparisons: a pre-copy check does not cover a mutation during copying.
+          if (check) {
+            deferredContentChecks.set(path.resolve(sourcePath), {
+              identity: await fs.lstat(sourcePath, { bigint: true }),
+              content: check.content,
+            });
+          }
+        } else {
+          await capture();
+        }
+      });
       capturedSnapshots.set(sourceGroup, sourcePath);
     } catch (error) {
       const stateChange = findLegacyAuditBackupStateChange(error);
@@ -684,5 +711,6 @@ export async function createBackupSqliteSnapshotPlan(params: {
     postgresAnchors,
     discoveredSourcePaths: discovery.discoveredSourcePaths,
     sharedDatabaseSourcePath,
+    deferredContentChecks,
   };
 }

@@ -12,6 +12,7 @@ import { resolveSessionAgentIds } from "../agent-scope.js";
 import { isStrictAgenticExecutionContractActive } from "../execution-contract.js";
 import type { FailoverReason } from "../failover/signal.js";
 import { agentHarnessEnforcesConversationToolPolicy } from "../harness/support.js";
+import { assertModelFallbackTranscriptContinuable } from "../model-fallback-transcript-continuation.js";
 import { readCapturedPreparedModelRuntimeCatalog } from "../prepared-model-runtime.capture.js";
 import type { ToolOutcomeObservation } from "../tool-outcome-observation.js";
 import { normalizeUsage } from "../usage.js";
@@ -125,6 +126,12 @@ export async function runPreparedEmbeddedLoop(
     getApiKeyInfo,
   } = preparedRuntime;
   const initialHarness = preparedRuntime.snapshot().agentHarness;
+  if (preparedRuntime.snapshot().pluginHarnessOwnsTransport) {
+    // A native harness thread takes every prompt as a new turn.
+    assertModelFallbackTranscriptContinuable(params.runId, `${initialHarness.id} harness`);
+  }
+  // An earlier candidate of this turn already ran tools; this run continues its transcript.
+  const transcriptContinuation = getAgentRunContext(params.runId)?.transcriptContinuation;
   const traceAttempts: TraceAttempt[] = [];
   // Same-model retry diagnostics inform exhaustion, not model-routing authority.
   const resolveRuntimeFallbackReason = (): string | null =>
@@ -204,9 +211,13 @@ export async function runPreparedEmbeddedLoop(
       hookRunner,
       hookContext: hookCtx,
       sessionPromptState,
+      isTurnTainted: turnTaintState.isTainted,
     });
     let authRetryPending = false;
-    let accumulatedReplayState = createEmbeddedRunReplayState();
+    // The handed-off transcript holds the earlier candidate's tool side effects.
+    let accumulatedReplayState = createEmbeddedRunReplayState(
+      transcriptContinuation ? { replayInvalid: true, hadPotentialSideEffects: true } : undefined,
+    );
     const attemptCarryover = createAttemptCarryover();
     while (true) {
       // Every retry keeps its exact admission; only transcript mutation requires a writer claim.
@@ -433,7 +444,8 @@ export async function runPreparedEmbeddedLoop(
         }
         if (refusal?.category !== "misalignment" && permissionChanges.prepareRestart()) {
           input.laneController.throwIfAborted();
-          sessionPromptState.continueFromCurrentTranscript();
+          // The operator aborted this attempt mid-flight; its tail can hold partial output.
+          sessionPromptState.continueFromCurrentTranscript({ unsettledTail: true });
           // Operator-directed continuation is not a failed-model retry. The old
           // attempt's usage and tool evidence were normalized above, not replayed.
           recordRunRetry(runRetryBudget, "progress_continuation");
@@ -517,6 +529,7 @@ export async function runPreparedEmbeddedLoop(
           rateLimitRetriesExhausted: failoverRetryController.rateLimitRetriesExhausted,
           traceAttempts,
           suspensionSessionId: sessionPromptState.sessionId ?? params.sessionId,
+          transcriptContinuationFallback: recovery.transcriptContinuationFallback,
         });
         preparedRuntime.setThinkLevel(assistantFailureOutcome.thinkLevel);
         authRetryPending = assistantFailureOutcome.authRetryPending;
@@ -569,6 +582,7 @@ export async function runPreparedEmbeddedLoop(
 
         const terminalTimeoutResult = resolveEmbeddedRunTerminalTimeout({
           terminalPrepared,
+          runParams: params,
           attempt: terminalAttempt,
           terminalState: resolvedTerminalState,
           resolveReplayInvalid: resolveReplayInvalidForAttempt,

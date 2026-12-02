@@ -1,12 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { toErrorObject } from "@openclaw/normalization-core/error-coercion";
+import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 import { getRootOptionAwareCommandPath } from "../infra/cli-root-options.js";
 import { classifyOpenClawArgv } from "../infra/gateway-process-argv.js";
 import { resolveEnvironmentValue } from "../infra/process-env.js";
+import { ignoreNonCleanupCommandError } from "../process/exec-result.js";
+import { sleep } from "../utils.js";
 import { formatLine } from "./output.js";
 import { OPENCLAW_WRAPPER_ENV_KEY, resolveOpenClawWrapperPath } from "./program-args.js";
-import { runScheduledTaskOrThrow, type ScheduledTaskActivation } from "./schtasks-activation.js";
 import { execScheduledTaskEnabledChange, execSchtasks } from "./schtasks-exec.js";
 import {
   readScheduledTaskCommand,
@@ -17,7 +19,9 @@ import {
   describeUnverifiedPortListeners,
   waitForGatewayPortRelease,
 } from "./schtasks-port-diagnostics.js";
+import { readWindowsProcessSnapshot } from "./schtasks-process-snapshot.js";
 import {
+  readBoundedScheduledTaskProcess,
   resolveScheduledTaskGatewayContext,
   shouldManageGatewayListenerPort,
   terminateGatewayProcessTree,
@@ -29,11 +33,15 @@ import {
   isRegisteredScheduledTask,
   isScheduledTaskDefinitelyNotRunning,
   isStartupEntryInstalled,
+  launchFallbackTaskScript,
+  readScheduledTaskRuntime,
   removeStartupEntries,
   resolveFallbackRuntime,
   restartStartupEntry,
   startStartupEntry,
   stopStartupEntry,
+  SCHEDULED_TASK_FALLBACK_POLL_MS,
+  SCHEDULED_TASK_FALLBACK_TIMEOUT_MS,
   terminateInstalledStartupRuntime,
   waitForScheduledTaskRunningEvidence,
 } from "./schtasks-runtime.js";
@@ -53,17 +61,149 @@ import { createGatewayLifecycleMutationReporter } from "./service-mutation.js";
 import { withGatewayServiceOperationLock } from "./service-operation-lock.js";
 import { fingerprintGatewayServiceDefinition } from "./service-rebind.js";
 import type {
+  GatewayServiceCommandConfig,
   GatewayServiceControlArgs,
   GatewayServiceEnv,
   GatewayServiceRestartResult,
 } from "./service-types.js";
-import { isUpdateOwnedGatewayServiceCommand } from "./service-update-authority.js";
 
-export { runScheduledTaskOrThrow, type ScheduledTaskActivation };
 type ScheduledTaskRestartResult = GatewayServiceRestartResult & {
   taskSettlement?: ScheduledTaskSettlement;
   restartRecovery?: "sqlite-owner-read";
 };
+export type ScheduledTaskActivation = "scheduled-task" | "direct-fallback";
+
+async function shouldFallbackScheduledTaskLaunch(params: {
+  env: GatewayServiceEnv;
+  scriptPath: string;
+  command: GatewayServiceCommandConfig | null;
+}): Promise<boolean> {
+  const deadline = performance.now() + SCHEDULED_TASK_FALLBACK_TIMEOUT_MS;
+  const readLaunchObservation = async (timeoutMs: number) => {
+    const runtime = await readScheduledTaskRuntime(params.env, {
+      timeoutMs,
+      commandInspection: params.command
+        ? { kind: "present", command: params.command }
+        : { kind: "absent" },
+    }).catch(() => null);
+    let state: "running" | "not-yet-run" | "stopped-success" | "other" = "other";
+    if (runtime?.status === "running") {
+      state = "running";
+    } else if (runtime?.status === "stopped") {
+      // SCHED_S_TASK_HAS_NOT_RUN is history, and only a stopped task is a fallback candidate.
+      if (runtime.lastRunResult === "267011") {
+        state = "not-yet-run";
+      } else if (runtime.lastRunResult === "0") {
+        state = "stopped-success";
+      }
+    }
+    return {
+      state,
+      signature: [runtime?.state, runtime?.lastRunTime, runtime?.lastRunResult, runtime?.detail]
+        .filter(Boolean)
+        .join("|"),
+    };
+  };
+
+  const hasLaunchEvidence = async (): Promise<boolean> => {
+    const observed = await readBoundedScheduledTaskProcess(params.env, deadline, params.command);
+    if (observed?.pid) {
+      return true;
+    }
+
+    const scriptPathNeedle = normalizeLowercaseStringOrEmpty(
+      params.scriptPath.replaceAll("/", "\\"),
+    );
+    if (!scriptPathNeedle) {
+      return false;
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      return false;
+    }
+    const entries = readWindowsProcessSnapshot(remaining);
+    if (!entries) {
+      return false;
+    }
+    return entries.some((entry) =>
+      normalizeLowercaseStringOrEmpty(entry.CommandLine ?? "")
+        .replaceAll("/", "\\")
+        .includes(scriptPathNeedle),
+    );
+  };
+
+  let previous = await readLaunchObservation(deadline - performance.now());
+  if (previous.state !== "not-yet-run" && previous.state !== "stopped-success") {
+    return false;
+  }
+  while (performance.now() < deadline) {
+    await sleep(Math.min(SCHEDULED_TASK_FALLBACK_POLL_MS, deadline - performance.now()));
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      break;
+    }
+    const current = await readLaunchObservation(Math.min(5_000, remaining));
+    if (current.state !== "not-yet-run" && current.state !== "stopped-success") {
+      return false;
+    }
+    if (
+      current.state === "not-yet-run" &&
+      previous.state === "not-yet-run" &&
+      current.signature !== previous.signature
+    ) {
+      return false;
+    }
+    // A queued task may finish before its process is observable; the reverse transition means a new run is starting.
+    if (previous.state === "stopped-success" && current.state === "not-yet-run") {
+      return false;
+    }
+    previous = current;
+    if (performance.now() < deadline && (await hasLaunchEvidence())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function runScheduledTaskOrThrow(params: {
+  taskName: string;
+  env: GatewayServiceEnv;
+  scriptPath: string;
+  onMutation?: () => void;
+  assertCurrent?: () => void;
+  beforeMutation?: GatewayServiceControlArgs["beforeMutation"];
+  prepareEffect?: GatewayServiceControlArgs["prepareEffect"];
+  allowFallback?: boolean;
+}): Promise<ScheduledTaskActivation> {
+  const command =
+    (await readScheduledTaskCommand(params.env).catch(ignoreNonCleanupCommandError)) ?? null;
+  params.assertCurrent?.();
+  await params.beforeMutation?.();
+  await params.prepareEffect?.();
+  params.assertCurrent?.();
+  const run = await execSchtasks(["/Run", "/TN", params.taskName]);
+  if (run.code !== 0) {
+    throw new Error(`schtasks run failed: ${run.stderr || run.stdout}`.trim());
+  }
+  params.onMutation?.();
+  if (
+    !(await shouldFallbackScheduledTaskLaunch({
+      env: params.env,
+      scriptPath: params.scriptPath,
+      command,
+    }))
+  ) {
+    return "scheduled-task";
+  }
+  if (params.allowFallback !== false && !shouldManageGatewayListenerPort(params.env)) {
+    await launchFallbackTaskScript(params.env, command, params.assertCurrent);
+    return "direct-fallback";
+  }
+  throw new Error(
+    `Scheduled Task ${params.taskName} did not start within ${SCHEDULED_TASK_FALLBACK_TIMEOUT_MS / 1000}s after schtasks /Run; refusing a direct fallback because the queued task could still start.`,
+  );
+}
+
 export async function readScheduledTaskDefinition(env: GatewayServiceEnv): Promise<string> {
   const result = await execSchtasks(["/Query", "/TN", resolveTaskName(env), "/XML"]);
   const xml = result.stdout.replace(/^\uFEFF/u, "").replaceAll(String.fromCharCode(0), "");
@@ -495,7 +635,6 @@ export async function restartRegisteredScheduledTask(params: {
   const shouldRemoveStartup =
     activation === "scheduled-task" &&
     !params.preserveDefinition &&
-    !params.prepareEffect &&
     (await isStartupEntryInstalled(params.env));
   if (
     activation === "scheduled-task" &&
@@ -530,25 +669,11 @@ export async function restartScheduledTask({
   assertCurrent,
   beforeMutation,
   prepareEffect,
-  updateHandoff,
   warn,
 }: GatewayServiceControlArgs): Promise<ScheduledTaskRestartResult> {
   const effectiveEnv = env ?? (process.env as GatewayServiceEnv);
   const reportMutation = createGatewayLifecycleMutationReporter(onMutation);
-  const updateOwnsGateway =
-    isUpdateOwnedGatewayServiceCommand() && shouldManageGatewayListenerPort(effectiveEnv);
-  const prepareActivation = updateOwnsGateway
-    ? async () => {
-        const state = await import("../state/openclaw-state-db-cache.js");
-        await state.joinOpenClawStateDatabaseBorrowers();
-        await state.releaseOpenClawStateDatabaseCustody();
-        await prepareEffect?.();
-      }
-    : prepareEffect;
   if (await shouldControlStartupEntry(effectiveEnv)) {
-    if (prepareActivation || updateHandoff) {
-      throw new Error("Update-owned Scheduled Task restart cannot use the Startup fallback.");
-    }
     return restartStartupEntry(
       effectiveEnv,
       stdout,
@@ -561,7 +686,7 @@ export async function restartScheduledTask({
     preserveDefinition,
     assertCurrent,
     beforeMutation,
-    prepareEffect: prepareActivation,
+    prepareEffect,
     env: effectiveEnv,
     stdout,
     mode: { kind: "standard" },

@@ -6,6 +6,7 @@ import { resolveSubagentChildAuthority } from "./subagent-child-owner-match.js";
 import {
   SUBAGENT_ENDED_REASON_COMPLETE,
   SUBAGENT_ENDED_REASON_ERROR,
+  SUBAGENT_RESTART_INTERRUPTED_ERROR,
 } from "./subagent-lifecycle-events.js";
 import type { createSubagentRegistryCompletionRuntime } from "./subagent-registry-completion-runtime.js";
 import { subagentRegistryLog } from "./subagent-registry-lifecycle-log.js";
@@ -56,6 +57,15 @@ export async function settleUnreachableYieldedSubagentRun(params: {
         requester.lastRunId === requesterCompletion.runId);
   }
   const retired = subagentRuns.isCompletionAuthorityRetired(entry);
+  if (requesterEnded && !retired && isYieldedSubagentRun(entry) && entry.waitForMessage) {
+    // The parent may finish before its retained send replays after a plugin reload.
+    // Both lifecycle events and periodic sweeps consume that handoff owner's live fact.
+    const { hasRetainedSessionSendForSubagent } =
+      await import("../../tools/sessions-send-self-hold.js");
+    if (hasRetainedSessionSendForSubagent(entry)) {
+      return false;
+    }
+  }
   let continuation = isYieldedSubagentRun(entry)
     ? resolveYieldedRunContinuation(entry, requesterEnded)
     : undefined;
@@ -127,9 +137,6 @@ export async function settleUnreachableYieldedSubagentRun(params: {
   }
   return true;
 }
-
-const SUBAGENT_RESTART_INTERRUPTED_ERROR =
-  "The Gateway stopped before this subagent finished. Its run did not survive the restart; inspect its saved work before retrying.";
 
 /**
  * Settles a running row hydrated from an earlier Gateway process. Restore retires its

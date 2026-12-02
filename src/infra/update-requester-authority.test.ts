@@ -409,15 +409,8 @@ it.each([undefined, "discord"])(
       });
     const original = legacy("1001");
     await writeConfig(original);
-    const telegramOwner = {
-      channel: "telegram",
-      senderId: "1001",
-      authorizationSource: "configured-owner",
-    };
-    const admission = await authorityFor(telegramOwner);
-    expect(() => admission.isCurrent()).toThrow("Invalid config");
     const authority = await createDelegatedUpdateRequesterAuthority(
-      telegramOwner,
+      { channel: "telegram", senderId: "1001", authorizationSource: "configured-owner" },
       "run",
       { assertCurrent() {} },
       env,

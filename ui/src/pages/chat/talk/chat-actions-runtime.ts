@@ -6,8 +6,7 @@ import type { GatewaySpeechPlayback } from "../../../lib/speech-playback.ts";
 import type { ChatRealtimeState, stopChatRealtimeTalk } from "../chat-realtime.ts";
 import { persistedMessageEntryId } from "../chat-thread-items.ts";
 import { orderRealtimeTalkConversation, updateRealtimeTalkConversation } from "./conversation.ts";
-import { RealtimeTalkSelectedMicrophoneError } from "./input-acquisition.ts";
-import { discoverRealtimeTalkDevices } from "./input.ts";
+import { discoverRealtimeTalkCameras, RealtimeTalkSelectedMicrophoneError } from "./input.ts";
 import { RealtimeTalkSession } from "./session.ts";
 import type { SplitTalkOptions } from "./split.ts";
 import { RealtimeTalkVoiceSelection } from "./voice-selection.ts";
@@ -35,7 +34,7 @@ const showCameraError = (state: ChatRealtimeState, error: unknown) => {
   });
 };
 async function refreshCameraDevices(state: ChatRealtimeState, session: RealtimeTalkSession) {
-  const result = await discoverRealtimeTalkDevices(() => false, "videoinput");
+  const result = await discoverRealtimeTalkCameras(() => false);
   if (state.realtimeTalk.snapshot.realtimeTalkSession === session) {
     state.realtimeTalk.update({ realtimeTalkCameraDevices: result.devices });
   }
@@ -208,6 +207,8 @@ export async function startChatRealtimeSession(
     client,
     sessionKey,
     {
+      // Not gated on the current session: End Talk detaches the run, which keeps going in chat.
+      onConsultRun: (run) => state.adoptTalkConsultRun?.(run),
       onStatus: forCurrentSession((status, detail) => {
         state.realtimeTalk.update({
           realtimeTalkStatus: status,

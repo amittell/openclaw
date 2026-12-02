@@ -7,28 +7,30 @@ import {
 import { PluginInstance } from "../../plugins/plugin-instance.js";
 import { createTestPluginRegistry } from "../../plugins/registry-runtime.test-helpers.js";
 import { createPluginRecord } from "../../plugins/status.test-helpers.js";
-import { isSessionControllerWorkActive } from "../../sessions/session-controller.lifecycle.js";
-import { makeIsolatedAgentParamsFixture } from "./job-fixtures.js";
-import { setupRunCronIsolatedAgentTurnSuite } from "./run.suite-helpers.js";
+import type { SessionEffectRef } from "../../sessions/session-controller.contracts.js";
 import {
-  acquirePreparedModelRuntimeMock,
-  removeCronRunContinuationSessionIfIdleMock,
-} from "./run.test-harness.js";
+  beginSessionEffect,
+  captureSessionTarget,
+} from "../../sessions/session-controller.lifecycle.js";
+import { makeIsolatedAgentParamsFixture } from "./job-fixtures.js";
+import { prepareCronRunContext } from "./run-prepare-context.js";
 
-const { prepareCronRunContext } = await import("./run-prepare.js");
-const sessionState = await import("./run-session-state.js");
-
-setupRunCronIsolatedAgentTurnSuite({ fast: true });
+const { resolvePreparation } = vi.hoisted(() => ({ resolvePreparation: vi.fn() }));
+// mock-isolation: Supply completed preparation; real lease disposal and session admission own the assertion.
+vi.mock("./run-prepare.js", () => ({ resolveCronRunPreparation: resolvePreparation }));
+// mock-isolation: Continuation deletion is external I/O; admission and resource release stay real.
+vi.mock("../run-continuation-cleanup.js", () => ({
+  removeCronRunContinuationSessionIfIdle: vi.fn(async () => {}),
+}));
 
 it("releases the selected plugin generation when cancelled before session execution", async () => {
   const controller = new AbortController();
   const cancelled = new Error("cancel prepared cron before execution");
-  const input = makeIsolatedAgentParamsFixture({ abortSignal: controller.signal });
   const { registry } = createTestPluginRegistry();
   const record = createPluginRecord({ id: "cron-runtime", status: "loaded" });
   registry.plugins.push(record);
   const instance = new PluginInstance(record.id, { record, registry });
-  const snapshot = createModelRuntimeChoiceOwnerFixture(input.cfg, () => true, {
+  const snapshot = createModelRuntimeChoiceOwnerFixture({}, () => true, {
     pluginRegistry: registry,
   });
   const generation = {
@@ -41,29 +43,44 @@ it("releases the selected plugin generation when cancelled before session execut
   const releasePublication = ownPreparedPluginGeneration(generation).retain();
   const lease = createPreparedModelRuntimeLease(snapshot, generation);
   lease.run(instance.wrap(() => undefined));
-  acquirePreparedModelRuntimeMock.mockResolvedValue(lease);
-
-  const continuation = vi.spyOn(sessionState, "createCronRunContinuationSession").mockReturnValue({
-    initialize: async () => {
+  const sessionKey = "agent:main:cron:cancelled";
+  const storePath = "/tmp/cron-lease-owner/openclaw-agent.sqlite";
+  let sessionPreparationEffect: SessionEffectRef | undefined;
+  resolvePreparation.mockResolvedValue({
+    ok: true,
+    resources: new AsyncDisposableStack(),
+    admission: {
+      agentId: "main",
+      sessionKey,
+      storePath,
+      signal: controller.signal,
+      onInterrupt: () => {},
+    },
+    prepare: async () => {
+      sessionPreparationEffect = await beginSessionEffect({
+        target: captureSessionTarget({ storeScope: storePath, sessionKey }),
+        signal: controller.signal,
+      });
       expect(instance.retainedWorkCount).toBe(1);
       controller.abort(cancelled);
+      return {
+        ok: true,
+        context: {
+          preparedModelRuntimeLease: lease,
+          sessionPreparationEffect,
+          runContinuationSession: {},
+          runSessionKey: sessionKey,
+          runSessionId: "prepared-run",
+          cronSession: { storePath },
+        },
+      };
     },
-    sync: async () => {},
-    seal: async () => {},
-    recordScheduledMemoryParent: async () => {},
-  });
-  const cleanupState: Array<{ admitted: boolean; retainedWork: number }> = [];
-  removeCronRunContinuationSessionIfIdleMock.mockImplementation(async (sessionKey) => {
-    cleanupState.push({
-      admitted: isSessionControllerWorkActive("/tmp/store.json", [sessionKey]),
-      retainedWork: instance.retainedWorkCount,
-    });
   });
   const runPrepared = vi.fn();
   try {
     await expect(
       prepareCronRunContext({
-        input,
+        input: makeIsolatedAgentParamsFixture(),
         isFastTestEnv: true,
         onLifecycleInterrupt: () => {},
         runPrepared,
@@ -71,9 +88,8 @@ it("releases the selected plugin generation when cancelled before session execut
     ).rejects.toThrow(cancelled);
     expect(runPrepared).not.toHaveBeenCalled();
     expect(instance.retainedWorkCount).toBe(0);
-    expect(cleanupState).toEqual([{ admitted: false, retainedWork: 1 }]);
   } finally {
-    continuation.mockRestore();
+    sessionPreparationEffect?.release();
     await lease[Symbol.asyncDispose]();
     await releasePublication();
   }

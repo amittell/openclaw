@@ -61,10 +61,9 @@ import {
   type CapturedReplyToolAuthoritySession,
 } from "./reply-tool-authority-cohort.js";
 import {
-  assertCurrentOperatorAuthority,
+  assertIssuedOperatorAuthority,
   captureReplyToolAuthorityContinuation,
   projectReplyToolAuthorityInput,
-  reauthorizeReplyToolAuthorityInput,
 } from "./reply-tool-authority-inbound.js";
 import {
   captureMemoryReplyToolAuthoritySession,
@@ -160,7 +159,7 @@ function resolveFollowupRunToolAuthorityFingerprint(
   const execution = snapshot.run;
   const { provider, model, capabilityProfile } = preparedContext;
   const authority = snapshot.operatorAuthority;
-  assertCurrentOperatorAuthority(authority);
+  assertIssuedOperatorAuthority(authority);
   const { screenTarget, themeProfileId } = resolveReplyPersonalToolTargets(
     snapshot,
     capabilityProfile,
@@ -360,7 +359,7 @@ function createReplyToolAuthority(
         ? resolveSessionStorePathCore(configuredStore, { agentId, env })
         : undefined,
     },
-    () => assertCurrentOperatorAuthority(snapshot.operatorAuthority),
+    () => assertIssuedOperatorAuthority(snapshot.operatorAuthority),
   );
   const readMemoryEntry = memory?.readEntry;
   const memoryCapabilities = memory?.capabilities;
@@ -372,7 +371,7 @@ function createReplyToolAuthority(
     if (closed) {
       throw new Error("Reply tool authority is closed");
     }
-    assertCurrentOperatorAuthority(snapshot.operatorAuthority);
+    assertIssuedOperatorAuthority(snapshot.operatorAuthority);
   };
   const close = () => {
     closed = true;
@@ -447,7 +446,7 @@ function createReplyToolAuthority(
   };
   const prepareFresh = async (input: ReplyToolAuthorityInput, route?: ReplyToolAuthorityRoute) => {
     assertOpen();
-    assertCurrentOperatorAuthority(input.operatorAuthority);
+    assertIssuedOperatorAuthority(input.operatorAuthority);
     let entry: SessionEntry | undefined;
     if (readMemoryEntry) {
       entry = readMemoryEntry();
@@ -490,7 +489,7 @@ function createReplyToolAuthority(
   ) => {
     const prepared = await prepare(projectInput(caller), route);
     if (!("requesterOrigin" in caller)) {
-      assertCurrentOperatorAuthority(caller.operatorAuthority);
+      assertIssuedOperatorAuthority(caller.operatorAuthority);
     }
     projectionRead = prepared;
     return prepared.read();
@@ -582,10 +581,10 @@ function createReplyToolAuthority(
           assertCurrent();
           const participant = caller && "kind" in caller ? caller.caller : caller;
           if (participant && !("requesterOrigin" in participant)) {
-            assertCurrentOperatorAuthority(participant.operatorAuthority);
+            assertIssuedOperatorAuthority(participant.operatorAuthority);
           }
         };
-        reauthorizeReplyToolAuthorityInput(snapshot, caller);
+        assertCallerCurrent();
         if (readMemoryEntry) {
           const policy = await prepareSessionCapabilityRead(() => {
             assertCallerCurrent();

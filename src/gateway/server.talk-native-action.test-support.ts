@@ -313,7 +313,7 @@ export async function runTalkCallerReplay({
         ok: false,
         error: {
           code: "INVALID_REQUEST",
-          details: { reason: "chat-input-cancelled", endCause: "user-stop" },
+          details: { reason: "chat-input-cancelled", endCause: "failed" },
         },
       });
       await expectEffects(dispatches, effectText);

@@ -355,7 +355,7 @@ describe("gateway WebSocket chat abort settlement", () => {
           payload: terminalResponse.payload,
         });
 
-        // Replay follows the terminal wait; native acceptance without consumption can still be cancelled.
+        // Read replay only after the original terminal wait; cancelled input must not look accepted.
         const replay = await rpcReq(socket, "chat.send", sendParameters);
         if (settlement === "accepted-injection") {
           expect(replay).toMatchObject({

@@ -64,7 +64,7 @@ suite.define(() => {
             email: "home-owner@example.test",
             name: "Home Owner",
             role: "owner",
-            scopes: ["operator.read", "operator.write", "operator.admin"],
+            scopes: [...CONTROL_UI_OPERATOR_SCOPES],
           },
           {
             email: "home-reader@example.test",
@@ -168,16 +168,9 @@ suite.define(() => {
           await waitForControlUiGatewayReady(page);
           expect(
             await evaluateControlUiContext(page, (app) =>
-              app.gateway.snapshot.hello?.auth?.scopes?.toSorted((left, right) =>
-                left.localeCompare(right),
-              ),
+              app.gateway.snapshot.hello?.auth?.scopes?.toSorted(),
             ),
-          ).toEqual(
-            // Admin covers the browser’s full requested scope set; the reader stays narrowly scoped.
-            (person.role === "owner" ? CONTROL_UI_OPERATOR_SCOPES : person.scopes).toSorted(
-              (left, right) => left.localeCompare(right),
-            ),
-          );
+          ).toEqual(person.scopes.toSorted());
           if (index === 0) {
             await rpc(page, "sessions.create", { key: homeKey, label: "Home release notes" });
             await rpc(page, "chat.inject", { sessionKey: homeKey, message });

@@ -22,7 +22,6 @@ import {
 import { controlUiPluginPolicyKey } from "./control-ui-plugin-policy.js";
 import { GATEWAY_EVENTS } from "./events.js";
 import { startOpenClawIdPeopleEvents } from "./openclaw-id/people-events.js";
-import { startOpenClawIdRuntimeEffects } from "./openclaw-id/start-runtime-effects.js";
 import {
   indexPluginNodeCapabilitySurfaces,
   reconcileClientPluginNodeCapabilities,
@@ -33,6 +32,7 @@ import type { GatewayKernelRuntime } from "./server-kernel-request-runtime.js";
 import { clearGatewayMaintenanceHandles } from "./server-maintenance-lifecycle.js";
 import { refreshConnectedNodeSurfaceCaches } from "./server-methods/nodes.read.js";
 import { assertGatewayRuntimeSecurityConfig } from "./server-runtime-config.js";
+import { logGatewayReady } from "./server-startup-readiness.js";
 import { startGatewayTlsRenewal } from "./server-tls-renewal.js";
 import type { GatewayHttpTransport } from "./server-transport-bridge.js";
 import { startWorkerHumanPresence } from "./server/client-human-presence.js";
@@ -399,15 +399,10 @@ export async function finishGatewayStartup(params: {
       ? []
       : await startupTrace.measure("runtime.worker-pool-metrics", collectGatewayWorkerPoolMetrics)),
   ]);
-  const preparedReadiness = await getReadiness.prepare();
-  if (!lifecycle.closePreludeStarted && preparedReadiness.publish().ready) {
-    startupTrace.mark("ready");
-    log.info(
-      opts.updateCanary
-        ? "candidate gateway ready; autonomous sidecars suppressed"
-        : "gateway ready",
-    );
-  }
+  await logGatewayReady(
+    { getReadiness, log, startupTrace, isClosing: () => lifecycle.closePreludeStarted },
+    opts.updateCanary,
+  );
   finishGatewayRestartTrace("restart.ready", collectGatewayProcessMemoryUsageMb());
   if (opts.updateCanary) {
     // Copied queues and jobs must not resume; the canary owns only startup probes.
@@ -423,12 +418,24 @@ export async function finishGatewayStartup(params: {
       log,
     }),
   );
-  startOpenClawIdRuntimeEffects({
-    service: runtime.openclawIdService,
-    clients,
-    context: gatewayRequestContext,
-    log,
+  runtime.openclawIdService.bindEffects(async () => {
+    const [{ createOpenClawIdRemovalEffects }, { createOpenClawIdMemberActivity }] =
+      await Promise.all([
+        import("./openclaw-id/removal-effects.js"),
+        import("./openclaw-id/member-activity.js"),
+      ]);
+    return {
+      ...createOpenClawIdRemovalEffects({
+        clients: () => clients.authorityClients,
+        context: () => gatewayRequestContext,
+        log,
+      }),
+      describeActivity: createOpenClawIdMemberActivity({ clients: () => clients }).describe,
+    };
   });
+  void runtime.openclawIdService
+    .reconcileRuntimePolicy()
+    .catch((error: unknown) => log.warn(`openclaw-id: start failed: ${String(error)}`));
 
   const { startManagedGatewayConfigReloader } = await import("./server-reload-managed.js");
   const assertRuntimeSecurityConfig = (cfg: OpenClawConfig, env?: NodeJS.ProcessEnv) => {

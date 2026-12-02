@@ -11,6 +11,7 @@ export type BrowserPanelState = {
   activeTargetId: string | null;
   view: BrowserPanelView | null;
   loading: boolean;
+  passkeyPending: boolean;
   errorText: string | null;
   errorRetry: (() => Promise<unknown>) | null;
   noticeText: string | null;
@@ -19,6 +20,7 @@ export type BrowserPanelState = {
   inspected: BrowserInspectedNode | null;
   inspectPointer: { x: number; y: number } | null;
   evaluateUnavailable: boolean;
+  screenshotUnavailable: boolean;
   /** This panel's connection holds operator control; other browser input is paused. */
   controlling: boolean;
   /** The Gateway confirmed this route reaches a browser the panel can take control of. */
@@ -36,7 +38,7 @@ export type BrowserPanelStateWriter<Keys extends keyof BrowserPanelState> = Pick
   setState<Key extends Keys>(key: Key, value: BrowserPanelState[Key]): void;
 };
 
-export function createBrowserPanelState(): BrowserPanelState {
+export function initialBrowserPanelState(): BrowserPanelState {
   return {
     running: null,
     canAutoResizeViewport: false,
@@ -44,6 +46,7 @@ export function createBrowserPanelState(): BrowserPanelState {
     activeTargetId: null,
     view: null,
     loading: false,
+    passkeyPending: false,
     errorText: null,
     errorRetry: null,
     noticeText: null,
@@ -52,6 +55,7 @@ export function createBrowserPanelState(): BrowserPanelState {
     inspected: null,
     inspectPointer: null,
     evaluateUnavailable: false,
+    screenshotUnavailable: false,
     controlling: false,
     controlAvailable: false,
     urlDraft: "",

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import type { ReplyOperation } from "../../sessions/session-controller.js";
 import { startMemoryFlushStallGuard } from "./preflight-stall.js";
 
 afterEach(() => {
@@ -8,7 +9,7 @@ afterEach(() => {
 it("aborts a silent flush after the compaction window, measured from its last output", () => {
   vi.useFakeTimers();
   const progress = vi.fn();
-  const replyOperation = { watchdog: { progress } };
+  const replyOperation = { watchdog: { progress } } as unknown as ReplyOperation;
   const cfg = { agents: { defaults: { compaction: { timeoutSeconds: 5 } } } };
   expect(startMemoryFlushStallGuard({ cfg }, {}, undefined)).toBeUndefined();
   const guard = startMemoryFlushStallGuard(

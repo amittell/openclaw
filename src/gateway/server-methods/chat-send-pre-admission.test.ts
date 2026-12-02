@@ -12,9 +12,9 @@ import {
   readSessionSubmittedInput,
   upsertSessionEntryCore,
 } from "../../config/sessions/session-accessor.js";
-import type { SubmittedInputWithSource } from "../../config/sessions/session-pending-input-source.js";
 import { SessionTranscriptProjectionUnavailableError } from "../../config/sessions/session-transcript-projection-error.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
+import { chatRef } from "../../sessions/chat-ref.js";
 import {
   beginSessionEffect,
   captureSessionTarget,
@@ -48,7 +48,11 @@ const submittedInput = vi.hoisted(() =>
   vi.fn<() => Promise<Awaited<ReturnType<typeof readSessionSubmittedInput>>>>(),
 );
 const submittedSource = vi.hoisted(() => ({
-  value: {} as Partial<Pick<SubmittedInputWithSource, "source" | "disposition" | "messageSeq">>,
+  value: {} as {
+    source?: "pending";
+    state?: "cancelled" | "queued";
+    endCause?: "user-stop" | "restart-unrecoverable";
+  },
 }));
 vi.mock("../../config/sessions/session-accessor.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../config/sessions/session-accessor.js")>()),
@@ -61,6 +65,77 @@ vi.mock("../../config/sessions/session-accessor.js", async (importOriginal) => (
     },
   ),
 }));
+
+it.each(["user-stop", "restart-unrecoverable", undefined] as const)(
+  "returns recorded cancellation instead of cached success (%s)",
+  async (endCause) => {
+    const message = submittedMessage(params);
+    cacheSuccess(params, 100, params.request.requestIdentity);
+    params.context.chatRunState.getOrCreate(params.session.clientRunId).abortMarker =
+      createChatAbortMarker(200);
+    submittedInput.mockResolvedValue(message);
+    submittedSource.value = { source: "pending", state: "cancelled", endCause };
+    expect(await runChatSendPreAdmission(params)).toBe(false);
+    expectFailure(params.respond, {
+      code: "INVALID_REQUEST",
+      message: expect.stringContaining(endCause ?? "legacy cancellation"),
+      details: {
+        reason: "chat-input-cancelled",
+        endCause: endCause ?? "unknown (legacy cancellation)",
+      },
+    });
+  },
+);
+
+it("reports durable queued input in flight instead of a cached terminal response", async () => {
+  submittedInput.mockResolvedValue(submittedMessage(params));
+  submittedSource.value = { source: "pending", state: "queued" };
+  cacheSuccess(params, 100, params.request.requestIdentity);
+  expect(await runChatSendPreAdmission(params)).toBe(false);
+  expectCached(
+    { runId: params.session.clientRunId, status: "in_flight" },
+    { cached: true, runId: params.session.clientRunId },
+  );
+});
+
+it.each([
+  { timing: "before", state: undefined },
+  { timing: "before", state: "queued" },
+  { timing: "after", state: "cancelled" },
+] as const)(
+  "rejects replay of a canceled steer $timing cleanup writes the receipt (pending state: $state)",
+  async ({ timing, state }) => {
+    const { clientRunId } = params.session;
+    params.context.dedupe.set(`chat:${clientRunId}`, {
+      ts: 200,
+      ok: true,
+      requestIdentity: params.request.requestIdentity,
+      payload: { runId: clientRunId, status: "timeout", summary: "aborted" },
+    });
+    if (timing === "before") {
+      params.context.chatRunState.getOrCreate(clientRunId).abortMarker = {
+        ...createChatAbortMarker(200),
+        pendingInputCancellation: { chat: chatRef(params.session), endCause: "user-stop" },
+      };
+    }
+    if (state) {
+      submittedInput.mockResolvedValue(submittedMessage(params));
+      submittedSource.value = {
+        source: "pending",
+        state,
+        endCause: state === "cancelled" ? "user-stop" : undefined,
+      };
+    }
+
+    expect(await runChatSendPreAdmission(params)).toBe(false);
+    expectFailure(params.respond, {
+      code: "INVALID_REQUEST",
+      message: "Chat input was cancelled: user-stop. Use a new message ID to send again.",
+      details: { reason: "chat-input-cancelled", endCause: "user-stop" },
+    });
+  },
+);
+
 type RetryParams = Parameters<typeof respondChatSendRetry>[0];
 
 function createFixture() {
@@ -107,7 +182,6 @@ function createFixture() {
       requestedSessionId: undefined,
       backingSessionId: "mention-session",
       resolvedSessionModel: { provider: "openai", model: "gpt-4.1" },
-      resolvedSessionAuthProvider: "openai",
       timeoutMs: 1000,
       now: 100,
     },
@@ -165,38 +239,6 @@ beforeEach(() => {
   submittedSource.value = {};
   params = createFixture();
 });
-
-it.each(["cached success", "abort marker", "legacy Stop"] as const)(
-  "reports durable cancellation instead of replaying success (%s)",
-  async (receipt) => {
-    if (receipt === "cached success") {
-      cacheSuccess(params, 100, params.request.requestIdentity);
-    } else {
-      params.context.chatRunState.getOrCreate(params.session.clientRunId).abortMarker =
-        createChatAbortMarker(200);
-    }
-    submittedInput.mockResolvedValue(submittedMessage(params));
-    submittedSource.value = {
-      source: "pending",
-      disposition: {
-        inputId: "pending-id",
-        state: "cancelled",
-        consumed: false,
-        userStopped: receipt === "legacy Stop",
-      },
-    };
-    expect(await runChatSendPreAdmission(params)).toBe(false);
-    expectFailure(params.respond, {
-      code: "INVALID_REQUEST",
-      message: expect.stringContaining("Use a new message ID"),
-      details: {
-        reason: "chat-input-cancelled",
-        ...(receipt === "legacy Stop" ? { endCause: "user-stop" } : {}),
-      },
-    });
-    expect(params.respond).toHaveBeenCalledOnce();
-  },
-);
 
 it("stops admitted session work while preserving a detached producer", () =>
   withOpenClawTestState({ scenario: "minimal" }, async (state) => {
@@ -269,6 +311,8 @@ it("stops selected-agent work without cancelling the compatibility owner's run",
     await state.writeConfig(cfg);
     setRuntimeConfigSnapshot(cfg);
     params.context.getRuntimeConfig = () => cfg;
+    // Routing is under test; without a session row these runs have no creator, so an admin stops.
+    params.client = { connect: gatewayConnect(["operator.admin"]) } as never;
     params.request.stopCommand = true;
     params.request.p = {
       sessionKey: "global",
@@ -397,25 +441,6 @@ it.each(["pending", "active", "accepted", "terminal", "metadata"] as const)(
   },
 );
 
-it.each(["queued", "cancelled"] as const)(
-  "preserves idempotence for a consumed %s row, even without an active transcript sequence",
-  async (state) => {
-    submittedInput.mockResolvedValue(submittedMessage(params));
-    submittedSource.value = {
-      source: "pending",
-      disposition: { inputId: "consumed-id", state, consumed: true, userStopped: false },
-    };
-    expect(await runChatSendPreAdmission(params)).toBe(false);
-    expectCached(
-      { runId: params.session.clientRunId, status: "ok" },
-      {
-        cached: true,
-        runId: params.session.clientRunId,
-      },
-    );
-  },
-);
-
 it("replays explicit cancellation before a retained accepted input marker", async () => {
   const { clientRunId } = params.session;
   params.context.dedupe.set(`chat:${clientRunId}`, {
@@ -478,12 +503,7 @@ it("readmits a retained queued input only from its admitted physical store", () 
       clientRunId: session.clientRunId,
       submitted: message,
       source: "pending" as const,
-      disposition: {
-        inputId: "retained-queued-input",
-        state: "queued" as const,
-        consumed: false,
-        userStopped: false,
-      },
+      state: "queued" as const,
     };
     for (const storePath of [loaded.readSource.path, foreignStorePath]) {
       params.respond.mockClear();
@@ -494,6 +514,7 @@ it("readmits a retained queued input only from its admitted physical store", () 
             storePath,
             sessionKey: session.sessionKey,
             sessionId: loaded.entry.sessionId,
+            inputId: "retained-queued-input",
             runId: session.clientRunId,
             message,
             requestHash: "retained-queued-input",
@@ -507,7 +528,10 @@ it("readmits a retained queued input only from its admitted physical store", () 
         expect(params.respond).not.toHaveBeenCalled();
       } else {
         expect(handled).toBe(true);
-        expectFailure(params.respond, { code: "UNAVAILABLE", retryable: true });
+        expectCached(
+          { runId: session.clientRunId, status: "in_flight" },
+          { cached: true, runId: session.clientRunId },
+        );
       }
     }
   }));
@@ -596,19 +620,14 @@ it.each(["missing", "work context", "redacted"] as const)(
   },
 );
 
-it.each(["stale projection", "unreadable input"] as const)(
-  "fails closed on %s before replaying a matching cached response",
-  async (failure) => {
-    cacheSuccess(params, 100, params.request.requestIdentity);
-    submittedInput.mockRejectedValue(
-      failure === "stale projection"
-        ? new SessionTranscriptProjectionUnavailableError(params.session.entry!.sessionId)
-        : new Error("Stored input cannot be parsed"),
-    );
-    expect(await runChatSendPreAdmission(params)).toBe(false);
-    expectFailure(params.respond, { code: "UNAVAILABLE", retryable: true });
-  },
-);
+it("refuses stale projection evidence before replaying a cached response", async () => {
+  cacheSuccess(params, 100);
+  submittedInput.mockRejectedValue(
+    new SessionTranscriptProjectionUnavailableError(params.session.entry!.sessionId),
+  );
+  expect(await runChatSendPreAdmission(params)).toBe(false);
+  expectFailure(params.respond, { code: "UNAVAILABLE", retryable: true });
+});
 
 it("rejects a competing identity published while submitted comparison yields", async () => {
   cacheSuccess(params, 100);

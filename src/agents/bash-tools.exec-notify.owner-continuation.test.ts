@@ -16,7 +16,7 @@ import {
   createOpenClawTestState,
   type OpenClawTestState,
 } from "../test-utils/openclaw-test-state.js";
-import { createAdmittedRunOperatorAuthority } from "./admitted-run-context.js";
+import { createTestOperatorAuthority } from "./admitted-run-context.test-support.js";
 import { createOpenClawCodingToolsInternalAsync } from "./agent-tools.async.js";
 import { waitForExecScope } from "./bash-process-registry.js";
 import { resetProcessRegistryForTests } from "./bash-process-registry.test-support.js";
@@ -29,7 +29,7 @@ import {
   runningSession,
 } from "./bash-tools.lifecycle.test-support.js";
 import { runEmbeddedAgent } from "./embedded-agent.js";
-import { createOpenClawOnlyToolConstructionPlan } from "./test-helpers/tool-construction-plan.js";
+import { createBaseOnlyToolConstructionPlan } from "./test-helpers/tool-construction-plan.js";
 import { withGatewayToolCallerIdentity } from "./tools/gateway-caller-context.js";
 
 // mock-isolation: Keep inference outside the real Linux process and session admission path.
@@ -131,10 +131,9 @@ test.for([
         permissionMode: "full",
       },
     );
-    const operatorAuthority = createAdmittedRunOperatorAuthority({
+    const operatorAuthority = createTestOperatorAuthority({
       profileId: testCase.admin ? GATEWAY_OWNER_PROFILE_ID : "exec-wake-guest",
       scopes: testCase.admin ? ["operator.admin"] : ["operator.write"],
-      assertCurrent() {},
     });
     // Stop at model inference, but execute the real tracked file tool with the admitted owner bit.
     model.mockImplementation(async (params) => {
@@ -146,11 +145,7 @@ test.for([
         workspaceDir,
         senderIsOwner: params.senderIsOwner,
         isTurnTainted: () => testCase.tainted,
-        toolConstructionPlan: {
-          ...createOpenClawOnlyToolConstructionPlan(),
-          includeBaseCodingTools: true,
-          includeOpenClawTools: false,
-        },
+        toolConstructionPlan: createBaseOnlyToolConstructionPlan(),
         wrapBeforeToolCallHook: false,
       });
       await expectDefined(

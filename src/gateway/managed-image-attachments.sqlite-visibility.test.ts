@@ -224,6 +224,12 @@ describe("managed attachment SQLite visibility", () => {
     "refuses a %s ownership source",
     async (source) => {
       const f = await fixture();
+      const orphan = await createFixture(stateDir, {
+        attachmentId: randomUUID(),
+        sessionKey: f.scope.sessionKey,
+        agentId: "main",
+        messageId: "missing",
+      });
       await seed(f, [message(f.messageId, null, [f.block])]);
       if (source === "missing") {
         setRuntimeConfigSnapshot({ session: { store: path.join(stateDir, "missing.sqlite") } });
@@ -246,8 +252,23 @@ describe("managed attachment SQLite visibility", () => {
         });
       }
       expect(await f.download()).toBeNull();
+      const reads = vi.spyOn(managedSessionRead, "withManagedImageSessionRead");
+      onTestFinished(() => reads.mockRestore());
       await cleanup({ sessionKey: f.scope.sessionKey });
       await expectRetained(f);
+      await expectRetained(orphan);
+      expect(reads).toHaveBeenCalledTimes(1);
+      // The unavailable result belongs only to this pass; recovery must be retried.
+      setRuntimeConfigSnapshot({ agents: { entries: { main: {} } } });
+      await cleanup({ sessionKey: f.scope.sessionKey });
+      await expectRetained(f);
+      if (source === "invalid-row") {
+        await expectRetained(orphan);
+      } else {
+        expect(await readManagedImageRecord(orphan.attachmentId, stateDir)).toBeNull();
+        expect(fs.existsSync(orphan.originalPath)).toBe(false);
+      }
+      expect(reads).toHaveBeenCalledTimes(2);
     },
   );
 

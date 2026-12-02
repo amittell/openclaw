@@ -43,7 +43,6 @@ export async function inspectGatewayRestart(params: {
   probeTimeoutMs?: number;
   deadline?: GatewayRestartDeadline;
   phase?: string;
-  stateCustodyTransferred?: boolean;
 }): Promise<GatewayRestartSnapshot> {
   const signal = params.deadline?.signal ?? params.signal;
   signal?.throwIfAborted();
@@ -99,12 +98,9 @@ export async function inspectGatewayRestart(params: {
   let runtime: GatewayServiceRuntime;
   try {
     runtime = await read("service-runtime", () =>
-      params.timeoutMs === undefined && !params.deadline && !params.stateCustodyTransferred
+      params.timeoutMs === undefined && !params.deadline
         ? params.service.readRuntime(env)
-        : params.service.readRuntime(env, {
-            timeoutMs: remainingTimeoutMs(),
-            ...(params.stateCustodyTransferred ? { stateCustodyTransferred: true } : {}),
-          }),
+        : params.service.readRuntime(env, { timeoutMs: remainingTimeoutMs() }),
     );
   } catch (err) {
     if (hasCommandProcessCleanupError(err)) {
@@ -217,7 +213,6 @@ export async function inspectGatewayRestart(params: {
       throw error;
     }
     signal?.throwIfAborted();
-    hasOwner = true;
     startupPhase ??= "waiting for Gateway state ownership";
   }
   // A stale-install refusal can outlive its native service. The profile-bound

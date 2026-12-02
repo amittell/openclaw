@@ -28,7 +28,7 @@ import {
 import { BrowserPanelPendingInput } from "./browser-panel-pending-input.ts";
 import { createBrowserPanelSnapshot } from "./browser-panel-snapshot.ts";
 import {
-  createBrowserPanelState,
+  initialBrowserPanelState,
   type BrowserPanelMode,
   type BrowserPanelState,
 } from "./browser-panel-state.ts";
@@ -54,7 +54,7 @@ export function createBrowserPanel(host: BrowserPanelHost, notify: () => void) {
   const operations = createBrowserPanelOperations(host);
   const pendingInput = new BrowserPanelPendingInput();
   const panel = {
-    ...createBrowserPanelState(),
+    ...initialBrowserPanelState(),
     host,
     get native(): BrowserPanelNative {
       return native;
@@ -162,6 +162,7 @@ export function createBrowserPanel(host: BrowserPanelHost, notify: () => void) {
       panel.setState("pendingNewTab", false);
       // Re-probe per connection: another gateway may have evaluate enabled.
       panel.setState("evaluateUnavailable", false);
+      panel.setState("screenshotUnavailable", false);
       control.reset();
     },
 
@@ -673,13 +674,6 @@ export function createBrowserPanel(host: BrowserPanelHost, notify: () => void) {
           panel.addressInput?.focus();
         }
       });
-    },
-
-    resetUrlDraftFromView(): void {
-      panel.setState(
-        "urlDraft",
-        native.activeTab?.url || panel.view?.metrics?.url || panel.view?.url || "",
-      );
     },
 
     syncUrlDraft(url: string): void {

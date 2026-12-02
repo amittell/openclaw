@@ -121,6 +121,10 @@ export class CodexToolTranscriptProjection {
     return this.messages;
   }
 
+  rawToolName(callId: string): string | undefined {
+    return this.rawCallsById.get(callId)?.name;
+  }
+
   recordToolApprovalReview(
     toolCallId: string,
     reviewId: string,
@@ -629,7 +633,6 @@ export class CodexToolTranscriptProjection {
         },
         undefined,
         signal,
-        this.params.contextTokenBudget,
       )) ?? []
     );
   }

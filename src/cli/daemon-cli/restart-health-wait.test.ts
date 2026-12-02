@@ -13,7 +13,6 @@ import {
   monotonicClock,
   callGateway,
   readActiveGatewayLockIdentity,
-  readGatewayOwnerLease,
   resetRestartHealthMocks,
   restoreRestartHealthMocks,
   readBestEffortConfig,
@@ -69,31 +68,6 @@ describe("restart health", () => {
       outcome: "ready",
       elapsedMs: 90_000,
     });
-  });
-
-  it("waits for a transferred state owner without opening its SQLite store", async () => {
-    const service = makeGatewayService({ status: "stopped" });
-    readActiveGatewayLockIdentity.mockResolvedValue({
-      pid: 8000,
-      port: 18789,
-      createdAt: "2026-11-25T00:00:00.000Z",
-    });
-    listenAfter(1000);
-    serveHealth();
-    const result = await waitForRunningGateway({
-      service,
-      config: {},
-      attempts: 10,
-      delayMs: 500,
-      stateCustodyTransferred: true,
-    });
-    expectWait(result, "healthy", 1000);
-    expect(readActiveGatewayLockIdentity).toHaveBeenCalled();
-    expect(readGatewayOwnerLease).not.toHaveBeenCalled();
-    expect(service.readRuntime).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ stateCustodyTransferred: true }),
-    );
   });
 
   it("ends readiness polling immediately for a verified service hold", async () => {
@@ -251,27 +225,32 @@ describe("restart health", () => {
     });
   });
 
-  it("accepts a launchd KeepAlive restart after the stopped-free grace window", async () => {
-    let runtimeReads = 0;
-    let portInspections = 0;
-    const service = makeGatewayService({ status: "stopped" });
-    vi.mocked(service.readRuntime).mockImplementation(async () =>
-      ++runtimeReads >= 27 ? { status: "running", pid: 8000 } : { status: "stopped" },
-    );
-    inspectPortUsage.mockImplementation(async () =>
-      portUsage(++portInspections >= 27 ? [{ pid: 8000, commandLine: "openclaw-gateway" }] : []),
-    );
-    serveHealth();
-
-    const snapshot = await waitForRunningGateway({
-      service,
-      attempts: 120,
-      delayMs: 500,
-      supervisorKeepsAlive: true,
-    });
-
-    expectWait(snapshot, "healthy", 13_000);
-  });
+  it.each([true, false])(
+    "waits for launchd KeepAlive without certifying a stop (successor=%s)",
+    async (arrives) => {
+      setPlatform("darwin");
+      const ready = () => arrives && monotonicClock.nowMs >= 13_000;
+      const service = makeGatewayService({ status: "stopped" });
+      vi.mocked(service.readRuntime).mockImplementation(async () =>
+        ready() ? { status: "running", pid: 8000 } : { status: "stopped" },
+      );
+      inspectPortUsage.mockImplementation(async () =>
+        portUsage(ready() ? [{ pid: 8000, commandLine: "openclaw-gateway" }] : []),
+      );
+      serveHealth();
+      const snapshot = await waitForRunningGateway({
+        service,
+        attempts: 120,
+        delayMs: 500,
+        supervisorKeepsAlive: true,
+      });
+      expectWait(snapshot, arrives ? "healthy" : "timeout", arrives ? 13_000 : 60_000);
+      if (!arrives) {
+        expect(snapshot.runtime.status).toBe("stopped");
+        expect(snapshot.portUsage.status).toBe("free");
+      }
+    },
+  );
 
   it("waits longer before stopped-free early exit on Windows", async () => {
     setPlatform("win32");

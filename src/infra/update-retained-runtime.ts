@@ -19,6 +19,7 @@ import { resolveRuntimeWorkerUrl } from "./runtime-worker-url.js";
 import { tryProcessCwd } from "./safe-cwd.js";
 import {
   maintainRetainedUpdateRuntimes,
+  recordRetainedUpdateRuntimeOwner,
   registerRetainedUpdateRuntime,
   removeTemporaryArtifacts,
   reportRetainedUpdateRuntime,
@@ -194,6 +195,8 @@ async function runWithRetainedUpdateRuntime<T>(
           if (!outsideMutation(privateRoot)) {
             throw new Error("Retained updater directory overlaps an installation being replaced");
           }
+          await recordRetainedUpdateRuntimeOwner(privateRoot);
+          assertCurrent();
           const nativeGateSource = resolveRuntimeWorkerUrl(
             runtimeProcessEntrypoints.updateNativeGate,
           );
@@ -276,8 +279,7 @@ async function runWithRetainedUpdateRuntime<T>(
           bind(resolve);
           // Workers and the parent must use the same generation after activation
           // replaces dist; preserving URLs also preserves already-loaded singletons.
-          // Inventory uses physical paths; module identity uses the running updater
-          // spelling. Rebase only inventoried files, never an entire import prefix.
+          // Inventory uses physical paths; imports retain the running updater spelling.
           const importIdentities = prepareRuntimeRelocations([
             { sourceRoot, destinationRoot: root },
           ]);

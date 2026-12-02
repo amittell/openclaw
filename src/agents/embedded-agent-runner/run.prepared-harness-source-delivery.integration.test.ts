@@ -564,7 +564,7 @@ describe("prepared harness source delivery", () => {
       );
     } else {
       expect(modelVisiblePrompt).toContain(
-        "Current source visible reply MUST use `message(action=send)`",
+        "Current-source visible replies MUST use `message(action=send)`",
       );
       expect(modelVisiblePrompt).toContain(
         "Your normal final answer is private and is never posted to this conversation",

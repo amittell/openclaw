@@ -71,10 +71,7 @@ async function createContainerSandboxBackend(
   stateGuard?: WorkspaceStateGuard,
 ): Promise<SandboxBackendHandle> {
   using phases = observeDiagnosticsTimelinePhases("attempt.setup.sandbox.backend.target");
-  const assertCurrent = () => {
-    operatorAuthority?.assertCurrent();
-    params.assertRuntimeCurrent?.();
-  };
+  const assertCurrent = () => params.assertRuntimeCurrent?.();
   assertCurrent();
   if (engine.id === "podman" && params.cfg.browser.enabled) {
     throw new Error(
@@ -105,7 +102,15 @@ async function createContainerSandboxBackend(
         ? { requireCurrentConfig: params.requireCurrentConfig }
         : {}),
     },
-    async ({ containerName, containerId, configHash, mountPlan, currentConfig, podmanTarget }) => {
+    async ({
+      containerName,
+      containerId,
+      configHash,
+      mountPlan,
+      mounts,
+      currentConfig,
+      podmanTarget,
+    }) => {
       assertCurrent();
       const boundEngine = podmanTarget
         ? { ...bindPodmanSandboxEngine(podmanTarget), stateGuard }
@@ -117,6 +122,7 @@ async function createContainerSandboxBackend(
         engine: boundEngine,
         containerName: containerId,
         assertCurrent,
+        mounts,
       });
       assertCurrent();
       phases.mark("attempt.setup.sandbox.backend.bridge_import");

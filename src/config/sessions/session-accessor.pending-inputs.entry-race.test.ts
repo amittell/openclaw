@@ -2,8 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configureSqliteConnectionPragmas } from "../../infra/sqlite-wal.js";
+import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
-import type { PersistedUserTurnMessage } from "../../sessions/user-turn-transcript.types.js";
 import { closeOpenClawAgentDatabasesForTest } from "../../state/openclaw-agent-db.js";
 import { upsertSessionEntryCore } from "./session-accessor.js";
 import {
@@ -79,7 +79,7 @@ describe("committed-replay decision against an entry write between snapshot and 
   afterEach(async () => {
     gate.afterStageRead = undefined;
     for (const receipt of receipts.splice(0)) {
-      receipt.finish("interrupted");
+      receipt.finish("interrupted", "failed");
       await receipt.settled?.();
     }
     vi.useRealTimers();
@@ -96,7 +96,7 @@ describe("committed-replay decision against an entry write between snapshot and 
       true,
     );
     await recorder.withPendingInput?.(() => recorder.persistApproved());
-    recorder.finishPendingInput?.("interrupted");
+    recorder.finishPendingInput?.("interrupted", "failed");
   };
 
   /** The same committed source arriving again under a new run id (watchdog or retry). */

@@ -100,7 +100,6 @@ export async function waitForGatewayUpdateRecovery(
     timeoutMs,
     requireRunningService: true,
     requireHealthRpc,
-    stateCustodyTransferred: true,
   });
 }
 

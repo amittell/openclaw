@@ -70,8 +70,6 @@ const STORAGE_FAILURE_COPY: Record<GatewayStorageFailure, string> = {
 };
 
 const RUNTIME_COORDINATION_FAILURE_CODE_COPY: Readonly<Record<string, string>> = {
-  child_completion_delivery_failed:
-    "The child result couldn't be delivered to this conversation. Your conversation is preserved. Check the child sessions for saved work, then retry or resend your request.",
   codex_node_disconnected: "Codex execution node disconnected. Start a fresh attempt.",
   node_runner_update_required:
     "The device worker requires an update before it can host sessions. Run `openclaw update`, reconnect it, then run `openclaw node restart` on a headless node before trying again.",
@@ -134,7 +132,7 @@ export function renderAssistantRequestFailureCopy(
     return "⚠️ The task couldn't finish. Some actions may have completed; check their results before continuing.";
   }
   if (facts.code === DEGENERATE_OUTPUT_ERROR_CODE) {
-    return "⚠️ The model's reply turned into a long run of blank characters, so OpenClaw stopped it. Send your message again, or choose another model.";
+    return "⚠️ The model returned only blank output in a tool call, so OpenClaw stopped this reply. Earlier actions in this turn may have completed; ask it to continue, or choose another model.";
   }
   const copy = facts.reason ? ASSISTANT_REQUEST_FAILURE_COPY[facts.reason] : undefined;
   if (copy) {

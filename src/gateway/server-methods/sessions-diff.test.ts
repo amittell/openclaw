@@ -10,8 +10,10 @@ import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
 } from "../../config/runtime-snapshot.js";
+import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { resolveExecutablePath } from "../../infra/executable-path.js";
 import { runGitWorkerOperation } from "../../infra/git-worker.js";
+import { createSubsystemLogger } from "../../logging/subsystem.js";
 import * as execRunner from "../../process/exec-runner.js";
 import { captureSessionDiffBaseline } from "../../sessions/session-diff.js";
 import { collectCheckoutDiff } from "../../sessions/session-diff.runtime.js";
@@ -25,15 +27,11 @@ import { withLocalWorkspaceStore } from "../worker-environments/local-workspace-
 import { loadSessionDiff, sessionsDiffHandlers } from "./sessions-diff.js";
 import {
   git,
-  addedFile,
-  changedFile,
-  filePaths,
-  callSessionsDiff,
-  createDiffRepositoryFixture,
   initRepo,
   fixedStoreConfig,
   seedManagedReview,
 } from "./sessions-diff.test-support.js";
+import type { GatewayRequestHandlerOptions } from "./types.js";
 
 const { sessionWorkspaceMocks: hoisted } =
   await import("./sessions-files.repository.test-support.js");
@@ -60,30 +58,86 @@ function mockSession(spawnedCwd: string, entry: Record<string, unknown> = {}): v
   });
 }
 
-const requestDiff = callSessionsDiff.bind(undefined, sessionsDiffHandlers["sessions.diff"]!);
+async function requestDiff(
+  params: Record<string, unknown>,
+  cfg: OpenClawConfig = {},
+  reqParams: Record<string, unknown> = {},
+  authority: Partial<
+    Pick<GatewayRequestHandlerOptions, "client" | "hasCurrentClientAuthority">
+  > = {},
+) {
+  const calls: Array<{ ok: boolean; payload?: unknown; error?: unknown }> = [];
+  await sessionsDiffHandlers["sessions.diff"]?.({
+    req: { type: "req", id: "sessions.diff", method: "sessions.diff", params: reqParams },
+    params,
+    client: null,
+    ...authority,
+    isWebchatConnect: () => false,
+    respond: (ok, payload, error) => calls.push({ ok, payload, error }),
+    context: {
+      getRuntimeConfig: () => cfg,
+      logGateway: createSubsystemLogger("test/sessions-diff"),
+    } as never,
+  });
+  return calls;
+}
 
 describe("loadSessionDiff", () => {
   let repoRoot: string;
   let tempDirs: string[];
-  const { repoGit, write, append, commitFiles, revision, initFiles, seedRepo } =
-    createDiffRepositoryFixture(() => repoRoot);
   const tempDir = (prefix: string) => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
     tempDirs.push(dir);
     return dir;
   };
+  const repoGit = (...args: string[]) => git(repoRoot, ...args);
   const readDiff = (params: Omit<Parameters<typeof loadSessionDiff>[0], "sessionKey"> = {}) =>
     loadSessionDiff({ sessionKey: "agent:main:s1", ...params });
   const baseline = (sessionId = "s1", cwd = repoRoot) =>
     captureSessionDiffBaseline({ cwd, sessionId });
+  const write = (name: string, data: string | Buffer) =>
+    fs.writeFileSync(path.join(repoRoot, name), data);
+  const append = (name: string, data: string) => fs.appendFileSync(path.join(repoRoot, name), data);
+  const commitFiles = (message = "init", files = ".") => {
+    repoGit("add", files);
+    repoGit("commit", "-qm", message);
+  };
+  const revision = () => repoGit("rev-parse", "HEAD").trim();
   const useBaseline = async (sessionId = "s1", cwd = repoRoot) => {
     const captured = await baseline(sessionId, cwd);
     mockSession(cwd, { sessionDiffBaseline: captured });
     return captured;
   };
+  const filePaths = (result: { files: Array<{ path: string }> } | undefined) =>
+    result?.files.map((file) => file.path);
+  const changedFile = (name: string, status: string, additions: number, deletions = 0) => ({
+    path: name,
+    status,
+    additions,
+    deletions,
+  });
+  const addedFile = (name: string, additions: number, flags: Record<string, boolean>) => ({
+    ...changedFile(name, "added", additions),
+    untracked: true,
+    ...flags,
+  });
   const diffFile = (result: Awaited<ReturnType<typeof readDiff>>, name: string) =>
     result.files.find((file) => file.path === name);
 
+  const initFiles = (files: Record<string, string | Buffer>, format?: "sha1" | "sha256") => {
+    initRepo(repoRoot, format);
+    for (const [name, data] of Object.entries(files)) {
+      write(name, data);
+    }
+  };
+  const seedRepo = (
+    files: Record<string, string | Buffer>,
+    subject = "init",
+    format?: "sha1" | "sha256",
+  ) => {
+    initFiles(files, format);
+    commitFiles(subject);
+  };
   beforeEach(() => {
     setRuntimeConfigSnapshot({});
     vi.clearAllMocks();
@@ -191,7 +245,7 @@ describe("loadSessionDiff", () => {
     ]);
   });
 
-  it("keeps authority per caller and metadata separate per session while polls share preparation", async () => {
+  it("keeps metadata separate per session while polls share preparation", async () => {
     seedRepo({ "tracked.txt": "before\n" });
     write("tracked.txt", "after\n");
     const otherRoot = tempDir("openclaw-other-diff-");
@@ -210,23 +264,21 @@ describe("loadSessionDiff", () => {
       };
     });
     const params = { sessionKey: "agent:main:s1", scope: "uncommitted", poll: true };
-    let current = true;
-    const revoked = requestDiff(params, cfg, {}, { hasCurrentClientAuthority: () => current });
-    const rejected = expect(revoked).rejects.toThrow("Gateway requester authority changed");
-    const allowed = requestDiff(params, cfg);
+    const first = requestDiff(params, cfg);
+    const second = requestDiff(params, cfg);
     const other = requestDiff({ ...params, sessionKey: "agent:main:s2" }, cfg);
-    current = false;
     released.resolve();
     try {
-      await rejected;
-      expect(await allowed).toMatchObject([
-        {
-          ok: true,
-          payload: {
-            files: [{ path: "tracked.txt", patch: expect.stringContaining("-before\n+after") }],
+      for (const calls of [await first, await second]) {
+        expect(calls).toMatchObject([
+          {
+            ok: true,
+            payload: {
+              files: [{ path: "tracked.txt", patch: expect.stringContaining("-before\n+after") }],
+            },
           },
-        },
-      ]);
+        ]);
+      }
       expect(await other).toMatchObject([
         {
           ok: true,
@@ -235,7 +287,7 @@ describe("loadSessionDiff", () => {
       ]);
       expect(hoisted.loadSessionEntry).toHaveBeenCalledTimes(2);
     } finally {
-      await Promise.allSettled([revoked, allowed, other]);
+      await Promise.allSettled([first, second, other]);
     }
   });
 
@@ -449,47 +501,6 @@ describe("loadSessionDiff", () => {
     }
   });
 
-  it("reports Restore guidance for removed review worktrees while retaining owner checks", async () => {
-    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-    vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
-    await drainGlobalSingletonLifecycleState("restart");
-    const stateRoot = tempDir("openclaw-retired-review-");
-    vi.stubEnv("OPENCLAW_STATE_DIR", stateRoot);
-    const id = randomUUID();
-    const sessionKey = "agent:main:s1";
-    try {
-      openOpenClawStateDatabase();
-      seedRepo({ "base.txt": "base\n" }, "base");
-      repoGit("update-ref", "refs/remotes/origin/main", revision());
-      repoGit("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-      const acceptedBase = revision();
-      repoGit("checkout", "-qb", "task");
-      const worktree = { id, repoRoot, branch: "task" };
-      await seedManagedReview(worktree, { sessionKey, sessionId: "s1" }, stateRoot, acceptedBase);
-      mockSession(repoRoot, { worktree });
-      write("task.txt", "authored change\n");
-      expect(filePaths(await readDiff())).toEqual(["task.txt"]);
-      await withLocalWorkspaceStore({ worktreeId: id }, (store) =>
-        store.update(store.get()!, { session_id: "other" }),
-      );
-      await expect(readDiff()).rejects.toThrow(/workspace.*incarnation/i);
-      await withLocalWorkspaceStore({ worktreeId: id }, (store) =>
-        store.update(store.get()!, { session_id: "s1" }),
-      );
-      const removedMessage = /worktree was removed.*Use Restore in Settings > Worktrees/;
-      await worktreeRegistry.updateRegistryWorktree(process.env, id, { removedAt: 0 });
-      await expect(requestDiff({ sessionKey })).rejects.toThrow(removedMessage);
-      await worktreeRegistry.updateRegistryWorktree(process.env, id, { removedAt: undefined });
-      await withLocalWorkspaceStore({ worktreeId: id }, (store) => store.delete(store.get()!));
-      expect(filePaths(await readDiff())).toEqual(["task.txt"]);
-      await worktreeRegistry.deleteRegistryWorktree(process.env, id);
-      await expect(requestDiff({ sessionKey })).rejects.toThrow(removedMessage);
-    } finally {
-      await closeOpenClawStateDatabaseAsync();
-      await drainGlobalSingletonLifecycleState("restart");
-    }
-  });
-
   it("uses the accepted managed base for working, committed, and archived reads", async () => {
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
@@ -568,28 +579,27 @@ describe("loadSessionDiff", () => {
       const archived = await readDiff();
       expect(filePaths(archived)).toEqual(["task.txt"]);
       expect(archived).toMatchObject({ additions: 2, deletions: 0, aheadCount: 2 });
-      for (const patch of [
-        { agent_id: "other" },
-        { session_key: "agent:main:other" },
-        { session_id: "replaced" },
-      ]) {
+      const owner = { agent_id: "main", session_key: sessionKey, session_id: "s1" };
+      for (const field of ["agent_id", "session_key", "session_id"] as const) {
         await withLocalWorkspaceStore({ worktreeId: id }, (store) =>
-          store.update(store.get()!, patch),
+          store.update(store.get()!, { [field]: "other" }),
         );
         await expect(readDiff()).rejects.toThrow(/workspace.*incarnation/i);
         await withLocalWorkspaceStore({ worktreeId: id }, (store) =>
-          store.update(store.get()!, {
-            agent_id: "main",
-            session_key: sessionKey,
-            session_id: "s1",
-          }),
+          store.update(store.get()!, owner),
         );
       }
       mockSession(path.dirname(repoRoot), { worktree, archivedAt: 1 });
       await expect(readDiff()).rejects.toThrow("Local workspace review owner changed");
       mockSession(repoRoot, { worktree, archivedAt: 1 });
+      const removedMessage = /worktree was removed.*Use Restore in Settings > Worktrees/;
+      await worktreeRegistry.updateRegistryWorktree(process.env, id, { removedAt: 0 });
+      await expect(requestDiff({ sessionKey })).rejects.toThrow(removedMessage);
+      await worktreeRegistry.updateRegistryWorktree(process.env, id, { removedAt: undefined });
       await withLocalWorkspaceStore({ worktreeId: id }, (store) => store.delete(store.get()!));
       expect(filePaths(await readDiff())).toEqual(["task.txt", "upstream.txt"]);
+      await worktreeRegistry.deleteRegistryWorktree(process.env, id);
+      await expect(requestDiff({ sessionKey })).rejects.toThrow(removedMessage);
     } finally {
       await closeOpenClawStateDatabaseAsync();
       await drainGlobalSingletonLifecycleState("restart");

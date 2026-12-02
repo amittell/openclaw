@@ -1,7 +1,7 @@
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
-import type { PersistedUserTurnMessage } from "../../sessions/user-turn-transcript.types.js";
 import { closeOpenClawAgentDatabasesForTest } from "../../state/openclaw-agent-db.js";
 import { loadTranscriptEvents, upsertSessionEntryCore } from "./session-accessor.js";
 import { useTempSessionsFixture } from "./test-helpers.js";
@@ -40,7 +40,7 @@ describe("committed source-turn re-drive, body lost", () => {
       true,
     );
     await original.withPendingInput?.(() => original.persistApproved());
-    original.finishPendingInput?.("interrupted");
+    original.finishPendingInput?.("interrupted", "failed");
     expect(
       (await loadTranscriptEvents(scope())).some(
         (event) =>
@@ -56,7 +56,7 @@ describe("committed source-turn re-drive, body lost", () => {
       message: { ...sourceMessage, content: "", timestamp: 200 },
     });
     const staged = await reDriven.stageApproved?.({ runId, assertCurrent: () => {} });
-    reDriven.finishPendingInput?.("interrupted");
+    reDriven.finishPendingInput?.("interrupted", "failed");
     return staged;
   };
 

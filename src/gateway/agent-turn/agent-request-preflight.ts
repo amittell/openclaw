@@ -11,7 +11,7 @@ import {
   findAuthorizedSwarmCollectorRequest,
   findSwarmCollectorSession,
 } from "../../agents/subagents/registry/subagent-registry-memory.js";
-import { isPrivateSubagentCoordinationFromEntry } from "../../agents/subagents/spawn/subagent-depth-policy.js";
+import { isSubagentSessionFromEntry } from "../../agents/subagents/spawn/subagent-depth-policy.js";
 import { resolveSwarmConfig } from "../../agents/subagents/swarm/swarm-config.js";
 import { validateStructuredOutputSchema } from "../../agents/subagents/swarm/swarm-output-schema.js";
 import { getSwarmRunExecutionLane } from "../../agents/subagents/swarm/swarm-scheduler.js";
@@ -223,6 +223,14 @@ export async function prepareAgentRequestPreflight(params: {
   if (isExecCompletionInputProvenance(inputProvenance) && !canUseInternalRuntimeHandoff) {
     return rejectInvalidRequest("Exec completion input is reserved for background exec owners.");
   }
+  // Restart input may wait for a surviving turn or a reconnecting node; only recovery stamps it.
+  if (
+    inputProvenance?.kind === "internal_system" &&
+    inputProvenance.sourceTool === "restart" &&
+    !canUseInternalRuntimeHandoff
+  ) {
+    return rejectInvalidRequest("Restart input is reserved for restart recovery.");
+  }
   if (inputProvenance?.kind === "inter_session" && inputProvenance.sourceTool === "sessions_send") {
     const sourceSessionKey = inputProvenance.sourceSessionKey;
     const sourceAgentId = parseAgentSessionKey(sourceSessionKey)?.agentId;
@@ -235,8 +243,7 @@ export async function prepareAgentRequestPreflight(params: {
         : undefined;
     const sourceEntry = sourceTarget ? sourceTarget.store[sourceTarget.canonicalKey] : undefined;
     let sourceIsSubagent = Boolean(
-      sourceTarget &&
-      isPrivateSubagentCoordinationFromEntry(sourceTarget.canonicalKey, sourceEntry),
+      sourceTarget && isSubagentSessionFromEntry(sourceTarget.canonicalKey, sourceEntry),
     );
     if (
       !sourceIsSubagent &&
@@ -254,7 +261,7 @@ export async function prepareAgentRequestPreflight(params: {
         ],
         cfg,
       });
-      sourceIsSubagent = isPrivateSubagentCoordinationFromEntry(
+      sourceIsSubagent = isSubagentSessionFromEntry(
         sourceTarget.canonicalKey,
         sourceEntry,
         sourceAcp,

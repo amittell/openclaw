@@ -195,7 +195,7 @@ describe("owner-only tool stubs", () => {
     );
     // PLUGIN_OWNER_ONLY stands in for a plugin tool registered `ownerOnly`: the plugin resolver
     // already hands a non-owner turn its stub, which then flows through agent policy.
-    vi.mocked(createOpenClawTools).mockImplementation((options) => [
+    vi.mocked(createOpenClawTools).mockImplementation((...[options]) => [
       ...OWNER_ONLY.map(createRealTool),
       createRealTool("message"),
       options?.senderIsOwner === true
@@ -333,7 +333,7 @@ describe("owner-only tool stubs", () => {
       vi.mocked(createOpenClawTools).getMockImplementation(),
       "createOpenClawTools implementation",
     );
-    vi.mocked(createOpenClawTools).mockImplementation((options) => [...assemble(options), probe]);
+    vi.mocked(createOpenClawTools).mockImplementation((...args) => [...assemble(...args), probe]);
 
     buildTurnTools(false);
 

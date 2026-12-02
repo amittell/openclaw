@@ -9,13 +9,7 @@ import { formatCompactionModelRef } from "./compaction-notice.js";
  * non-fatally like any other flush failure, so the reply continues.
  */
 export function startMemoryFlushStallGuard(
-  {
-    cfg,
-    replyOperation,
-  }: {
-    cfg: OpenClawConfig;
-    replyOperation?: { watchdog: Pick<ReplyOperation["watchdog"], "progress"> };
-  },
+  { cfg, replyOperation }: { cfg: OpenClawConfig; replyOperation?: ReplyOperation },
   model: { provider?: string; model?: string },
   abortSignal: AbortSignal | undefined,
 ) {

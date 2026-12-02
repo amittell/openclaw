@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { mergeSessionEntry, type SessionEntry } from "../../../config/sessions/types.js";
 import {
   getSubagentDepthFromEntryLookup,
-  isPrivateSubagentCoordinationFromEntry,
   isSubagentSessionFromEntry,
 } from "./subagent-depth-policy.js";
 
@@ -18,25 +17,21 @@ const lineage: SessionEntry = {
 
 it("separates independent conversation identity from admission depth", () => {
   const independent = { ...lineage, createdIndependently: true as const };
-  expect(isPrivateSubagentCoordinationFromEntry(child, independent)).toBe(false);
-  expect(isSubagentSessionFromEntry(child, independent)).toBe(true);
+  expect(isSubagentSessionFromEntry(child, independent)).toBe(false);
   expect(getSubagentDepthFromEntryLookup(child, () => independent)).toBe(1);
   expect(
     getSubagentDepthFromEntryLookup(child, (key) =>
       key === child ? { ...independent, spawnDepth: undefined } : { spawnDepth: 2 },
     ),
   ).toBe(3);
-  expect(isPrivateSubagentCoordinationFromEntry(child, lineage)).toBe(true);
-  expect(isPrivateSubagentCoordinationFromEntry(child, { ...lineage, spawnDepth: undefined })).toBe(
-    true,
-  );
-  expect(isPrivateSubagentCoordinationFromEntry("agent:main:subagent:child", undefined)).toBe(true);
-  const root = { sessionId: "root-id", updatedAt: 1, spawnDepth: 0 };
-  expect(isPrivateSubagentCoordinationFromEntry(child, root)).toBe(false);
+  expect(isSubagentSessionFromEntry(child, lineage)).toBe(true);
+  expect(isSubagentSessionFromEntry(child, { ...lineage, spawnDepth: undefined })).toBe(true);
+  expect(isSubagentSessionFromEntry("agent:main:subagent:child", undefined)).toBe(true);
+  expect(isSubagentSessionFromEntry(child, { spawnDepth: 0 })).toBe(false);
   expect(
-    isPrivateSubagentCoordinationFromEntry(
+    isSubagentSessionFromEntry(
       child,
-      { ...root, parentSessionKey: parent },
+      { spawnDepth: 0, parentSessionKey: parent },
       { runtime: "acpx" },
     ),
   ).toBe(true);

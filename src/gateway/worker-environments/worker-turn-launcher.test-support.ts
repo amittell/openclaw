@@ -5,8 +5,8 @@ import {
   createOperationalRunInstanceRef,
   prepareAgentRunAdmission,
 } from "../../agents/admitted-run-context.js";
+import type { AgentRunTerminalReplySnapshot } from "../../agents/agent-run-terminal-reply.types.js";
 import * as elicitation from "../../agents/mcp-client-elicitation.js";
-import { setPreparedModelRuntimeBuildTimeoutForTest } from "../../agents/prepared-model-runtime.test-support.js";
 import type { SessionPlacementTurnParams } from "../../agents/session-placement-admission.js";
 import { SessionManager } from "../../agents/sessions/session-manager.js";
 import { makeAgentAssistantMessage } from "../../agents/test-helpers/agent-message-fixtures.js";
@@ -78,14 +78,73 @@ export const SESSION_ID = "session-worker-turn";
 export const SESSION_KEY = "agent:main:worker-turn";
 export const ENVIRONMENT_ID = "environment-worker-turn";
 export const OWNER_EPOCH = 3;
-// Hosted Node first cases have taken 94–144s, including workspace plugin publication.
-// Leave assertion and settlement time after the publication deadline; warm cases finish early.
-export const WORKER_TURN_COLD_TEST_TIMEOUT_MS = 210_000;
-export async function allowColdWorkerTurnPublicationForTest(): Promise<void> {
-  onTestFinished(await setPreparedModelRuntimeBuildTimeoutForTest(180_000));
-}
 const BUNDLE_HASH = "a".repeat(64);
 export const MANIFEST_REF = `sha256:${"b".repeat(64)}`;
+
+export const workerTurnTerminalReplyCases: Array<{
+  name: string;
+  content: Parameters<typeof makeAgentAssistantMessage>[0]["content"];
+  visibleText?: string;
+  rawText?: string;
+  terminalReply?: AgentRunTerminalReplySnapshot;
+  costs?: { first: number; last: number; total: number };
+}> = [
+  {
+    name: "visible final answer",
+    costs: { first: 0.125, last: 0.25, total: 0.375 },
+    content: [
+      { type: "thinking", thinking: "Private reasoning" },
+      {
+        type: "text",
+        text: "Working...",
+        textSignature: JSON.stringify({ v: 1, id: "commentary", phase: "commentary" }),
+      },
+      {
+        type: "text",
+        text: "Usage reply",
+        textSignature: JSON.stringify({ v: 1, id: "final", phase: "final_answer" }),
+      },
+    ],
+    visibleText: "Usage reply",
+    rawText: "Usage reply",
+    terminalReply: { disposition: "visible", text: "Usage reply" },
+  },
+  {
+    name: "mixed-case explicit silence",
+    content: [{ type: "text", text: "No_Reply" }],
+    visibleText: "",
+    rawText: "No_Reply",
+    terminalReply: { disposition: "silent" },
+  },
+  ...(
+    [
+      ["<think>Private reasoning</think>Usage reply", "Usage reply"],
+      ["NO_REPLY.", "NO_REPLY."],
+      ['"NO_REPLY"', '"NO_REPLY"'],
+      ['{"reply":"NO_REPLY"}', '{"reply":"NO_REPLY"}'],
+      ["NO_REPLY\nNO_REPLY", "NO_REPLY"],
+      ["NO_REPLY\n<final></final>", ""],
+      ["[[reply_to_current]]", "", false],
+    ] satisfies Array<[string, string, boolean?]>
+  ).map(([rawText, visibleText, preservesRawText = true]) => ({
+    name: `prepared final ${JSON.stringify(rawText)}`,
+    content: [{ type: "text" as const, text: rawText }],
+    rawText: preservesRawText ? rawText : undefined,
+    visibleText,
+    terminalReply: visibleText
+      ? { disposition: "visible" as const, text: visibleText }
+      : { disposition: "empty" as const },
+  })),
+  {
+    name: "reasoning-only completion",
+    content: [{ type: "thinking", thinking: "Private reasoning" }],
+  },
+  {
+    name: "tool-only completion",
+    content: [{ type: "toolCall", id: "call-final", name: "read", arguments: {} }],
+  },
+  { name: "empty final answer", content: [] },
+];
 
 export const readLaunchToolNames: WorkerTurnTunnelHandle["readLaunchToolNames"] = async () =>
   CORE_WORKER_LAUNCH_TOOL_NAMES;
@@ -560,7 +619,7 @@ export function turn(
   };
 }
 
-export function registerWorkerMcpTestTools() {
+export function registerWorkerMcpTestTools(options?: { localActionHasAction?: boolean }) {
   for (const [nodeId, names] of [
     ["local-node", ["local_search", "local_action", "local_denied"]],
     ["other-node", ["remote_search"]],
@@ -573,7 +632,10 @@ export function registerWorkerMcpTestTools() {
         description: name,
         parameters: {
           type: "object",
-          properties: name === "local_action" ? { action: { type: "string" } } : {},
+          properties:
+            name === "local_action" && options?.localActionHasAction !== false
+              ? { action: { type: "string" } }
+              : {},
         },
         command: "mcp.tools.call.v1",
         mcp: { server: "workspace", tool: name },

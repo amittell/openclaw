@@ -14,11 +14,10 @@ import {
 } from "./chat-composer.test-support.ts";
 import { installChatComposerPickerDismissal } from "./components/chat-picker-overlay.ts";
 import type { ChatQuestionCard } from "./components/chat-question-card.ts";
-import { RealtimeTalkInputOwner } from "./talk/input-acquisition.ts";
 import { MockDictationAudioContext } from "./talk/input.test-support.ts";
 import * as realtimeTalkInput from "./talk/input.ts";
 
-const discoverRealtimeTalkDevicesMock = vi.fn();
+const discoverRealtimeTalkInputsMock = vi.fn();
 const openMicrophoneMock = vi.fn();
 function renderComposer(overrides: Parameters<typeof props>[0], attached = false) {
   const container = createComposerContainer();
@@ -81,6 +80,15 @@ async function mountTalk(
   );
   return { ...view, request };
 }
+
+// Safari AutoFill reads a field's label element; with only aria-label it guesses the
+// field type from nearby transcript text and offers AutoFill Contact on iPhone.
+it("names the composer with a label element", () => {
+  const { textarea } = renderComposer({}, true);
+  expect(Array.from(textarea.labels ?? [], (label) => label.textContent)).toEqual([
+    t("chat.composer.composerInput"),
+  ]);
+});
 
 it("shares the active caret on input and selection-only changes", () => {
   const draft = "First line\n😀 second line\nLast line  ";
@@ -169,15 +177,17 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
   // ESM imports remain live when the composer was cached by another test file.
   // Patch the shared dependencies instead of clearing isolate:false's registry.
-  vi.spyOn(realtimeTalkInput, "discoverRealtimeTalkDevices").mockImplementation(
-    discoverRealtimeTalkDevicesMock,
+  vi.spyOn(realtimeTalkInput, "discoverRealtimeTalkInputs").mockImplementation(
+    discoverRealtimeTalkInputsMock,
   );
-  vi.spyOn(RealtimeTalkInputOwner.prototype, "open").mockImplementation(openMicrophoneMock);
+  vi.spyOn(realtimeTalkInput.RealtimeTalkInputOwner.prototype, "open").mockImplementation(
+    openMicrophoneMock,
+  );
 });
 
 afterEach(async () => {
   await resetComposerFixture(() => {
-    discoverRealtimeTalkDevicesMock.mockReset();
+    discoverRealtimeTalkInputsMock.mockReset();
     openMicrophoneMock.mockReset();
   });
 });
@@ -337,7 +347,7 @@ it("releases layout observation when a banner replaces the input", async () => {
   expect(input.style.getPropertyValue("--chat-composer-popover-max-height")).toBe("72px");
 });
 
-it("replaces the composer with the archived-session notice", () => {
+it("replaces the composer with the archived-session notice", async () => {
   const onAction = vi.fn();
   const onAbort = vi.fn();
   const { query } = renderComposer({
@@ -363,8 +373,12 @@ it("replaces the composer with the archived-session notice", () => {
     },
   });
 
+  await waitForSolid(() =>
+    expect(query(".agent-chat__disabled-banner")?.textContent).toContain(
+      "This session is archived.",
+    ),
+  );
   const banner = query(".agent-chat__disabled-banner");
-  expect(banner?.textContent).toContain("This session is archived.");
   expect(
     query(
       ".agent-chat__input, textarea, openclaw-chat-question-panel, .agent-chat__typing-indicator--outside",
@@ -460,7 +474,7 @@ it("keeps the dictation button stable through hold progress and latch", async ()
 });
 
 it("keeps the microphone picker open without leaking an unavailable hold into Talk", async () => {
-  discoverRealtimeTalkDevicesMock.mockResolvedValue({ devices: [], issue: "none-found" });
+  discoverRealtimeTalkInputsMock.mockResolvedValue({ devices: [], issue: "none-found" });
   const onToggleRealtimeTalk = vi.fn();
   const { container, query } = await mountTalk(
     { realtime: { ready: true }, transcription: { ready: false } },

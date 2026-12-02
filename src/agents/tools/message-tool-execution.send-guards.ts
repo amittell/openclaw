@@ -9,10 +9,7 @@
 import type { ChannelMessageActionName } from "../../channels/plugins/types.public.js";
 import { hasSendMediaPayload } from "../../infra/outbound/message-action-send-payload.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
-import {
-  isMessagingToolDuplicateNormalized,
-  normalizeTextForComparison,
-} from "../embedded-agent-helpers/messaging-dedupe.js";
+import { normalizeTextForComparison } from "../embedded-agent-helpers/messaging-dedupe.js";
 import { jsonResult, readToolStringParam } from "./common.js";
 import {
   DUPLICATE_SEND_MAX_TRACKED_PER_RUN,
@@ -24,6 +21,48 @@ import type { VisibleTextSuppressionReason } from "./message-tool-visible-conten
 import { recordPollVote, suppressPollVoteEcho } from "./poll-vote-echo.js";
 
 const messageToolLog = createSubsystemLogger("message-tool");
+
+// The near-duplicate rule this guard used from messaging-dedupe.ts until v2026.12.1, whose
+// #208260 cut final-reply dedupe to exact text and deleted it. A suppressed send here is
+// reported to the model as already delivered, so nothing reaches the user twice or not at all.
+const MIN_DUPLICATE_TEXT_LENGTH = 10;
+const MIN_SUBSTRING_DUPLICATE_RATIO = 0.5;
+
+// Remove longer sends first so overlapping prior messages still count as repeats.
+function hasTextBeyondSentTexts(tail: string, normalizedSentTexts: string[]): boolean {
+  let remainder = tail;
+  for (const normalizedSent of normalizedSentTexts.toSorted((a, b) => b.length - a.length)) {
+    if (normalizedSent.length >= MIN_DUPLICATE_TEXT_LENGTH) {
+      remainder = remainder.replaceAll(normalizedSent, " ");
+    }
+  }
+  return /[\p{L}\p{N}]/u.test(remainder);
+}
+
+function isNearDuplicateSend(normalized: string, normalizedSentTexts: string[]): boolean {
+  if (!normalized || normalized.length < MIN_DUPLICATE_TEXT_LENGTH) {
+    return false;
+  }
+  return normalizedSentTexts.some((normalizedSent) => {
+    if (!normalizedSent || normalizedSent.length < MIN_DUPLICATE_TEXT_LENGTH) {
+      return false;
+    }
+    if (normalized.includes(normalizedSent)) {
+      // A sent prefix must not hide a correction; punctuation and repeated sends add no new text.
+      if (
+        normalized.startsWith(normalizedSent) &&
+        hasTextBeyondSentTexts(normalized.slice(normalizedSent.length), normalizedSentTexts)
+      ) {
+        return false;
+      }
+      return normalizedSent.length >= normalized.length * MIN_SUBSTRING_DUPLICATE_RATIO;
+    }
+    return (
+      normalizedSent.includes(normalized) &&
+      normalized.length >= normalizedSent.length * MIN_SUBSTRING_DUPLICATE_RATIO
+    );
+  });
+}
 
 type DuplicateSendCheck = {
   /** Set when the send repeats one already delivered in this run; return it instead of sending. */
@@ -90,7 +129,7 @@ export function checkDuplicateSend(
           sent.normalized.length >= normalized.length * DUPLICATE_SEND_MIN_LENGTH_RATIO,
       )
       .map((sent) => sent.normalized);
-    if (isMessagingToolDuplicateNormalized(normalized, priorOnRoute)) {
+    if (isNearDuplicateSend(normalized, priorOnRoute)) {
       // Observability: the suppression verdict only reaches the model;
       // this warn line is the sole operator-visible signal the guard fired.
       messageToolLog.warn(

@@ -165,7 +165,7 @@ it.each(["close", "dispose", "replace", "remain open"] as const)(
     vi.stubGlobal("navigator", {
       mediaDevices: { enumerateDevices, getUserMedia, addEventListener, removeEventListener },
     });
-    const discovery = vi.spyOn(realtimeTalkInput, "discoverRealtimeTalkDevices");
+    const discovery = vi.spyOn(realtimeTalkInput, "discoverRealtimeTalkInputs");
     picker = new ComposerMicrophoneOwner();
     picker.handleOpen();
     expect(enumerateDevices).toHaveBeenCalledOnce();
