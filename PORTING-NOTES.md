@@ -5986,3 +5986,20 @@ release-line commits (`8de821bd9ec8`, `4da6be4cebaa`). All 11 files it touches e
   6 of 6 pass (85 tests, 39 s).
 
 Not done: the full suite, and any deploy (Alex, #713: no deploy without his approval).
+
+## Local fix on the 11.12 carry: yield exec-wake evidence (2026-12-02)
+
+`f28e59788da` (fix/yield-exec-continuation, stacked directly on the 11.12 carry tip) is carried on this
+branch. It fixes openclaw/openclaw#210311: a background exec whose exit arms a conversation wake was not
+counted as continuation evidence, so the yield guard emitted a false "Turn yielded without a continuation
+source" hostNotice while the continuation was in fact armed. The commit adds the structured
+`exitWakeArmed` fact to the exec handle from the same `hasExitWake()` predicate that renders the
+user-facing wake promise, records it as `execWakeArmed` attempt toolMeta, and consumes it in
+`hasYieldContinuationEvidence`. The guard-only lane changes; the async-task lane is untouched. Tests:
+guard unit 13/13, exec-wake toolMeta test 1/1, yield terminal e2e 19/19, exec handle suite 28/28,
+adjacent 104/104 + 139/139, typecheck/lint green. Negative case (nothing armed -> diagnostic still
+fires) is pinned both directions (PR openclaw/openclaw#210311's regression file).
+
+Deployed on rh-bot via side-worktree build + supervised dist swap at 00:06 EST 2026-12-02
+(backup: dist.bak-pre-yield-fix-20261201). Host evidence: zero guard firings post-swap; two armed-wake
+trigger tests continued cleanly on the exec exit with no warning.
