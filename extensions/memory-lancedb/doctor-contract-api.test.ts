@@ -223,8 +223,13 @@ async function snapshotTree(root: string): Promise<Record<string, string>> {
 
 // `doctor --lint --all` runs every detector against the user's real store.
 test("detection leaves an explicit dbPath byte-identical", async () => {
+  // One row per row-deletion detector, so every detector opens the table and reports.
   await createLegacyTable(getDbPath(), [
     { id: "legacy-envelope", text: "Sender (untrusted metadata): Alex\nI prefer tea" },
+    {
+      id: "system-turn",
+      text: "[System] Your previous turn was interrupted by a gateway restart.",
+    },
   ]);
   const before = await snapshotTree(getDbPath());
   const params = migrationParams();
