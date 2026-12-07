@@ -130,7 +130,8 @@ export const SessionsPatchParamsSchema = closedObject({
   agentId: Type.Optional(NonEmptyString),
   /** Reject the mutation if the session was reset or replaced before it commits. */
   expectedSessionId: Type.Optional(NonEmptyString),
-  expectedLifecycleRevision: Type.Optional(NonEmptyString),
+  /** null asserts a legacy row with no recorded lifecycle revision. */
+  expectedLifecycleRevision: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),
   expectedPermissionMode: Type.Optional(Type.Union([SessionPermissionModeSchema, Type.Null()])),
   expectedSandboxMode: Type.Optional(Type.Union([Type.Literal("off"), Type.Null()])),
   expectedNativeRuntimeConsent: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),
@@ -156,7 +157,8 @@ export const SessionsPatchManyTargetSchema = closedObject({
   ...SessionOrganizationExpectations,
   agentId: Type.Optional(NonEmptyString),
   expectedSessionId: Type.Optional(NonEmptyString),
-  expectedLifecycleRevision: Type.Optional(NonEmptyString),
+  /** null asserts a legacy row with no recorded lifecycle revision. */
+  expectedLifecycleRevision: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),
   expectedSandboxMode: Type.Optional(Type.Union([Type.Literal("off"), Type.Null()])),
   expectedPermissionMode: Type.Optional(Type.Union([SessionPermissionModeSchema, Type.Null()])),
   expectedNativeRuntimeConsent: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),

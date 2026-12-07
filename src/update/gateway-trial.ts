@@ -38,6 +38,7 @@ async function warnPostReadyWork(detail: string): Promise<void> {
 async function maintainPlugins(trial?: Pick<Trial, "runId" | "acceptCapabilities">): Promise<void> {
   let pluginIds: string[] = [];
   let step: UpdateRunStep | undefined;
+  let reloadAdvisory: string | undefined;
   try {
     // Updater and plugin-install modules stay off the Gateway's startup path.
     const [
@@ -84,18 +85,25 @@ async function maintainPlugins(trial?: Pick<Trial, "runId" | "acceptCapabilities
       }
       // The child released its lease; the batch owner verifies its exact published install hashes.
       const application = await reload(targets);
-      if (application.restartRequired || application.warnings?.length) {
+      if (application.restartRequired) {
         throw new Error(
           application.warnings?.join("\n") || "Gateway restart required to load edited code.",
         );
+      }
+      if (step.status === "completed" && application.warnings?.length) {
+        reloadAdvisory = redactSensitiveText(application.warnings.join("\n"), { mode: "tools" });
+        step.detail = [step.detail, reloadAdvisory].filter(Boolean).join("\n");
       }
     }
     getAsyncWorkSignal()?.throwIfAborted();
     step.endedAtMs = Date.now();
     if (trial) {
       await recordUpdateRunStepAsync(trial.runId, step);
-    } else if (step.status === "failed" && step.detail) {
-      await warnPostReadyWork(step.detail);
+    } else {
+      const warning = step.status === "failed" ? step.detail : reloadAdvisory;
+      if (warning) {
+        await warnPostReadyWork(warning);
+      }
     }
   } catch (error) {
     if (getAsyncWorkSignal()?.aborted) {
@@ -245,11 +253,9 @@ async function settleRunFromTrial(
   trial: Trial | null,
   prefix = resolvePrefix(),
 ): Promise<GatewayReadyTrial | undefined> {
-  if (
-    trial?.outcome &&
-    trial.runId &&
-    (!trial.reported || (await getUpdateRunAsync(trial.runId))?.status === "running")
-  ) {
+  // App-published trials use a run ID for rollback, but the app reports their outcome.
+  const run = trial?.outcome && trial.runId ? await getUpdateRunAsync(trial.runId) : undefined;
+  if (trial?.outcome && trial.runId && run && (!trial.reported || run.status === "running")) {
     const outcome = trial.outcome;
     const buildId = resolveRuntimeServiceBuildId();
     // Only the release that actually booted may claim successful activation.

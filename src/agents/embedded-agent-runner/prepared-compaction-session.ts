@@ -342,9 +342,7 @@ export async function prepareEmbeddedCompactionSession(
                 {
                   ...request,
                   messageCount:
-                    source === "history"
-                      ? plan.facts.reconciliationCount
-                      : plan.facts.turnPrefixCount,
+                    source === "history" ? plan.facts.historyCount : plan.facts.turnPrefixCount,
                 },
                 (maxChars) => render(source, maxChars),
               ),
@@ -384,7 +382,7 @@ export async function prepareEmbeddedCompactionSession(
         const generate = () =>
           compactFromSource(
             preparation,
-            { history: plan.facts.reconciliationCount, turnPrefix: plan.facts.turnPrefixCount },
+            { history: plan.facts.historyCount, turnPrefix: plan.facts.turnPrefixCount },
             (source, previousSummary, summaryPrompt) =>
               runSummarizationCompletionFromSource(
                 {

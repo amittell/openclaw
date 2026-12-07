@@ -1,18 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { SessionTreeEntry } from "@openclaw/agent-core";
 import { asOptionalRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
 import { readNonBlankString } from "@openclaw/normalization-core/string-coerce";
-import {
-  isPendingBackgroundResultMessage,
-  projectPlacedBackgroundResultMessage,
-  readBackgroundResultPlacement,
-} from "../../../packages/agent-core/src/harness/session/background-result-placement.js";
+import { projectPlacedBackgroundResultMessage } from "../../../packages/agent-core/src/harness/session/background-result-placement.js";
 import {
   collectSessionContextEntryFact,
   iterateSessionContextEntryFacts,
   type SessionContextEntryFact,
 } from "../../../packages/agent-core/src/harness/session/session.js";
-import { isIndexedSessionEntry } from "./session-entry-codec.js";
+import type { SessionTreeEntry } from "../../../packages/agent-core/src/harness/types.js";
 import { selectRecentUserAssistantReplayRecords } from "./transcript-replay.js";
 import { selectSessionTranscriptLeafControlledPath } from "./transcript-tree.js";
 
@@ -52,77 +47,25 @@ export function createSessionResetBoundaryId(): string {
   return randomUUID();
 }
 
-/** Full entries, or reset navigation rows, which keep only the fields context selection reads. */
-function isResetWindowEntry(entry: unknown): entry is SessionTreeEntry {
-  if (isIndexedSessionEntry(entry)) {
-    return true;
-  }
-  if (!isRecord(entry) || recordId(entry) === undefined) {
-    return false;
-  }
-  switch (entry.type) {
-    case "message":
-      return isRecord(entry.message) && typeof entry.message.role === "string";
-    // Boundaries cut the window; their reason, summary and token count are not projected.
-    case "reset":
-    case "compaction":
-      return entry.firstKeptEntryId === undefined || typeof entry.firstKeptEntryId === "string";
-    default:
-      return false;
-  }
-}
-
+/** Select the kept window from context facts; reset navigation rows carry no message bodies. */
 function projectLatestBoundaryWindow(entries: readonly unknown[]): unknown[] {
-  if (
-    entries.some(
-      (entry) =>
-        readBackgroundResultPlacement(entry) ||
-        isPendingBackgroundResultMessage(asOptionalRecord(entry)?.message),
-    )
-  ) {
-    // SQLite passes navigation rows without message bodies, so select the window from facts.
-    const sources = new Map<SessionContextEntryFact, SessionTreeEntry>();
-    const facts = entries.filter(isResetWindowEntry).map((entry) => {
-      const fact = collectSessionContextEntryFact(entry);
-      sources.set(fact, entry);
-      return fact;
-    });
-    return Array.from(iterateSessionContextEntryFacts(facts), ({ entry: fact, placement }) => {
-      const entry = sources.get(fact)!;
-      return placement && entry.type === "message"
-        ? {
-            ...sources.get(placement),
-            type: "message",
-            message: projectPlacedBackgroundResultMessage(entry.message),
-          }
-        : entry;
-    });
+  const rows = new Map<SessionContextEntryFact, SessionTreeEntry>();
+  for (const entry of entries) {
+    if (recordId(entry) && typeof asOptionalRecord(entry)?.type === "string") {
+      const row = entry as SessionTreeEntry;
+      rows.set(collectSessionContextEntryFact(row), row);
+    }
   }
-  const boundaryIndex = entries.findLastIndex((entry) => {
-    const type = asOptionalRecord(entry)?.type;
-    return type === "compaction" || type === "reset";
+  return Array.from(iterateSessionContextEntryFacts([...rows.keys()]), ({ entry, placement }) => {
+    const row = rows.get(entry)!;
+    return placement && row.type === "message"
+      ? {
+          ...rows.get(placement),
+          type: "message",
+          message: projectPlacedBackgroundResultMessage(row.message),
+        }
+      : row;
   });
-  if (boundaryIndex < 0) {
-    return [...entries];
-  }
-  const boundary = entries[boundaryIndex] as {
-    type?: unknown;
-    firstKeptEntryId?: unknown;
-  };
-  const firstKeptIndex =
-    typeof boundary.firstKeptEntryId === "string"
-      ? entries.findIndex(
-          (entry, index) => index < boundaryIndex && recordId(entry) === boundary.firstKeptEntryId,
-        )
-      : -1;
-  const kept =
-    firstKeptIndex < 0
-      ? []
-      : entries.slice(firstKeptIndex, boundaryIndex).filter((entry) => {
-          const role = (entry as { message?: { role?: unknown } } | null)?.message?.role;
-          return role === "user" || role === "assistant";
-        });
-  return [...kept, ...entries.slice(boundaryIndex + 1)];
 }
 
 export function buildSessionResetBoundaryEvent(

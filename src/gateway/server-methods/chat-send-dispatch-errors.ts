@@ -12,6 +12,7 @@ import { resolveAgentRunErrorLifecycleFields } from "../../agents/run-terminatio
 import { isReplyPayloadStatusNotice, type ReplyPayload } from "../../auto-reply/reply-payload.js";
 import { COLLABORATIVE_STEERING_DISABLED_TEXT } from "../../auto-reply/reply/dispatch-from-config.payloads.js";
 import { DispatchSessionRefreshRequiredError } from "../../auto-reply/reply/dispatch-session-refresh-error.js";
+import { MessageInjectionAuthorityError } from "../../auto-reply/reply/message-injection-authority.js";
 import { readAgentRunTerminalOutcome } from "../../channels/turn/agent-run-terminal-outcome.js";
 import { SessionGoalOperationError } from "../../config/sessions/goals-operations.js";
 import { clearAgentRunContext, getAgentRunContext } from "../../infra/agent-run-registry.js";
@@ -150,6 +151,7 @@ function resolveDesktopChatSendErrorNotice(error: unknown): string | undefined {
     return "This workspace exceeds OpenClaw's file or size limits.";
   }
   const storageFailure = classifyGatewayStorageFailure(error);
+  const failover = describeFailoverError(error);
   const notice =
     error instanceof ProjectCloneError
       ? error.message
@@ -157,23 +159,27 @@ function resolveDesktopChatSendErrorNotice(error: unknown): string | undefined {
         ? "The request was interrupted because OpenClaw storage is busy."
         : (resolveChatSendStorageErrorMessage(error) ??
           renderAgentHarnessPreflightUserMessage(error, { audience: "desktop" }) ??
-          renderFailoverCodeUserCopy(describeFailoverError(error).code));
+          renderFailoverCodeUserCopy(failover.code, failover.reason));
   // Desktop notices state the failure, without the following recovery advice.
   return notice?.split(/(?<=[.!?])\s+|\r?\n/u, 1)[0];
 }
 
 function formatChatSendError(error: unknown): string {
+  if (error instanceof MessageInjectionAuthorityError) {
+    return error.message;
+  }
   if (error instanceof DispatchSessionRefreshRequiredError) {
     return (
       "Your message didn't run because the conversation changed. Refresh the conversation, then send it again." +
       `\n\n${String(error)}`
     );
   }
+  const failover = describeFailoverError(error);
   return (
     resolveStateContentionPresentation(error)?.errorMessage ??
     resolveChatSendStorageErrorMessage(error) ??
     renderAgentHarnessPreflightUserMessage(error) ??
-    renderFailoverCodeUserCopy(describeFailoverError(error).code) ??
+    renderFailoverCodeUserCopy(failover.code, failover.reason) ??
     String(error)
   );
 }
@@ -306,7 +312,14 @@ export function createChatSendDispatchErrorLifecycle(params: {
     "agentId" | "cfg" | "clientRunId" | "now" | "rawSessionKey" | "sessionKey" | "storePath"
   > &
     Partial<Pick<PreparedChatSendSession, "entry">>;
-  userTurnRecorder: Pick<UserTurnTranscriptRecorder, "hasPersisted" | "isBlocked">;
+  userTurnRecorder: Pick<
+    UserTurnTranscriptRecorder,
+    | "hasPersisted"
+    | "isBlocked"
+    | "getPendingInputMessage"
+    | "isPendingInputConsumed"
+    | "relinquishPendingInput"
+  >;
 }) {
   const {
     admission,
@@ -445,10 +458,19 @@ export function createChatSendDispatchErrorLifecycle(params: {
     }
 
     context.chatRunState.deleteAbortMarker(clientRunId);
+    // A drain can reject dispatch before the source receives its restart signal. Leave the
+    // acknowledged, unconsumed input to replay instead of appending it as a failed turn.
+    const replayPendingInput =
+      terminationFields.stopReason === "restart" &&
+      userTurnRecorder.getPendingInputMessage?.() !== undefined &&
+      !userTurnRecorder.isPendingInputConsumed?.();
+    if (replayPendingInput) {
+      userTurnRecorder.relinquishPendingInput?.();
+    }
     activeRunAbort.cleanup();
 
     persistDispatchErrorUserTurn =
-      userTurnRecorder.hasPersisted() || userTurnRecorder.isBlocked()
+      replayPendingInput || userTurnRecorder.hasPersisted() || userTurnRecorder.isBlocked()
         ? undefined
         : async () => {
             await persistUserTurnTranscript();

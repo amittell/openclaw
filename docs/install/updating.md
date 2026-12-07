@@ -38,6 +38,12 @@ schema steps in place, then confirms readiness. It does not migrate a private
 state tree, run a Doctor chain, rebuild databases generically, or swap database
 files to publish the upgrade.
 
+On Linux, if the loaded Gateway unit’s `ExecStart` points directly to an installed
+release instead of the resident launcher, the update refuses before it builds or
+stages anything. Restore the launcher path shown in the error in the unit or its
+`ExecStart` drop-in, reload the same systemd manager, then retry. OpenClaw leaves
+your unit and drop-ins unchanged.
+
 Outside an update trial, startup's ACP metadata scan skips agents whose stores
 are already refused. The affected agent remains unavailable, with its name and
 repair command in the agent list and `openclaw status --all`; healthy agents
@@ -75,6 +81,36 @@ trial, and observed Gateway separately. An unavailable or remote Gateway is
 not treated as a verified local release. Saved update results are historical,
 not a current health check.
 
+<a id="startup-tuning-blocks-updates" />
+
+**Update never finishes, or rolls back after 20 minutes:** on affected builds,
+`OPENCLAW_NO_RESPAWN=1` can restart the old Gateway in the same process instead of
+starting the prepared release. An inherited `NODE_COMPILE_CACHE` can also make
+a new Gateway lose the launcher's readiness connection. A healthy Gateway alone
+does not mean that the update completed.
+The same symptom and recovery also apply when updating to an older release.
+
+Remove both variables from the Gateway service environment, including any
+drop-ins or service-manager environment. For the usual systemd user service, run
+`systemctl --user edit openclaw-gateway.service` and add:
+
+```ini
+[Service]
+UnsetEnvironment=NODE_COMPILE_CACHE OPENCLAW_NO_RESPAWN
+```
+
+Then run:
+
+```bash
+systemctl --user unset-environment NODE_COMPILE_CACHE OPENCLAW_NO_RESPAWN
+systemctl --user daemon-reload
+systemctl --user restart openclaw-gateway.service
+```
+
+Use your actual unit name and service scope if they differ. Retry the same
+`openclaw update` command, including any `--tag` or `--channel` you selected.
+Keep your state and the prepared release; no package reinstall is needed.
+
 An older npm package does not silently downgrade a newer managed Gateway.
 Managed start/restart keeps the selected release. Use
 `openclaw update --tag <version>` for an explicit downgrade. An explicit
@@ -87,6 +123,8 @@ plugins and restarts only when needed and restart was requested.
 Older installed updaters still perform their first hop with their shipped update
 flow. The compatibility and recovery details below also cover those older
 updaters; they do not describe in-place replacement by the release updater.
+If a Windows login item already points to the updated package, a terminal update
+can finish with the Gateway stopped. Run `openclaw gateway start` when prompted.
 
 Failed-update recovery on Linux restarts an installed Gateway through systemd.
 If a foreground OpenClaw process owns that service's state directory, recovery
@@ -273,8 +311,10 @@ The Gateway's `update.run` and `openclaw update` both use one path:
    completion, fail the update, or trigger rollback.
 8. The serving release updates installed plugins in the background, then reloads
    changed plugins through the existing runtime lifecycle. Plugin failures appear
-   in the same update details and warning count; timestamp-only install-record changes do not restart the Gateway. Plugin failures never fail the core update
-   or trigger rollback.
+   in the same update details and warning count; timestamp-only install-record
+   changes do not restart the Gateway. Plugin failures never fail the core update
+   or trigger rollback. Warnings from a successful reload stay in the plugin step
+   details without marking activation failed or requesting a retry.
 
 Packaged bundled plugins belong to the selected core release, not a second
 plugin installation. Channel synchronization retires obsolete compiled-bundle
@@ -325,7 +365,8 @@ already-started recovery's retained code until that recovery finishes.
 `discoverDatabases` is the state transaction inventory. Boot uses that inventory
 to plan pending canonical schema steps and their derived minimum reader floors
 before mutating live databases. A schema-version increase alone does not require
-a preimage: compatible steps run in place without one.
+a preimage: compatible steps run in place without one. Update preflight requires
+1.4 GB free on the installation filesystem, not space for a full copy of state.
 
 Shipped copy-based releases can leave a durable `.upgrade-*/plan.json` after an
 interrupted publication. Boot first settles that existing intent under exclusive
@@ -383,6 +424,12 @@ config writer retires legacy heartbeat state through its existing Doctor owner
 before removing that config. These imports are not a copied-state Doctor process.
 Direct upgrades from 2026.7.x
 retain their session history.
+
+On startup with a current state schema, the existing Doctor cron repair can
+recover scheduled tool authority in the selected cron store when the persisted
+creator identity proves the account. It does not add tool permissions or select
+a cron partition. A launcher trial records the shared database preimage before
+this repair changes any job.
 
 The selected target owns its prepared release directory and `.restore` record,
 so a retry from an older preparer cannot reuse another release's receipt.
@@ -489,6 +536,20 @@ then serve its seeded cron, sessions, and message history. Lazy stores that
 did not advance are reported as untouched, not claimed migrated. The
 compatibility gate becomes required when the candidate includes the
 reader-floor contract; fixture, target-schema, and integrity errors always fail.
+
+The selected lane also runs the agent SQLite migration chain from the fork-point
+schema through the real maintenance owner. Its test-side native observer rejects
+bulk-data access: statements that read or write transcript, cold-archive,
+embedding, or FTS rows, including `WHERE 0`, and index builds over those rows.
+Constant-time metadata DDL is allowed, but touching a bulk table while raising
+that store's reader floor fails. Failures name the store and version range.
+Real owner integrity checks still run unchanged; only their dynamic test-side
+boundary is excluded from migration-access classification; migration-supplied
+callbacks remain observed. Unsupported observation APIs fail coverage instead of
+silently passing. The sanitized `migration-bulk-access.json` receipt is retained
+even when observation fails, with the attempted version range. Failed observations
+retain statement identity, method, SQL source, and integrity/coverage facts, not
+database objects, catalog snapshots, or queried row values.
 
 - **Platforms:** a Linux systemd user service, a Linux container without a user
   bus, a macOS LaunchAgent and a Windows Scheduled Task. (#203497 merged with
@@ -1284,6 +1345,12 @@ up; a tool that keeps the database open for the whole update still stops the
 migration, and the error names the database it could not take over. Close that
 tool, then run `openclaw update repair`.
 
+The 2026.9.9 updater itself keeps its shared state database open while waiting
+for Doctor. If the older updater's fingerprint matches and SQLite admits a
+writer beside the WAL reader, Doctor can migrate shared state under its normal
+maintenance transactions and use fresh migration backups. It does not authorize
+the old updater to restore its snapshot over writes it could not attribute.
+
 The post-plugin Doctor runs for plugin changes, deferred model retirement, and
 pending deferred plugin migrations. Before each Doctor, the updater observes its
 own state database after ledger writes; Doctor then publishes the settled
@@ -1893,9 +1960,9 @@ openclaw update
 ### Host prerequisites
 
 Before preparing a release, the updater checks that Node satisfies the target's
-requirements, required tools are available (Git and pnpm for source builds, npm
-for packages), and the install and state filesystems have room for the release
-and any required raised-floor preimages. Refusals name what to install or free.
+requirements, required tools are available (Git for source builds, npm for
+packages), and the installation filesystem has at least 1.4 GB free.
+Refusals name what to install or free.
 
 On macOS, if the updater selects `/usr/bin/git` and there is no active
 developer directory, run `xcode-select --install` to install the Command Line
@@ -1913,6 +1980,11 @@ service PID. Run `openclaw node stop`, rerun `openclaw update`, then run
 `openclaw node start`. The installed updater must contain this check. Older
 updaters fail in Doctor with `database is locked` and refuse rollback; run
 `openclaw node stop`, then `openclaw update repair`, then `openclaw node start`.
+
+The Mac app's node worker releases its SQLite reader after each read. An older
+app can keep the reader open. If an in-place update names that worker during
+candidate admission, the Gateway is still serving its previous version. Quit
+OpenClaw.app, rerun `openclaw update`, and reopen the app.
 
 Every attempt ends with one update run record. Its `cause` is one of `none`,
 `node-unsupported`, `git-unsupported`, `disk-full`, `permission-denied`,

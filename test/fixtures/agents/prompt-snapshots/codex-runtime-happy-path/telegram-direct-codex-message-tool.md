@@ -247,8 +247,8 @@ This is the deterministic model-bound layer stack OpenClaw can snapshot for the 
     "roughTokens": 0
   },
   "dynamicToolsJson": {
-    "chars": 106714,
-    "roughTokens": 26679
+    "chars": 107459,
+    "roughTokens": 26865
   },
   "openClawBaseInstructions": {
     "chars": 7208,
@@ -267,8 +267,8 @@ This is the deterministic model-bound layer stack OpenClaw can snapshot for the 
     "roughTokens": 3410
   },
   "totalWithDynamicToolsJson": {
-    "chars": 120353,
-    "roughTokens": 30089
+    "chars": 121098,
+    "roughTokens": 30275
   },
   "userInputText": {
     "chars": 879,
@@ -616,7 +616,7 @@ Full JSON: `codex-dynamic-tools.telegram-direct.json`
           "type": "string"
         },
         "final": {
-          "description": "For source replies, set false for progress; set true, or omit, for a completed send. For react, set true when adding a reaction to the current source message is your complete response; omit or set false when more work follows. A confirmed final source reply ends the turn.",
+          "description": "Source sends: false for progress, true when complete. A solo send is normally final; a direct embedded send with a non-message tool is progress if omitted. For react, use true when it is the whole reply, false or omit otherwise. A confirmed final reply ends the turn.",
           "type": "boolean"
         },
         "forceDocument": {

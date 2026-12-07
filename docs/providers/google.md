@@ -159,7 +159,7 @@ the Gateway already runs inside a managed Google Cloud environment.
 OpenClaw lets you sign in with your Google Account to run Gemini models from Google on your Google AI Ultra plan at no extra cost, within Google's daily per-model limits. The plan and a Gemini API key are two sign-in methods of the same `google` provider, and model refs stay `google/<model>`.
 
 - **Sign in:** **Models → Add a provider → Google (Google AI Ultra plan or Gemini API key) → Sign in with Google (AI Ultra)**, `/login google` in a private chat, or `openclaw models auth login --provider google`.
-- **Models:** `google/gemini-4-hydrogen`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `google/gemini-3.5-flash-lite` and `google/gemini-flash-lite-latest`. Neon and Carbon are available only on the plan.
+- **Models:** `google/gemini-4-hydrogen`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `google/gemini-3.5-flash-lite` and `google/gemini-flash-lite-latest`. A Gemini API key runs them too.
 - **Plan and API key together:** OpenClaw uses the plan, and plan requests cost $0 in OpenClaw usage reports. A plan turn never moves to your Gemini API key unless you set an explicit auth order. Requests follow Google's [Unpaid Services Terms](https://aistudio.google.com/docs/terms#unpaid-services); for Paid Services data terms, use a Gemini API key.
 - <a id="sign-in-again-every-week"></a>**Staying signed in:** If Google sets an end date for your sign-in, the account row in **Models → Providers** shows **Sign in again by** `<date>`. When a sign-in ends, OpenClaw asks you to sign in again. See [Staying signed in](/providers/google-ai-ultra-plan#staying-signed-in).
 - <a id="sign-in-from-another-computer"></a>**Another computer:** see [Signing in from another computer](/providers/google-ai-ultra-plan#signing-in-from-another-computer).
@@ -604,6 +604,76 @@ Camera frames do not pass through the Gateway. Backend-only realtime voice
 providers can also run through the generic Gateway relay transport, which
 keeps provider credentials on the Gateway.
 </Note>
+
+### Gemini 4 Live: optional proactive video
+
+With a Google API key configured for [Talk](/nodes/talk), select `gemini-4-live`
+for a conversation. To let Gemini speak when it sees a change, opt in with
+`proactiveVideo`:
+
+```json5
+{
+  talk: {
+    realtime: {
+      provider: "google",
+      model: "gemini-4-live",
+      transport: "provider-websocket",
+      providers: { google: { proactiveVideo: true } },
+    },
+  },
+}
+```
+
+Start Video Talk and enable the camera. The setting does **not** open a camera,
+start screen sharing, or override browser permission. Only the existing camera
+stream can supply frames; turn the camera off to stop sending them. Gateway
+relay, Phone and Meet audio bridges do not send camera frames. Without
+`proactiveVideo`, video remains available on demand. Proactive video can increase
+usage and requires `turnCoverage` to include all video (the default or
+`all-input`). See [Google's proactive video guide](https://aistudio.google.com/docs/live-api/capabilities#proactive-video).
+
+For fast replies, leave `thinkingLevel` unset or use `minimal`. With `low`,
+`medium` or `high`, tools are non-blocking and OpenClaw sends one final result
+without scheduling or interim consult responses. Spoken progress does not end the
+interaction. This model does not use `thinkingBudget`. The default Google Talk
+model remains `gemini-3.1-flash-live-preview`.
+
+### Gemini 4 Live Translate: audio interpreter
+
+To interpret incoming speech into Spanish rather than have an assistant answer
+it, select the translation model and start an **audio** Talk session:
+
+```json5
+{
+  talk: {
+    realtime: {
+      provider: "google",
+      model: "gemini-4-live-translate",
+      providers: {
+        google: {
+          targetLanguageCode: "es",
+          echoTargetLanguage: false,
+          translationInstruction: "Keep product names untranslated.",
+        },
+      },
+    },
+  },
+}
+```
+
+Use a [supported BCP-47 target language](https://aistudio.google.com/docs/live-api/live-translate#supported-languages).
+The default is English (`en`); by default speech already in the target language
+produces no audio. Set `echoTargetLanguage: true` to repeat it instead. Leave
+`speakerVoice` unset to mirror each speaker, or set a Google preset such as
+`Kore` for one voice throughout. Custom voice IDs are not supported. Get each
+speaker's consent before streaming their speech or using voice replication.
+
+Translate takes audio only: no camera frames, text, greetings, agent persona or
+function calls. `translationInstruction` is optional and applies only at session
+setup; use it for a glossary or register, not assistant tasks. Start a new
+session to change the target, instruction or voice. On the direct browser path,
+the Gateway locks the setup into a single-use v1beta token; the Google key stays
+on the Gateway. The audio relay uses the same translation settings.
 
 For maintainer live verification, run
 `OPENAI_API_KEY=... GEMINI_API_KEY=... node --import tsx scripts/dev/realtime-talk-live-smoke.ts`.

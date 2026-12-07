@@ -381,16 +381,14 @@ async function prepareModelWithCredentialsCore(
   } catch (err) {
     return {
       error: `Auth lookup failed for provider "${initialModel.provider}": ${formatErrorMessage(err)}`,
+      cause: err,
     };
   }
   assertCurrent?.();
   params.signal?.throwIfAborted();
   const rawApiKey = auth.apiKey?.trim();
   if (!rawApiKey && !params.allowMissingApiKeyModes?.includes(auth.mode)) {
-    return {
-      error: formatMissingAuthError(auth, resolvedModel.provider),
-      auth,
-    };
+    return { error: formatMissingAuthError(auth, resolvedModel.provider), auth };
   }
 
   resolvedModel = attachProviderAuthAuthority(resolvedModel, getProviderAuthAuthority(auth));
@@ -484,6 +482,7 @@ async function prepareModelWithCredentialsCore(
             cfg: params.cfg,
             auth: { mode: resolvedAuth.mode, authFlow: resolvedAuth.authFlow },
             agentId: params.agentId,
+            agentDir: params.agentDir,
           }),
           providerRuntimeHandle,
         );

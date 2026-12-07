@@ -412,10 +412,8 @@ export async function handleChatHistoryRequest({
           sessionInfo.status = activeRunState.status ?? "running";
         }
       }
-      // A native controller turn may have no visible chat RPC source. Omit
-      // activeRunIds to preserve the exact-chat-send identity contract (coordination
-      // gates such as suggestion send-now rely on it being a complete set); the
-      // scoped inFlightRun snapshot below drives UI adoption instead.
+      // Native controller turns may lack chat RPC identity: leave activeRunIds exact.
+      // The scoped inFlightRun snapshot below drives UI adoption.
       const embeddedRecovery = resolveEmbeddedAgentRunRecoverySnapshot({
         ...scopedRuntime,
         chatRunState: context.chatRunState,
@@ -498,18 +496,17 @@ export async function handleChatHistoryRequest({
           ...scopedRuntime,
           chatRunState: context.chatRunState,
           requestedSessionKey: sessionKey,
-          // The agent-scoped canonical key from session load: an unscoped re-resolve
-          // falls back to the default agent for alias keys, misses the abort entry's
-          // stored key, and drops the in-flight snapshot for non-default agents.
+          // Keep the agent-scoped key from session load; unscoped aliases can lose the run.
           canonicalSessionKey: canonicalKey,
           agentId: sessionAgentId,
           defaultAgentId: compatibilityOwnerAgentId,
         }) ?? embeddedRecovery;
+      const supportsDelta =
+        sessionInfo && sessionId && storePath && !resolveClaudeCliBindingSessionId(entry);
       if (deltaCursor !== undefined) {
         return async () => {
-          if (!sessionInfo || !sessionId || !storePath || resolveClaudeCliBindingSessionId(entry)) {
-            respond(true, { kind: "reset" });
-            return undefined;
+          if (!supportsDelta) {
+            return respond(true, { kind: "reset" });
           }
           const sessionSnapshot = buildGatewaySessionSnapshot({
             sessionRow: sessionInfo,
@@ -542,8 +539,7 @@ export async function handleChatHistoryRequest({
               projectMentions,
             );
           } catch (error) {
-            respondChatHistoryReadError(method, respond, error);
-            return undefined;
+            return respondChatHistoryReadError(method, respond, error);
           }
           return withReadySessionRows(rowProjection, queries, (publicationRead) => {
             const publicationSharing = readCurrentSharing(publicationRead);
@@ -563,8 +559,7 @@ export async function handleChatHistoryRequest({
               return undefined;
             }
             if (delta.kind === "reset") {
-              respond(true, delta);
-              return undefined;
+              return respond(true, delta);
             }
             sessionInfo.activeLeafEntryId = delta.activeLeafEntryId;
             const boundedInFlightRun = boundInFlightRunSnapshotForChatHistory({
@@ -584,8 +579,7 @@ export async function handleChatHistoryRequest({
               ...(boundedInFlightRun ? { inFlightRun: boundedInFlightRun } : {}),
               ...(startupMetadata ? { metadata: startupMetadata } : {}),
             };
-            respond(true, presentHistory(payload));
-            return undefined;
+            return respond(true, presentHistory(payload));
           });
         };
       }
@@ -602,7 +596,9 @@ export async function handleChatHistoryRequest({
         ...responseFields,
         pendingInputs,
         ...(inputReceipts ? { inputReceipts, inputConsumptions } : {}),
-        ...(historyPage.deltaCursor ? { deltaCursor: historyPage.deltaCursor } : {}),
+        ...(supportsDelta && historyPage.deltaCursor
+          ? { deltaCursor: historyPage.deltaCursor }
+          : {}),
         ...(historyPage.windowReset ? { windowReset: true } : {}),
         ...(historyPage.responseOffset !== undefined ? { offset: historyPage.responseOffset } : {}),
         defaults,
