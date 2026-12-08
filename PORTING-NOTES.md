@@ -6131,3 +6131,130 @@ Not done, and one note:
 - The full `pnpm test` suite; only the related set ran. No live Telegram proof of #210920. The #202104 postgres
   compaction test skips without a PostgreSQL connection.
 - No deploy, and no restart on mac-mini or rh-bot.
+
+## 12.4: the carry moves to the v2026.12.4 tag (2026-12-07)
+
+Upstream v2026.12.4 (`ba32dcf00fb7`, tag object `954b84b17c2f`, both matching `git ls-remote`) descends from
+v2026.12.1: 596 commits ahead, none behind, with v2026.12.2 and v2026.12.3 on the way. Alex, room #824
+(2026-12-07T23:39Z): "Start the 12.4 carry ... New branch upgrade-v2026.12.4 on the M4. Port each carried patch,
+dropping any upstream already ships, then run the qualification. No deploy". At 23:46Z the newest stable tag was
+v2026.12.4 (`v2026.12.6-beta.1` and `beta.2` exist; betas were not considered).
+
+**Census: what 12.4 already ships.** The carry's commits since v2026.12.1 (200 committed by Alex) against the 596:
+
+- PR numbers in commit messages: none of Alex's 121 upstream PRs is named in 12.1..12.4. Of the 179 PR numbers in
+  the carry's own messages, only #175837 and #197960 appear there, both as incidental references in commits that
+  land other work. Positive control: #211233 (the tag's head commit) is found.
+- `-x` sources: of the carry's 52 pick sources, 43 were already in 12.1; none of the other 9 is an ancestor of
+  12.4 or a `cherry picked from` source in 12.1..12.4.
+- `git patch-id --stable`: 0 of the carry's 189 non-merge commits match any of the 596.
+- Patch against tree: of the 648 files with fork-added lines, one holds lines new in 12.4 that the fork had added
+  first: `session-reset-boundary-event.ts` (4 of 31).
+- Linked issues of the carried open PRs: only #209947 (#191301's body) appears in 12.4, plus #210294, which
+  #190572's and #206998's bodies mention and 12.4 names only to decline it.
+- Files: 65 changed on both sides, 10 conflicted (4 generated). 12.4 deletes or renames no fork-modified file, and
+  no line the fork removed was also changed by 12.4 outside the dropped files and generated output.
+
+**Dropped as now upstream: #206376** (Kit's picks `57c370421653` and `2b2cf7eabc6b`, carried since 11.11, and
+`33124da2a58`). 12.4 ships #210822 (`4166a5d7c89`, `-x` of main `d92d48b623ae`), which fixes the same bug
+(#206032, `Invalid background result placement marker` after an idle or daily reset) in the reset reader:
+placement facts come from the active-facts owner, else its bodiless projection. Upstream closed #206376 on
+2026-12-03 in favour of #210822. Evidence:
+
+- The fork's delta in `session-reset-boundary-event.ts`, `session-model-context-projection.ts` and
+  `transcript-payload.ts` was exactly the picks: reverse-applying them to the 12.1 carry's files gives 12.1's
+  blobs. All three now equal the tag's, and the picks' two regression files are removed (nothing else names them).
+- The fork's four regression scenarios against bare 12.4: idle, daily and the "/new" boundary pass unchanged. The
+  fourth ("compressed rows stored by 2026.11.10") fails in its fixture, not the product: it selects rows by the
+  `openclawModelPlacement` field that only #206376's write path recorded, and on 12.4 it updates 0 rows.
+  Re-targeted at 12.4's storage (the compressed row by `event_zstd`, with its active facts deleted), it passes:
+  4 of 4 on bare 12.4.
+- Revert control: the same file with #210822's three production files at `4166a5d7c89^` fails 4 of 4 with
+  `Invalid background result placement marker`.
+- Kit marker `isResetWindowEntry` leaves with it (0 files in this carry's source).
+
+**The merge** (`3b8b1c25734a`, first parent the 12.1 carry `481a64925c56`, second the tag). Conflicts:
+
+- `src/agents/failover/request-error-facts.ts`: 12.4's #209947 makes the failure card describe the requested
+  route. #191301 is refreshed to its current head `ee1bd6815707`, whose main base (`f7e163bc47d`) holds this file
+  byte-identical to 12.4's; the head is Alex's own reconciliation with #209947, plus `6496f49dc3c` (an attempt is
+  named as failing to connect only under the card's own HTTP-status rule, so a backup that answered 503 is not
+  named). `agent-runner-failure-reply.test.ts` takes the head's chain test (routeOrigin candidates and the 503
+  case); the fork's three routing pins stay. The head's last commit deletes its test-lines allocation because main
+  removed that ratchet (#210294); 12.4 keeps the ratchet, so the carry keeps the allocation.
+- `src/commands/doctor-config-flow.ts`: 12.4's #211217 dropped the audit and hash imports; the fork's
+  `retainResolvedLegacyDefaultAgentId` helper stays, importing only `tryGetLegacyDefaultAgentId`.
+- `src/gateway/config-reload.ts`: the fork's `io.audit` import (its external-audit append lives in
+  `config-reload-external-audit.ts`, which 12.4's changes do not touch) plus 12.4's #211449 plugin-metadata import.
+- `src/agents/sessions/compaction/preparation.test.ts` and `src/auto-reply/commands-registry.test.ts`: both sides'
+  imports and cases (the fork's `/temperature` case and 12.4's #211037 ACP cancel case).
+- `src/config/sessions/session-reset-boundary-event.ts`: the tag's file (#206376, above).
+- Generated: `config-baseline.counts.json` / `.sha256` (`pnpm config:docs:gen`) and the codex-runtime prompt
+  snapshots (`pnpm prompt:snapshots:gen`).
+
+A scan of the merged tree for conflict markers (2,463 staged files), for lines the merge holds more often than
+either parent, and for test titles duplicated beyond either parent (232 titles in the test files both sides
+changed) found only expected sums (both sides added database-worker inventory entries) and the refreshed #191301
+lines.
+
+**Carried unchanged** (by an automatic merge or in files 12.4 did not touch): every other patch the 12.1 carry
+held, among them #210920 (both its files are identical in 12.1 and 12.4), #196362, #198452, `5b87cf6d31c8`, the
+SQLite primary-descriptor fallback, the open PRs #190472 (branch-native), #190572, #192999, #196115, #185388's
+rest, #191857, #170110, #190513, #191787 and #189956, and the fork's own features.
+
+**After the merge commit**, in order:
+
+- `c2fb447891e7`, line cap: `tool-resolution.ts` 703 -> 700 counted lines (699 at the tag). The fork module moves
+  unchanged to `tool-resolution-direct.ts`, so its import fits one line.
+- `724b2a98c72b`, line cap: `bash-tools.exec-runtime.ts` 702 -> 696 (699 at the tag). Upstream's private
+  `resolveExecTimeoutMs` moves unchanged to `bash-tools.exec-timeout-ms.ts`.
+- `af1a1150a5ad`, line cap: `bash-tools.exec-run.ts` 703 -> 694 (702 at the tag, over the cap, so it may not grow).
+  Upstream's lazy subagent-capability read moves unchanged to `bash-tools.exec-subagent-execution.ts`.
+- `ba4271df92fd`: 12.4's #211783 requires `options.channelIngressResolvers` on `processMessageWithReplyChain`, so
+  the fork's replay-guard and final-delivery-lifecycle tests failed tsgo (TS2322). They pass `[]`, which the host
+  admission evidence treats exactly as an absent list. `tsgo:extensions:test`: 0 errors; with the old line
+  restored it reports the TS2322 (control).
+
+The two exec moves are upstream code (createExecTool and runExecProcess hold no fork unit big enough; the fork's
+lines there are #190472's requester plumbing), so they are new conflict surface. `eager-import-closure.test.ts`
+passes with the new modules (23 of 23).
+
+**Qualification** on the M4 Pro (Node 26.12.1, pnpm 12.15.0, `TMPDIR=/Volumes/m4-store/alex/agent-scratch/t68r`)
+at `ba4271df92fd`, in a detached worktree of that commit, 01:14-02:01Z, with the 12.1 script's steps:
+
+- `pnpm build`: rc 0 in 151 s; `build-info` names the head. Of the 45 fork markers the 12.1 qualification
+  checked, 38 are in source (12.1: 39, less `isResetWindowEntry`) and none is missing from dist; 5 of the 45 are
+  also in bare 12.4 source.
+  The UI build reports its two boot budgets over (chat 1,304.4 KiB against 1,303.3, new 804.6 against 803.0);
+  bare 12.4 built on the M4 reports both too (1,304.2 and 804.3), and the build exits 0.
+- `check-changed --base v2026.12.4` (648 files changed against the tag): 38 lanes ok, 2 failed, as at 12.1:
+  - Dead-export scan: 24 entries (16 production, 8 full-tree), identical by file and name to the 12.1 carry's.
+    Bare 12.4: 0 in both scans.
+  - Lint, with the same `run-oxlint` commands on the carry and on bare 12.4: extensions 21 and 21, identical; core
+    291 on the carry and 293 on the tag. All 291 are on the tag too except `session-accessor.sqlite-history-query.ts`
+    max-lines (708 on the carry, 719 on the tag); the tag's other extras are `bash-tools.exec-run.ts` (702) and
+    `session-accessor.sqlite-bounded-context.test.ts` (1,015). The carry adds no lint diagnostic.
+- Tests: 1,291 files, the 550 related ones (204 the carry changes, 346 siblings of changed source) and the 761
+  test files 12.4 changed since 12.1 (20 in both), in 55 shards at 4 projects of 4 workers, 2,053 s: 1,279 files
+  passed, 6 failed, 6 skipped; 26,384 tests passed, 263 failed, 64 skipped (the tooling shard prints its summary
+  twice and is counted once). Each failing file, run alone on the carry and on bare 12.4, fails the same way with
+  the same counts, so all six are 12.4 on this host:
+  - Bash 5 required (macOS has 3.2): `package-acceptance-workflow` (138 of 595), `ci-workflow-planning` (108 of
+    849), `ci-workflow-guards` (13 of 239), `package-source-preflight` (3 of 11), `stable-closeout-github-backoff`
+    (file error, 3 skipped).
+  - `extensions/mattermost/src/mattermost/slash-http.boundary.test.ts` (1 of 8, "expected 0 to equal 8").
+
+The first run, on the merge commit (00:03-01:03Z), had 36 of 40 lanes ok (line caps on 3 files, the 2 TS2322, dead
+export, lint) and the same 6 failing test files with the same counts; the four commits above cleared the first two.
+
+Not done, and open:
+
+- The full `pnpm test` suite; the related set and 12.4's changed tests ran. The postgres tests skip without a
+  PostgreSQL connection. No live proof on a bot.
+- Carried PR heads that moved since they were carried, none applied here: #190572 `434d5faa6c2f` (judges Telegram
+  topic threads on top of main's #213048, which 12.4 lacks), #170110 `149d10e426` (test only), #190472
+  `283e19cf87` and `0c93927fff` (tests only), #189956 `ae07b96240` (a refactor split). The other heads moved only by
+  main merges, the test-lines allocation drop, an empty CI re-run commit (#192999) and #191787's operator-key move
+  (`f796277c27`; its new module is byte-identical in the carry).
+- The deploy kit's marker list must drop `isResetWindowEntry` (38 expected).
+- No deploy, no push, and nothing touched on mac-mini or rh-bot.
