@@ -56,6 +56,7 @@ import {
   resolveApprovalRunningNoticeMs,
   runExecProcess,
 } from "./bash-tools.exec-runtime.js";
+import { createSubagentExecutionResolver } from "./bash-tools.exec-subagent-execution.js";
 import {
   attachExecApprovalReview,
   buildExecForegroundResult,
@@ -74,8 +75,6 @@ import {
   createExecToolExecutionTimeoutResolver,
   resolveExecTimeoutDefaults,
 } from "./exec-tool-timeout.js";
-import { resolveStoredSubagentCapabilities } from "./subagents/spawn/subagent-capabilities.js";
-import { withPreparedSessionCapabilityRead } from "./subagents/spawn/subagent-session-store.js";
 import { EXEC_TOOL_DISPLAY_SUMMARY } from "./tool-description-presets.js";
 import type { AgentToolWithMeta } from "./tools/common.js";
 import { withoutGatewayToolCallerIdentity } from "./tools/gateway-caller-context.js";
@@ -92,15 +91,7 @@ export function createExecTool(defaults?: ExecToolDefaults) {
       sessionId: defaults?.sessionId,
     });
   const preparedRunEnvironment = resolveExecPreparedRunEnvironment(defaults);
-  let subagentExecutionPromise: Promise<boolean> | undefined;
-  const resolveSubagentExecution = () =>
-    defaults?.preparedSubagentExecution ??
-    (subagentExecutionPromise ??= withPreparedSessionCapabilityRead(
-      () =>
-        resolveStoredSubagentCapabilities(defaults?.runSessionKey ?? defaults?.sessionKey, {
-          cfg: defaults?.config,
-        }).depth > 0,
-    ));
+  const resolveSubagentExecution = createSubagentExecutionResolver(defaults);
   // Agent runs own one tool instance; unprepared store snapshots are read on first exec.
   // A new run constructs a new instance and observes later store mutations.
   let storeEnvPromise: Promise<Readonly<SecretStoreExecEnvironment>> | undefined =
