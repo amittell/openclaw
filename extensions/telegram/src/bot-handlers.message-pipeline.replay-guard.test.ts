@@ -115,7 +115,7 @@ function dispatchSpooledAttempt(
         msg: SPOOLED_MESSAGE,
         allMedia: [],
         storeAllowFrom: [],
-        options: { spooledReplay: true },
+        options: { spooledReplay: true, channelIngressResolvers: [] },
         dispatchDedupeClaims: claims.process ? claims.claims : [],
       }),
   );

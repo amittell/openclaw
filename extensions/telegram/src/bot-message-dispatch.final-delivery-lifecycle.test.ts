@@ -850,7 +850,7 @@ async function abandonAfterVisibleFinal(streamMode: "partial" | "off", messageId
           msg: message,
           allMedia: [],
           storeAllowFrom: [],
-          options: { spooledReplay: true },
+          options: { spooledReplay: true, channelIngressResolvers: [] },
           dispatchDedupeClaims: claimed.process ? claimed.claims : [],
         }),
     );
