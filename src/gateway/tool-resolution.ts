@@ -74,10 +74,7 @@ import {
   resolveGatewayRequesterToolPolicies,
   resolveGatewaySenderAuthority,
 } from "./tool-resolution-authority.js";
-import {
-  directInvocationBaseTools,
-  directInvocationChatType,
-} from "./tool-resolution-direct-invocation.js";
+import { directInvocationBaseTools, directInvocationChatType } from "./tool-resolution-direct.js";
 
 type GatewayScopedToolSurface = "http" | "loopback";
 
