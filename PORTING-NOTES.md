@@ -6629,3 +6629,48 @@ pick of main's `58d8da715edc`.
   copy, which tsgo reported. The changed test graphs (`run-tsgo-core-test-shards.mjs --changed-paths-json`) passed all
   29, with 0 errors. `oxfmt` and `oxlint` are clean on both files.
 - Cost: the new cases take 0.5 to 1.3 s each. The whole file runs in about 60 s.
+
+### #214657 pick (2026-12-09)
+
+Alex's ruling (alexm/openclaw room, 18:59Z) was to pick it for the mac-mini deploy: 12.6 goes to mac-mini with it, and
+rh-bot is redeployed to match.
+
+- The pick: `7c3fa1dcc785`, "fix: keep recovery restarts alive after failed reloads" (#214657), from upstream main's
+  squash merge `a283b7463977` (2026-12-07).
+  - The source is on `refs/c68acf/upstream-main` (`1c16e7bd8260`, 12-09). It is not an ancestor of v2026.12.6 or
+    v2026.12.4, and the first tag that contains it is `v2026.12.9-beta.1`.
+  - `git cherry-pick -x` applied it without conflicts (the `restart.ts` hunks at offset -12), and its
+    `git patch-id --stable` equals the source's. It was then amended with `--reset-author`. The upstream message and
+    its `Co-authored-by` line are kept.
+- Dependencies: none outside the patch.
+  - `gateway-work-admission.ts`, `async-work-scope.ts`, `test/helpers/promise.ts` and `restart-suspension.test.ts`
+    are byte-identical between the carry and the source's parent `01df05ee3a5f`.
+  - `runWithGatewayDetachedWorkAdmission` already exists in 12.6, with the same signature as
+    `runWithGatewayIndependentRootWorkAdmission`.
+  - In `restart.ts` itself, the carry and that parent differ only by #211413's `updateRunId` coalescing, which the
+    patch does not touch.
+- Why: the symptom on mac-mini (12.4). Under hybrid reload, a config change that needed a restart was deferred for
+  about 3 min while runs were active. It then logged "gateway restart preflight failed: AbortError: This operation was
+  aborted" and stayed on the old config until a manual restart.
+- The mechanism, read in the source of both 12.4 and 12.6:
+  - `server-reload-restart.ts` hands the preflight (`assertRestartReady`, then `prepareRuntimeConfig`) to
+    `deferGatewayRestartUntilIdle` as `prepareEmission`.
+  - `restart.ts` ran that preparation, and the later emission, under `runWithGatewayIndependentRootWorkAdmission`,
+    which keeps the caller's async-resource owner: the reload job's work scope.
+  - When the job finished, the scope closed and its signal aborted. A preparation that became due after that threw
+    `AbortError`, `prepareForEmit` logged it as the line above, and `emitRestart` then refused the restart.
+  - The pick runs both under `runWithGatewayDetachedWorkAdmission`, which gives them their own scope. Upstream's
+    report reached the same path through a failed reload's recovery restart; ours reached it through a deferral.
+- Tests, on the M4 Pro with Node 26.12.1, 2 workers and `OPENCLAW_VITEST_RUNTIME=node`:
+  - Control: with `restart.ts` set back to the carry's `71c941910582` form, `restart-suspension.test.ts` fails both
+    new cases ("expected vi.fn() to be called once, but got 0 times") and passes the other 33 of 35. 12.6 has the
+    defect.
+  - With the pick: 24 files, 644 passed, 0 failed. They are the 13 `src/infra/restart*.test.ts` files (with
+    `restart-suspension`'s 35), `server-reload-restart`, `server-reload-handlers` (which asserts the preflight-failed
+    line) and the 9 `src/gateway/config-reload*.test.ts` files.
+- `tsgo:core` and `tsgo:extensions` both report 0 errors at `7c3fa1dcc785` (incremental, about 3 s each).
+  - Positive control: a line appended to `restart.ts` that assigns `runWithGatewayDetachedWorkAdmission` to a
+    `number`. `tsgo:core` reported TS2322 for it, and 0 errors again once it was removed.
+  - The changed test graphs (`run-tsgo-core-test-shards.mjs --changed-paths-json` for the two files) passed all 29.
+- Not run: live proof on a bot (a deferred restart-needing reload that then restarts), and a control on the extensions
+  lane. Upstream's real-Gateway proof was on main, not 12.6. Nothing was pushed.
