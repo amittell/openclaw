@@ -12,7 +12,11 @@ import {
   type ThinkLevel,
   type VerboseLevel,
 } from "../thinking.shared.js";
-import { removeDirectiveSpan, skipDirectiveArgPrefix } from "./directive-parsing.js";
+import {
+  removeDirectiveSpan,
+  skipDirectiveArgPrefix,
+  type DirectiveRemoval,
+} from "./directive-parsing.js";
 
 type NamedLevelDirective<T, Field extends string> = {
   cleaned: string;
@@ -24,6 +28,7 @@ type NamedLevelDirective<T, Field extends string> = {
 
 type LevelDirectiveParseOptions = {
   strict?: boolean;
+  onRemove?: DirectiveRemoval;
 };
 
 const compileDirectivePattern = (names: readonly string[]): RegExp => {
@@ -63,7 +68,12 @@ function createLevelDirectiveExtractor<T, Field extends string>(
       ) {
         rawLevel = candidate;
       }
-      cleaned = removeDirectiveSpan(body, start, rawLevel === undefined ? prefixEnd : end);
+      cleaned = removeDirectiveSpan(
+        body,
+        start,
+        rawLevel === undefined ? prefixEnd : end,
+        options?.onRemove,
+      );
     }
     return {
       cleaned,

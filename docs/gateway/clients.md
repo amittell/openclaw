@@ -107,8 +107,8 @@ const caps = [GATEWAY_CLIENT_CAPS.TOOL_EVENTS];
 
 The current registry contains `agent-kind`, `approvals`, `exec-approvals`,
 `inline-widgets`, `plugin-approvals`, `run-tool-bindings`, `runtime-config-health`,
-`session-scoped-events`, `task-suggestions`, `terminal-offset-seq`, `tool-events`,
-`ui-commands`, and `usage-refreshing`.
+`session-scoped-events`, `session-scoped-stream-deltas`, `task-suggestions`,
+`terminal-offset-seq`, `tool-events`, `ui-commands`, and `usage-refreshing`.
 Advertise only capabilities the client actually implements.
 
 `runtime-config-health` opts in to the `runtimeConfig` drift diagnostic in the

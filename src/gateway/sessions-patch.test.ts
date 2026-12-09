@@ -2,7 +2,7 @@
 // aliases, model catalog validation, and rejected invalid patch payloads.
 import "./sessions-patch.mocks.test-support.js";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { prepareSharedAuthStoreOwnership } from "../agents/auth-profiles/path-resolve.js";
+import { prepareSharedAuthStoreOwnership } from "../agents/auth-profiles/path-resolve.async.js";
 import * as authStore from "../agents/auth-profiles/store-runtime.js";
 import type { ModelCatalogEntry } from "../agents/model-catalog.types.js";
 import * as modelSelection from "../agents/model-selection.js";
@@ -1415,5 +1415,3 @@ describe("gateway sessions patch", () => {
     expect(entry.authProfileOverride).toBe("work");
   });
 });
-
-/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

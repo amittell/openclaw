@@ -1,3 +1,4 @@
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { normalizeUniqueStringEntries } from "@openclaw/normalization-core/string-normalization";
 import { resolveAgentConfig } from "../../agents/agent-scope-config.js";
 import { readToolStringParam } from "../../agents/tools/common.js";
@@ -57,66 +58,62 @@ function isCrossContextTarget(params: {
   );
 }
 
-// The runner delivers send and poll into the thread it resolves. Other actions only hand that
-// thread to the plugin, which may act on the base chat instead (Telegram's topic-create).
-const THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set(["send", "poll"]);
-// A new topic is a sibling conversation in the parent chat, whatever topic or thread the request
-// names, so that parent chat must be the current conversation too.
+// Delivery sends these into the conversation their thread selects.
+const THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
+  "send",
+  "poll",
+  "thread-reply",
+]);
+// These change the conversation their thread names but act through the base chat target, so
+// both must be current. Other actions' thread ids are ignored by their channels (#213048).
+const THREAD_TARGET_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set(["topic-edit"]);
+// A new topic is a sibling conversation in the parent chat, whatever topic the request names.
 const PARENT_CONVERSATION_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
   "topic-create",
 ]);
 
-/** Names a target's parent conversation with the channel's own conversation grammar. */
-function resolveParentConversationTarget(channel: ChannelId, target: string): string {
-  return (
-    resolveSessionConversation({ channel, kind: "group", rawId: target })?.baseConversationId ??
-    target
-  );
-}
-
-/** Names the conversation an action's thread selects where threads are their own conversations. */
-function resolveThreadedTarget(params: {
-  channel: ChannelId;
-  target: string;
-  args: Record<string, unknown>;
-  toolContext?: ChannelThreadingToolContext;
-  cfg: OpenClawConfig;
-}): string {
-  const threading = getChannelPlugin(params.channel)?.threading;
-  if (!threading?.resolveCurrentChannelId) {
-    return params.target;
-  }
-  // Delivery applies explicit and inherited thread ids after this check; judge the same
-  // destination on a copy so policy never writes action params.
-  const threadId = resolveAndApplyOutboundThreadId(
-    { ...params.args },
-    {
-      cfg: params.cfg,
-      to: params.target,
-      accountId: readToolStringParam(params.args, "accountId"),
-      toolContext: params.toolContext,
-      resolveAutoThreadId: threading.resolveAutoThreadId,
-    },
-  );
-  return threadId
-    ? (threading.resolveCurrentChannelId({ to: params.target, threadId }) ?? params.target)
-    : params.target;
-}
-
 /** Lists the conversations an action's effect can reach; each must be the current one. */
 function resolveJudgedTargets(
   params: Parameters<typeof enforceCrossContextPolicy>[0],
-  requestedTarget: string,
+  requestedTarget: string | undefined,
+  currentTarget: string,
 ): string[] {
-  if (PARENT_CONVERSATION_ACTIONS.has(params.action)) {
-    return [resolveParentConversationTarget(params.channel, requestedTarget), requestedTarget];
+  const delivers = THREAD_DELIVERY_ACTIONS.has(params.action);
+  if (!requestedTarget && !delivers) {
+    return [];
   }
-  const threadedTarget = resolveThreadedTarget({ ...params, target: requestedTarget });
-  // An inherited thread is not authority for an effect outside it: other actions must also
-  // request the current conversation, and a thread they carry can only narrow that.
-  return THREAD_DELIVERY_ACTIONS.has(params.action)
-    ? [threadedTarget]
-    : [requestedTarget, threadedTarget];
+  if (requestedTarget && PARENT_CONVERSATION_ACTIONS.has(params.action)) {
+    const parent =
+      resolveSessionConversation({ channel: params.channel, kind: "group", rawId: requestedTarget })
+        ?.baseConversationId ?? requestedTarget;
+    return [parent, requestedTarget];
+  }
+  if (requestedTarget && !delivers && !THREAD_TARGET_ACTIONS.has(params.action)) {
+    return [requestedTarget];
+  }
+  // Some transports address a thread as a separate conversation. Judge the explicit or
+  // inherited thread delivery will apply, on a copy so policy never writes action params.
+  const threading = getChannelPlugin(params.channel)?.threading;
+  const to = requestedTarget ?? currentTarget;
+  const threadId = threading?.resolveCurrentChannelId
+    ? resolveAndApplyOutboundThreadId(
+        { ...params.args },
+        {
+          cfg: params.cfg,
+          to,
+          accountId: readToolStringParam(params.args, "accountId"),
+          toolContext: params.toolContext,
+          resolveAutoThreadId: threading.resolveAutoThreadId,
+        },
+      )
+    : undefined;
+  const threadedTarget = threadId
+    ? (threading?.resolveCurrentChannelId?.({ to, threadId }) ?? requestedTarget)
+    : requestedTarget;
+  // A thread is not authority for an effect outside it: other actions must also request the
+  // current conversation, and a thread they carry can only narrow that.
+  const judged = delivers ? [threadedTarget] : [requestedTarget, threadedTarget];
+  return judged.filter((target): target is string => target !== undefined);
 }
 
 function mergeMessagePolicy<T extends object>(global: T | undefined, agent: T | undefined) {
@@ -243,25 +240,26 @@ export function enforceCrossContextPolicy(params: {
     params.action === "thread-reply" || params.action === "thread-create"
       ? ["channelId", "to"]
       : ["to", "channelId"];
-  let requestedTarget: string | undefined;
+  let target: string | undefined;
   for (const key of targetKeys) {
-    if (typeof params.args[key] === "string") {
-      requestedTarget = params.args[key];
+    target = normalizeOptionalString(params.args[key]);
+    if (target) {
       break;
     }
   }
-  if (!requestedTarget) {
-    return;
-  }
-  const target = resolveJudgedTargets(params, requestedTarget).find((candidate) =>
-    isCrossContextTarget({ ...params, target: candidate }),
+  const deniedTarget = resolveJudgedTargets(params, target, currentTarget).find((candidate) =>
+    isCrossContextTarget({
+      channel: params.channel,
+      target: candidate,
+      toolContext: params.toolContext,
+    }),
   );
-  if (!target) {
+  if (!deniedTarget) {
     return;
   }
 
   throw new MessageActionDeniedError(
-    `Cross-context messaging denied: action=${params.action} target="${target}" while bound to "${currentTarget}" (channel=${params.channel}).${confinedReason}`,
+    `Cross-context messaging denied: action=${params.action} target="${deniedTarget}" while bound to "${currentTarget}" (channel=${params.channel}).${confinedReason}`,
     "message_cross_context_denied",
     "message-cross-context:target",
   );

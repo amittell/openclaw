@@ -29,6 +29,7 @@ import type {
 import { getCurrentSubagentRunOwner } from "./subagent-registry-memory.js";
 import { resolveYieldedRunContinuation } from "./subagent-registry-run-pause.js";
 import type { SubagentRunRecord } from "./subagent-registry.types.js";
+import { isSubagentPausedByYield, hasRequesterTurn } from "./subagent-requester-turn-custody.js";
 import { isSameSubagentRunOwner } from "./subagent-run-generation.js";
 import { hasSubagentRunEnded } from "./subagent-run-liveness.js";
 
@@ -38,8 +39,11 @@ export const formatAnnounceDeliveryError = (delivery: SubagentAnnounceDeliveryRe
   const errors = [
     delivery.error,
     delivery.reason,
+    // A phase that only repeats the delivery error adds nothing; the parent chat shows this text.
     ...(delivery.phases ?? []).map((phase) =>
-      phase.error ? `${phase.phase}: ${phase.error}` : undefined,
+      phase.error && phase.error.trim() !== delivery.error?.trim()
+        ? `${phase.phase}: ${phase.error}`
+        : undefined,
     ),
   ]
     .map((value) => value?.trim())
@@ -75,7 +79,7 @@ export const recordAnnounceDeliveryResult = (
       const siblings = [...runs.values()].filter(
         (sibling) =>
           sibling.requesterSessionKey === entry.requesterSessionKey &&
-          sibling.requesterTurnRunId === requesterTurnRunId &&
+          hasRequesterTurn(sibling, requesterTurnRunId) &&
           sibling.expectsCompletionMessage === true,
       );
       if (
@@ -204,7 +208,7 @@ export const captureSubagentRunResult = async (
     // A yield pauses capture only while a continuation could still extend the transcript.
     return (
       current !== undefined &&
-      (current.pauseReason !== "sessions_yield" ||
+      (!isSubagentPausedByYield(current) ||
         resolveYieldedRunContinuation(current).state === "unreachable") &&
       !context.newerGenerationOwnsSession(current)
     );
@@ -247,7 +251,7 @@ export const captureSubagentRunResult = async (
             outcome,
             ...(sessionTarget ? { sessionTarget } : {}),
             // Only unreachable yielded collectors need a historical execution window.
-            ...(entry.collect === true && entry.pauseReason === "sessions_yield"
+            ...(entry.collect === true && isSubagentPausedByYield(entry)
               ? {
                   completedCollectorTurn: {
                     startedAt: outcome.startedAt ?? entry.execution.startedAt ?? entry.createdAt,

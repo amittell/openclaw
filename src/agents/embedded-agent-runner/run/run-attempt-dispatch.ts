@@ -3,6 +3,7 @@ import { captureSessionTranscriptTargetBinding } from "../../../config/sessions/
 import { attachModelProviderRuntimePluginHandle } from "../../../plugins/provider-hook-runtime.js";
 import { getGatewayContextResolver } from "../../../plugins/runtime/gateway-request-scope.js";
 import { copyExplicitSkillSelectionFileHost } from "../../../skills/discovery/skill-command-provenance.js";
+import * as runAdmission from "../../admitted-run-context.js";
 import { createAgentHarnessCompletionScope } from "../../agent-harness-completion-scope.js";
 import { resizeExecApprovalContinuationPrompt } from "../../bash-tools.exec-approval-output.js";
 import { DEFAULT_CONTEXT_TOKENS } from "../../defaults.js";
@@ -11,6 +12,7 @@ import { agentHarnessBuildsOpenClawTools } from "../../harness/tool-surface.js";
 import { applyAuthHeaderOverride, applyLocalNoAuthHeaderOverride } from "../../model-auth.js";
 import { resolveTurnCyberAccessProgram } from "../../model-catalog-access-programs.js";
 import { recordAdmittedModelRoutingDecision } from "../../model-routing-decision.js";
+import { assertParticipationRuntime } from "../../participation-ceiling.js";
 import { captureAgentPluginRuntimeRefresh } from "../../plugin-runtime-refresh.js";
 import { resolveReplyExpectation } from "../../reply-completion.js";
 import { buildAgentRuntimePlan } from "../../runtime-plan/build.js";
@@ -40,7 +42,6 @@ import type { PreparedEmbeddedAttemptDispatchInput } from "./execution-context.j
 import { resolveEmbeddedAttemptBasePrompt } from "./helpers.js";
 import type { EmbeddedRunAttemptInternalParams } from "./internal-params.js";
 import { prepareEmbeddedAttemptPromptExecution } from "./prompt-image-preparation.js";
-import { createRequireActiveAssertion } from "./run-attempt-dispatch.active-assertion.js";
 import { resolveSessionTemperatureParams } from "./run-attempt-dispatch.session-temperature.js";
 import { projectEmbeddedMessageContext } from "./shared-run-context.js";
 import { MAX_BEFORE_AGENT_FINALIZE_REVISIONS } from "./terminal-retry-state.js";
@@ -57,28 +58,14 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
   const { runInput, preparedRuntime, contextEngine, sessionPromptState, terminalRetryState } =
     input;
   const params = runInput.runParams;
-  const {
-    workspaceResolution,
-    workspaceDir,
-    bootstrapWorkspaceDir,
-    isCanonicalWorkspace,
-    agentDir,
-    resolvedSessionKey,
-    resolvedToolResultFormat,
-    startupStages,
-    emitStartupStageSummary,
-    lifecycleGeneration,
-  } = runInput;
-  const {
-    fastModeAutoOnSeconds,
-    fastModeAutoProgressState,
-    fastModeStartedAtMs,
-    maybeAnnounceFastModeAutoOff,
-    notifyExecutionPhase,
-    notifyRunProgress,
-    resolveAttemptFastModeParam,
-  } = runInput.progressController;
-  const { createAttemptControls } = runInput.laneController;
+  const { workspaceResolution, workspaceDir, bootstrapWorkspaceDir, isCanonicalWorkspace } =
+    runInput;
+  const { agentDir, resolvedSessionKey, resolvedToolResultFormat } = runInput;
+  const { startupStages, emitStartupStageSummary, lifecycleGeneration } = runInput;
+  const progress = runInput.progressController;
+  const { fastModeAutoOnSeconds, fastModeAutoProgressState, fastModeStartedAtMs } = progress;
+  const { maybeAnnounceFastModeAutoOff, notifyExecutionPhase, notifyRunProgress } = progress;
+  const { resolveAttemptFastModeParam } = progress;
   const {
     provider,
     modelId,
@@ -92,6 +79,8 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     resolveRunAttemptAuthProfileStore,
   } = preparedRuntime;
   const runtime = preparedRuntime.snapshot();
+  const ceiling = runAdmission.readRunOperatorAuthority(params)?.participationCeiling;
+  assertParticipationRuntime(ceiling, runtime.agentHarness.id);
   const effectiveModel = attachModelProviderRuntimePluginHandle(
     runtime.effectiveModel,
     runtime.providerRuntimeHandle,
@@ -157,7 +146,13 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     throw new Error("embedded attempt reached dispatch without an admitted run context");
   }
   const admittedRunContext = params.admittedRunContext;
-  const requireActiveAssertion = createRequireActiveAssertion(admittedRunContext);
+  const requireActiveAssertion = (signal?: AbortSignal) => {
+    const assertion = runAdmission.resolveAdmittedRunActiveAssertion(admittedRunContext, signal);
+    if (!assertion) {
+      throw new Error("embedded attempt reached dispatch without an active admitted run");
+    }
+    return assertion;
+  };
   const assertTrajectoryCurrent = requireActiveAssertion(params.abortSignal);
   const trajectoryRecorder = await prepareEmbeddedHarnessTrajectory({
     attempt: params,
@@ -295,6 +290,8 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
   const admittedEntry = runInput.sessionAdmission?.entry;
   const entry = admittedEntry?.sessionId === sessionId ? admittedEntry : undefined;
   const promptAdditions = await prepareAttemptSystemPromptAdditions({
+    workspaceDir,
+    cwd: params.cwd,
     entry,
     senderIsOwner: params.senderIsOwner,
     admittedRunContext: params.admittedRunContext,
@@ -342,35 +339,40 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
       admission: runInput.sessionAdmission,
       assertCallerCurrent: assertActiveRun,
     });
-  const attemptControls = createAttemptControls({
+  const attemptControls = runInput.laneController.createAttemptControls({
     admittedRunContext,
-    onAbort: () => {
-      params.replyOperation?.abortByUser();
-    },
+    onAbort: () => params.replyOperation?.abortByUser(),
   });
   const pluginRefresh = captureAgentPluginRuntimeRefresh();
-  const preparedSessionTarget =
+  const preparedSessionTargetBinding =
     (!sessionManager || params.sessionPersistence === "detached") &&
     resolvedSessionTarget?.agentId &&
     resolvedSessionTarget.sessionId &&
     resolvedSessionTarget.sessionKey &&
     resolvedSessionTarget.storePath
+      ? captureSessionTranscriptTargetBinding({
+          ...resolvedSessionTarget,
+          agentId: resolvedSessionTarget.agentId,
+          sessionId: resolvedSessionTarget.sessionId,
+          sessionKey: resolvedSessionTarget.sessionKey,
+          storePath: resolvedSessionTarget.storePath,
+        })
+      : undefined;
+  using preparedSessionTargetScope = preparedSessionTargetBinding
+    ? createPreparedSessionTargetAssertion({
+        runId: params.runId,
+        sessionId,
+        sessionPromptState,
+        selectedPromptTarget,
+        isAttemptCurrent: attemptControls.isAttemptCurrent,
+        assertActiveRun,
+      })
+    : undefined;
+  const preparedSessionTarget =
+    preparedSessionTargetBinding && preparedSessionTargetScope
       ? {
-          target: captureSessionTranscriptTargetBinding({
-            ...resolvedSessionTarget,
-            agentId: resolvedSessionTarget.agentId,
-            sessionId: resolvedSessionTarget.sessionId,
-            sessionKey: resolvedSessionTarget.sessionKey,
-            storePath: resolvedSessionTarget.storePath,
-          }),
-          assertCurrent: createPreparedSessionTargetAssertion({
-            runId: params.runId,
-            sessionId,
-            sessionPromptState,
-            selectedPromptTarget,
-            isAttemptCurrent: () => attemptControls.isAttemptCurrent(),
-            assertActiveRun,
-          }),
+          target: preparedSessionTargetBinding,
+          assertCurrent: preparedSessionTargetScope.assertCurrent,
         }
       : undefined;
   const attemptParams: EmbeddedRunAttemptInternalParams & {
@@ -420,6 +422,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     bootstrapUserProfileId: params.bootstrapUserProfileId,
     sessionUserProfileId: params.sessionUserProfileId,
     gatewayUiCommandTarget: params.gatewayUiCommandTarget,
+    mcpRequesterProfileId: params.mcpRequesterProfileId,
     pinnedWidgetAuthoring: params.pinnedWidgetAuthoring,
     toolBindings: params.toolBindings,
     chatType: params.chatType,

@@ -42,6 +42,7 @@ import {
   formatConfigReloadHealthLine,
   formatContextEngineHealthLine,
   formatDeliveryQueueHealthLine,
+  formatDeliveryQueueHistoryLine,
   formatHealthChannelLines,
 } from "./health-format.js";
 import { formatRuntimeConfigHealthLine } from "./health-runtime-config.js";
@@ -359,6 +360,7 @@ export async function healthCommand(
       formatEventLoopHealthLine,
       formatContextEngineHealthLine,
       formatDeliveryQueueHealthLine,
+      formatDeliveryQueueHistoryLine,
       formatConfigReloadHealthLine,
     ]) {
       const line = formatLine(summary);

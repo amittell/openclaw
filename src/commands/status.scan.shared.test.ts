@@ -469,7 +469,7 @@ describe("resolveSharedMemoryStatusSnapshot", () => {
   const getMemorySearchManager = mocks.getMemorySearchManager;
   beforeEach(() => getMemorySearchManager.mockReset().mockResolvedValue({ manager: null }));
   function memorySnapshot(
-    overrides: Partial<Parameters<typeof resolveSharedMemoryStatusSnapshot>[0]> = {},
+    overrides: Partial<Parameters<typeof resolveSharedMemoryStatusSnapshot>[0]>,
   ) {
     return resolveSharedMemoryStatusSnapshot({
       cfg: {},

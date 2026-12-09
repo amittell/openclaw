@@ -20,6 +20,11 @@ const mocks = vi.hoisted(() => ({
         },
       };
     }
+    if (channel === "threadchat") {
+      return {
+        threading: { resolveCurrentChannelId: ({ to, threadId }) => String(threadId ?? to) },
+      };
+    }
     if (channel === "richchat") {
       return {
         messaging: {
@@ -111,7 +116,6 @@ describe("outbound policy helpers", () => {
   it("enforces the agent's cross-context policy", () => {
     expectCrossContextPolicyResult(/target="C999" while bound to "C123"/, {
       cfg: {
-        channels: { workspace: { botToken: "workspace-test", appToken: "workspace-app-test" } },
         agents: {
           entries: {
             sandbox: {
@@ -164,27 +168,21 @@ describe("outbound policy helpers", () => {
       expected: "allow",
     },
   ])("handles $name", ({ global, agent, channel = "chat", expected, ...rest }) => {
-    const run = () =>
-      enforceCrossContextPolicy({
-        cfg: {
-          tools: { message: { crossContext: global } },
-          agents: { entries: { main: { tools: { message: { crossContext: agent } } } } },
-        },
-        channel,
-        action: "send",
-        args: { to: "dm" },
-        toolContext: {
-          currentChannelProvider: "chat",
-          currentChannelId: "room",
-          currentChatType: "chatType" in rest ? rest.chatType : "group",
-        },
-        agentId: "main",
-      });
-    if (expected === "allow") {
-      expect(run()).toBeUndefined();
-      return;
-    }
-    expect(run).toThrow(expected);
+    expectCrossContextPolicyResult(expected, {
+      cfg: {
+        tools: { message: { crossContext: global } },
+        agents: { entries: { main: { tools: { message: { crossContext: agent } } } } },
+      },
+      channel,
+      action: "send",
+      args: { to: "dm" },
+      toolContext: {
+        currentChannelProvider: "chat",
+        currentChannelId: "room",
+        currentChatType: "chatType" in rest ? rest.chatType : "group",
+      },
+      agentId: "main",
+    });
   });
 
   it("allows a routable alias of the native current channel", () => {
@@ -201,6 +199,29 @@ describe("outbound policy helpers", () => {
         cfg: { tools: { message: { crossContext: { allowWithinProvider: false } } } },
       }),
     ).not.toThrow();
+  });
+
+  it.each(["edit", "thread-create"] as const)(
+    "does not reinterpret an ignored threadId for %s",
+    (action) => {
+      expectCrossContextPolicyResult("allow", {
+        cfg: { tools: { message: { crossContext: { allowWithinProvider: false } } } },
+        channel: "threadchat",
+        action,
+        args: { to: "T1", threadId: "T2" },
+        toolContext: { currentChannelId: "T1", currentChannelProvider: "threadchat" },
+      });
+    },
+  );
+
+  it("keeps nested thread metadata within a channel without a conversation resolver", () => {
+    expectCrossContextPolicyResult("allow", {
+      cfg: { tools: { message: { crossContext: { allowWithinProvider: false } } } },
+      channel: "workspace",
+      action: "send",
+      args: { to: "C1", threadId: "1700000000.000100" },
+      toolContext: { currentChannelId: "C1", currentChannelProvider: "workspace" },
+    });
   });
 
   it("uses presentation when available and preferred", async () => {

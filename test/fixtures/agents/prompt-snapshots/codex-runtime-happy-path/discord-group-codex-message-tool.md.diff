@@ -1,5 +1,5 @@
---- telegram-direct-codex-message-tool.md	sha256=562f8d8aa4a6ef04ce8e1f78b29e7b241a750dc3276a5c6e5f960bb376d6aeeb
-+++ discord-group-codex-message-tool.md	sha256=5dcdd663af57993b8e4df94e0267e22adcd908a330dff563722f1bd9eadc1134
+--- telegram-direct-codex-message-tool.md	sha256=bbe3c67ae688440e18af3e1cb0152222a0980ad0101342d17d6fe7738085cc8e
++++ discord-group-codex-message-tool.md	sha256=0ff512710f2d5d8da09f2eda2fc730705402d19e2e5511d978961f0fe6a851b0
 @@ -1,1 +1,1 @@
 -# Telegram Direct Codex Message Tool Turn
 +# Discord Group Codex Message Tool Turn
@@ -34,31 +34,31 @@
 +    "chars": 972,
 +    "roughTokens": 243
 @@ -250,2 +250,2 @@
--    "chars": 107459,
--    "roughTokens": 26865
-+    "chars": 106029,
-+    "roughTokens": 26508
+-    "chars": 108262,
+-    "roughTokens": 27066
++    "chars": 106466,
++    "roughTokens": 26617
 @@ -258,2 +258,2 @@
--    "chars": 3753,
--    "roughTokens": 939
-+    "chars": 4854,
-+    "roughTokens": 1214
+-    "chars": 3400,
+-    "roughTokens": 850
++    "chars": 4501,
++    "roughTokens": 1126
 @@ -266,2 +266,2 @@
--    "chars": 13637,
--    "roughTokens": 3410
-+    "chars": 15107,
-+    "roughTokens": 3777
+-    "chars": 11834,
+-    "roughTokens": 2959
++    "chars": 13304,
++    "roughTokens": 3326
 @@ -270,2 +270,2 @@
--    "chars": 121098,
--    "roughTokens": 30275
-+    "chars": 121138,
-+    "roughTokens": 30285
+-    "chars": 120098,
+-    "roughTokens": 30025
++    "chars": 119772,
++    "roughTokens": 29943
 @@ -274,2 +274,2 @@
 -    "chars": 879,
 -    "roughTokens": 220
 +    "chars": 1249,
 +    "roughTokens": 313
-@@ -401,4 +401,4 @@
+@@ -382,4 +382,4 @@
 -  "channel": "telegram",
 -  "provider": "telegram",
 -  "surface": "telegram",
@@ -67,129 +67,28 @@
 +  "provider": "discord",
 +  "surface": "discord",
 +  "chat_type": "group"
-@@ -410,1 +410,1 @@
+@@ -391,1 +391,1 @@
 -You are in a Telegram direct conversation. In this conversation the message tool with action=send is your only way to be heard; the target defaults to this conversation. Your normal final answer is private and is never posted to this conversation. If this turn needs no visible direct response, do not call message(action=send) and end the turn. If it does, deliver it with message(action=send) before the turn ends; a reply left in your final answer reaches nobody. If no text reply is needed, including after a reaction or other action, reply with exactly "NO_REPLY" as the entire final answer, without commentary, punctuation, or formatting. NO_REPLY discards anything written this turn that was not sent, so send confirmations before ending silently. Do not use silence to abandon an outstanding request or hide a failure.
 +You are in a Discord group chat. In this group chat the message tool with action=send is your only way to be heard; the target defaults to this group chat. Your normal final answer is private and is never posted to this group chat. Be a good group participant: mostly lurk and follow the conversation; reply only when directly addressed or you can add clear value. Emoji reactions are welcome when available. Write like a human. Avoid Markdown tables. Minimize empty lines and use normal chat conventions, not document-style spacing. Don't type literal \n sequences; use real line breaks sparingly. If addressed to someone else, stay silent unless invited or correcting key facts. Discord: wrap bare URLs like <https://example.com> to suppress embeds. When subagent or session-spawn tools are available and a directly requested group-chat task will require several tool calls, prefer delegating bounded side investigations early so the channel gets a responsive path forward. Keep the critical path local, avoid subagents for simple one-step work, and only surface concise group-visible updates when they add value. Selectivity governs whether you reply, never how you deliver it. If this turn needs no visible group response, do not call message(action=send) and end the turn. If it does, deliver it with message(action=send) before the turn ends; a reply left in your final answer reaches nobody. Be extremely selective: reply only when directly addressed or clearly helpful. If no text reply is needed, including after a reaction or other action, reply with exactly "NO_REPLY" as the entire final answer, without commentary, punctuation, or formatting. NO_REPLY discards anything written this turn that was not sent, so send confirmations before ending silently.
-@@ -411,0 +412,2 @@
+@@ -392,0 +393,2 @@
 +Activation: trigger-only (you are invoked only when explicitly mentioned; recent context may be included). Address the specific sender noted in the message context.
 +
-@@ -431,1 +433,1 @@
+@@ -428,1 +430,1 @@
 -<external_openclaw_current_sender>{"sender":{"id":"1000001","name":"Pash","username":"pash"}}</external_openclaw_current_sender>
 +<external_openclaw_current_sender>{"sender":{"id":"424242","name":"Pash","username":"pash"}}</external_openclaw_current_sender>
-@@ -457,1 +459,1 @@
+@@ -454,1 +456,1 @@
 -[OpenClaw conversation info: sender={"id":"1000001","name":"Pash","username":"pash"}]
 +[OpenClaw conversation info: sender={"id":"424242","name":"Pash","username":"pash"}]
-@@ -476,1 +478,1 @@
+@@ -473,1 +475,1 @@
 -{"chat_id":"user:1000001","message_id":"tg-msg-0001","sender":{"id":"1000001","name":"Pash","username":"pash"}}
 +{"chat_id":"channel:987654321","message_id":"discord-msg-0001","conversation_label":"OpenClaw/#agent-sandbox","sender":{"id":"424242","name":"Pash","username":"pash"},"group_subject":"OpenClaw maintainers","group_channel":"#agent-sandbox","group_space":"OpenClaw","is_group_chat":true,"was_mentioned":true,"history_count":2}
-@@ -479,1 +481,5 @@
+@@ -476,1 +478,5 @@
 -Can you check whether the nightly build finished and tell me what happened?
 +Chat history since last reply: ⟦openclaw:ctx⟧
 +Peter: I pushed the Discord-side message-tool bridge.
 +Pash: @OpenClaw please verify the Codex happy path too.
 +
 +can you audit whether this prompt path has conflicting silence instructions?
-@@ -484,1 +490,1 @@
+@@ -481,1 +487,1 @@
 -Full JSON: `codex-dynamic-tools.telegram-direct.json`
 +Full tool overrides: `codex-dynamic-tools.discord-group.json` (base: `codex-dynamic-tools.telegram-direct.json`)
-@@ -529,4 +534,0 @@
--        "asVideoNote": {
--          "description": "Send one video attachment as a round Telegram video note. Captions are delivered separately.",
--          "type": "boolean"
--        },
-@@ -569,5 +571,3 @@
--        "contentType": {
--          "type": "string"
--        },
--        "delivery": {
--          "description": "Delivery prefs; pin when supported.",
-+        "components": {
-+          "additionalProperties": true,
-+          "description": "Discord Components V2 payload for send actions. Accepts the same object consumed by the Discord components adapter.",
-@@ -575,21 +575,11 @@
--            "pin": {
--              "anyOf": [
--                {
--                  "type": "boolean"
--                },
--                {
--                  "properties": {
--                    "enabled": {
--                      "type": "boolean"
--                    },
--                    "notify": {
--                      "type": "boolean"
--                    },
--                    "required": {
--                      "type": "boolean"
--                    }
--                  },
--                  "required": ["enabled"],
--                  "type": "object"
--                }
--              ]
-+            "blocks": {
-+              "description": "Discord Components V2 blocks such as text, buttons, selects, media, containers, and separators.",
-+              "items": {},
-+              "type": "array"
-+            },
-+            "modal": {
-+              "additionalProperties": true,
-+              "description": "Optional Discord modal triggered by generated components.",
-+              "properties": {},
-+              "required": [],
-+              "type": "object"
-@@ -599,0 +590,3 @@
-+        "contentType": {
-+          "type": "string"
-+        },
-@@ -612,1 +605,1 @@
--          "description": "Telegram reaction emoji: use a supported Unicode reaction, or pass the numeric custom_emoji_id identifier returned by action:\"emoji-list\" directly as emoji. Use action:\"emoji-list\" to inspect reactions allowed in the current chat; arbitrary Unicode may be rejected by Telegram.",
-+          "description": "Unicode emoji or custom name:id (also <:name:id> / <a:name:id>). Use action:\"emoji-list\" for server emojis.",
-@@ -638,33 +630,0 @@
--        "location": {
--          "description": "Standalone Telegram location. Coordinates send a pin; name plus address sends a venue. Do not combine with message or media.",
--          "properties": {
--            "accuracy": {
--              "description": "Pin uncertainty radius in meters.",
--              "maximum": 1500,
--              "minimum": 0,
--              "type": "number"
--            },
--            "address": {
--              "description": "Venue address; requires name.",
--              "minLength": 1,
--              "type": "string"
--            },
--            "latitude": {
--              "maximum": 90,
--              "minimum": -90,
--              "type": "number"
--            },
--            "longitude": {
--              "maximum": 180,
--              "minimum": -180,
--              "type": "number"
--            },
--            "name": {
--              "description": "Venue name; requires address.",
--              "minLength": 1,
--              "type": "string"
--            }
--          },
--          "required": ["latitude", "longitude"],
--          "type": "object"
--        },
-@@ -690,12 +649,0 @@
--        "pollAnonymous": {
--          "description": "Send a display-only anonymous poll. Anonymous votes do not create agent turns. This is the default unless pollPublic is true.",
--          "type": "boolean"
--        },
--        "pollDurationSeconds": {
--          "minimum": 1,
--          "type": "integer"
--        },
--        "pollPublic": {
--          "description": "Send a public poll whose votes route into the originating agent conversation. Voter identities are visible.",
--          "type": "boolean"
--        },

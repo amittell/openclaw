@@ -29,7 +29,7 @@ import {
   recordModelFallbackStop,
   resolveFailoverStatus,
 } from "../../failover-error.js";
-import { inferSignalStatus } from "../../failover/classification-rules.js";
+import { inferSignalStatus, isRefusedProviderRoute } from "../../failover/classification-rules.js";
 import { MODEL_CHAT_REJECTED_CODE, MODEL_CHAT_REJECTED_TEXT } from "../../failover/error.js";
 import {
   isPreDispatchToolCallRejectionMessage,
@@ -434,7 +434,12 @@ export async function handleEmbeddedAssistantFailure(input: {
   ): never => {
     const error = new FailoverError(message, {
       ...details,
-      userMessage: errorCopy?.providerAuthored ? errorCopy.text : undefined,
+      ...(errorCopy?.providerAuthored
+        ? { userMessage: errorCopy.text, providerAuthoredUserMessage: true }
+        : // The reply surface would otherwise read the synthetic 503 as a provider error.
+          errorCopy && isRefusedProviderRoute(assistantFailoverReason, assistantSignal)
+          ? { userMessage: errorCopy.text }
+          : {}),
     });
     if (decision.action === "surface_error" && error.reason === "format") {
       // A different model cannot repair a rejected request. Context overflow
@@ -468,10 +473,10 @@ export async function handleEmbeddedAssistantFailure(input: {
     }
     try {
       await input.failover.maybeMarkAuthProfileFailure({
+        ...assistantSignal,
         profileId: failedProfileId,
         reason: assistantProfileFailureReason,
         modelId,
-        retryAfterMs: assistantSignal?.retryAfterMs,
       });
     } catch (err) {
       log.warn(`profile failure mark failed: ${String(err)}`);

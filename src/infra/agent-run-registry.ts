@@ -19,10 +19,10 @@ import {
 import {
   getAgentRunRegistryState,
   bumpAgentRunIndexVersion,
-  isAgentRunContextSweepProtected,
   getAgentRunContextOwnerStatus,
   getAgentRunLifecycleGeneration,
   readAgentRunIndexVersion,
+  storeRunContext,
 } from "./agent-run-registry-state.js";
 import type {
   AgentRunContext,
@@ -36,7 +36,10 @@ import { clearAgentRunUsage, resetAgentRunUsageForTest } from "./agent-run-usage
 import { isOperatorAuthorityUnavailable } from "./operator-authority-error.js";
 
 export type { AgentRunDelegatedAuthority, ProjectedAgentRunIndex };
-export { listAgentRunsForSession } from "./agent-run-registry-state.js";
+export {
+  getAgentRunApprovalSessionId,
+  listAgentRunsForSession,
+} from "./agent-run-registry-state.js";
 export { getAgentRunContextOwnerStatus, getAgentRunLifecycleGeneration, readAgentRunIndexVersion };
 
 const delegatedAuthorityFailures = new WeakMap<AgentRunDelegatedAuthority, { cause: unknown }>();
@@ -98,20 +101,6 @@ export function registerAgentRunSequenceResetHandler(handler: (runId: string) =>
   getAgentRunRegistryState().sequenceResetHandler = handler;
 }
 
-function storeRunContext(runId: string, context: AgentRunContext, predecessor?: AgentRunContext) {
-  // Scheduler leases and observed activity never transfer to a fresh registration.
-  context.capacityWaits = undefined;
-  context.executionActivity = undefined;
-  context.localModelWait = undefined;
-  context.eventState = { seq: 0 };
-  context.modelCallSequence = { value: 0 };
-  context.transcriptContinuation = undefined;
-  context.acceptedUserReply = undefined;
-  context.registeredAt ??= Date.now();
-  getAgentRunRegistryState().contexts.set(runId, context);
-  recordAgentEventRouting(runId, context, predecessor);
-}
-
 /** Registers or merges per-run context used by later agent event emissions. */
 export function registerAgentRunContext(
   runId: string,
@@ -155,10 +144,13 @@ export function registerAgentRunContext(
     existing.verboseLevel = context.verboseLevel;
   }
   existing.completionSource ??= context.completionSource;
+  existing.replyOrigin ??= context.replyOrigin;
+  existing.onRestartResumeSaved ??= context.onRestartResumeSaved;
   if (context.sessionEventDelivery === false) {
     existing.sessionEventDelivery = false;
   }
   existing.sessionEventScheduledOrigin ??= context.sessionEventScheduledOrigin;
+  existing.preserveSessionActivity ??= context.preserveSessionActivity;
   for (const key of [
     "isControlUiVisible",
     "projectSessionActive",
@@ -270,9 +262,9 @@ export function getAgentRunContext(runId: string): AgentRunContext | undefined {
   return getAgentRunRegistryState().contexts.get(runId);
 }
 
-/** Cron retries its own occurrence unless the run accepted a user's reply obligation. */
+/** Cron retries its own occurrence; callers exclude an operation that accepted a person's reply. */
 export function isCronOwnedRestartRun(context: AgentRunContext | undefined): boolean {
-  return Boolean(context?.cronRunsByJobId?.size && !context.acceptedUserReply);
+  return Boolean(context?.cronRunsByJobId?.size);
 }
 
 /** Holds an existing run context only while its current execution awaits lane admission. */
@@ -389,7 +381,6 @@ export function claimAgentRunDelegatedAuthority(
     releaseAgentRunContext(runId, claimId);
     throw new Error("agent run delegated authority lost its lifecycle during admission");
   }
-  context.acceptedUserReply = undefined;
   context.delegatedAuthority = authority;
   context.assertSourceCurrent = assertSourceCurrent;
   return authority;
@@ -736,7 +727,18 @@ export function sweepStaleRunContexts(maxAgeMs = 30 * 60 * 1000): number {
   const now = Date.now();
   let swept = 0;
   for (const [runId, context] of state.contexts) {
-    if (isAgentRunContextSweepProtected(state, runId, context)) {
+    // Queue capacity waits are live ownership, but never protect a retired lifecycle.
+    if (
+      context.lifecycleGeneration === state.lifecycleGeneration &&
+      (state.queuedRunContextLeases?.get(context) ?? 0) > 0
+    ) {
+      continue;
+    }
+    const owners = state.owners.get(runId);
+    if (
+      owners?.lifecycleGeneration === state.lifecycleGeneration &&
+      owners.sweepProtectedClaimIds.size > 0
+    ) {
       continue;
     }
     // Use lastActiveAt (refreshed on every event) to avoid sweeping active runs.

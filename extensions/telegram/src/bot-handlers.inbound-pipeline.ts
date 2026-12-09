@@ -292,9 +292,9 @@ export function createTelegramInboundPipeline({
             }).then((authorization) => authorization.authorized)
           : Promise.resolve(false);
 
-      if (await abortControlAuthorized) {
-        cancelPending({ chatId, threadSpec, senderId });
-      }
+      const cancelledQueuedCount = (await abortControlAuthorized)
+        ? cancelPending({ chatId, threadSpec, senderId })
+        : 0;
 
       if (
         handleMediaGroup({
@@ -433,6 +433,7 @@ export function createTelegramInboundPipeline({
         ...promptContextBoundaryOptions(promptContextMinTimestampMs, promptContextAmbientWatermark),
         dispatchDedupeClaims,
         channelIngressResolvers: [gate.resolveChannelIngress],
+        ...(cancelledQueuedCount > 0 ? { cancelledQueuedCount } : {}),
       });
       let debounceEntry = createDebounceEntry([]);
       if (

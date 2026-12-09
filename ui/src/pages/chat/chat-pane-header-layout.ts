@@ -18,8 +18,9 @@ import { chatDetailsDockingLayout } from "./chat-snapshot-prewarm.ts";
 import type { ChatPageHost } from "./chat-state-host.ts";
 import { listSubagents } from "./chat-subagent-wait.ts";
 import type { ChatProps } from "./chat-view.tsx";
+import type { ChatDetailsElements } from "./components/chat-details-geometry.ts";
 import type { ChatDetailsProps } from "./components/chat-details-types.ts";
-import type { ChatDetailsElements, ChatDetailsViewProps } from "./components/chat-details.tsx";
+import type { ChatDetailsViewProps } from "./components/chat-details.tsx";
 import type { ChatPaneHeaderProps } from "./components/chat-pane-header.types.ts";
 import {
   chatPullRequestId,
@@ -322,6 +323,11 @@ export abstract class ChatPaneHeaderLayout extends ChatPaneBrowserAnnotationRend
             sidebarLayout,
           ]),
           chat: merge(paneChatProps, detailsActions, detailsOutputs, {
+            sharing: selectedSession
+              ? this.collaboration.sharingStates.get(
+                  this.sessionSharingCacheKey(selectedSession.key),
+                )
+              : undefined,
             cachedDetails: cached?.details,
             displayPullRequests: this.visibleDetailsPullRequests,
             sessionFactsReady:
@@ -434,7 +440,7 @@ export abstract class ChatPaneHeaderLayout extends ChatPaneBrowserAnnotationRend
                 }
               : undefined,
           },
-          mobile: this.mergedChrome && !this.onBackToSubagents,
+          mobile: this.viewport?.mergedChrome === true && !this.onBackToSubagents,
           nativePresentation: this.sessionPresentation,
           mobileHost,
           contentPending:
@@ -445,6 +451,7 @@ export abstract class ChatPaneHeaderLayout extends ChatPaneBrowserAnnotationRend
             this.sessionPresentation === "desktop" ? headerPresentation : panePresentation,
           conversationVisible,
           conversationMain,
+          emptySidebar: !sidebarLayout.open && !sidebarLayout.columns.length,
           externalTrigger: !conversationMain,
           setRef: (details) => {
             this.headerDetailsRef.value = details;

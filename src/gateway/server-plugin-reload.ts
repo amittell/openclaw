@@ -29,6 +29,7 @@ import {
   getGatewayRestartDrainSignal,
   waitForGatewayRestartFenceSettlement,
 } from "../process/gateway-work-admission.js";
+import { broadcastPluginRegistryChanged } from "./events.js";
 import { resolveGatewayStartupPluginActivationConfig } from "./plugin-activation-runtime-config.js";
 import { preparePluginNodeCapabilityPublication } from "./plugin-node-capability.js";
 import type * as PluginBootstrap from "./server-plugin-bootstrap.js";
@@ -36,6 +37,7 @@ import { createPluginReloadChannels } from "./server-plugin-reload-channels.js";
 import {
   createPluginReloadCleanup,
   createPluginReloadDiagnostics,
+  PluginAdmittedWorkTimeoutError,
 } from "./server-plugin-reload-cleanup.js";
 import { createPluginReloadLifecycle } from "./server-plugin-reload-lifecycle.js";
 import { reverifyReloadedPluginPayloads } from "./server-plugin-reload-quarantine.js";
@@ -431,11 +433,7 @@ export async function reloadGatewayPlugins(
             },
             afterCommit: () => {
               try {
-                broadcast(
-                  "plugins.changed",
-                  { generation: getPluginRegistryVersion(nextRegistry) },
-                  { dropIfSlow: true },
-                );
+                broadcastPluginRegistryChanged(broadcast, getPluginRegistryVersion(nextRegistry));
               } catch (error) {
                 activationErrors.push(error);
               }
@@ -610,10 +608,9 @@ export async function reloadGatewayPlugins(
                 await attempt(recoveryErrors, () =>
                   services.resumeMemory(memoryReplacement, previousConfig),
                 );
-                broadcast(
-                  "plugins.changed",
-                  { generation: getPluginRegistryVersion(restoredRegistry) },
-                  { dropIfSlow: true },
+                broadcastPluginRegistryChanged(
+                  broadcast,
+                  getPluginRegistryVersion(restoredRegistry),
                 );
               } else {
                 // Restored preparation must be able to retain the still-callable instances.
@@ -716,7 +713,7 @@ export async function reloadGatewayPlugins(
             committed: facts.committed,
             ...(runtimeRestorationFailed ? { runtimeRestorationFailed: true } : {}),
           },
-          { cause: failure },
+          { cause: failure, retryAfterDrain: failure instanceof PluginAdmittedWorkTimeoutError },
         );
       }
     },

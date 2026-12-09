@@ -1,11 +1,14 @@
+import type { ConversationScribeWork } from "../../knowledge-conversation-scribe.js";
+
 export const MAX_BEFORE_AGENT_FINALIZE_REVISIONS = 3;
 // Bounded to one continuation per run so a model that refuses to use the
 // message tool cannot ping-pong the terminal loop.
 export const MAX_SILENT_STOP_NUDGES = 1;
 
 export type EmbeddedRunCompletionCheck = {
+  /** The latest plan this run saved still lists unfinished steps; reported on the run result. */
   unfinishedPlan: boolean;
-  checked: boolean;
+  conversationScribe?: ConversationScribeWork;
 };
 
 export type EmbeddedRunTerminalRetryState = {
@@ -22,7 +25,7 @@ export type EmbeddedRunTerminalRetryState = {
 
 export function createEmbeddedRunTerminalRetryState(): EmbeddedRunTerminalRetryState {
   return {
-    completionCheck: { unfinishedPlan: false, checked: false },
+    completionCheck: { unfinishedPlan: false },
     reasoningOnlyAttempts: 0,
     emptyResponseAttempts: 0,
     textToolCallAttempts: 0,

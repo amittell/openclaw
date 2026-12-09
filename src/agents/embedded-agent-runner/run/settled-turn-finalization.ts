@@ -33,7 +33,7 @@ import { copyAttemptDeliveryState } from "./attempt-delivery-state.js";
 import type { EmbeddedRunAttemptWithReceiptEvidence } from "./attempt-result.js";
 import { resolveRuntimeModelAttempt } from "./backend.js";
 import {
-  isSettledTurnCutOffByOutputLimit,
+  isSettledTurnCutOffByLengthLimit,
   resolveSettledTurnFinalizationRequest,
   SETTLED_FINALIZATION_TOOL_CALL_RETRY_INSTRUCTION,
   shouldTreatEmptyAssistantReplyAsSilent,
@@ -365,12 +365,12 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
     answerOnly &&
     initial.attempt.toolMetas.length === 0 &&
     !initial.attempt.replayMetadata.hadPotentialSideEffects;
-  const recoveredOutputLimit =
+  const recoveredLengthStop =
     !answerOnlyExempt &&
     finalizerAnswered &&
     finalizationOutcome === "answered" &&
     initial.terminalState.outcome.stopReason === "length";
-  // A summary recovers the reply, but cannot complete work interrupted by an output limit.
+  // A summary recovers the reply, but cannot complete work interrupted by a length limit.
   const completion =
     finalizationOutcome !== "answered" && preserveOriginalTerminal
       ? initial
@@ -382,7 +382,7 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
             finalizationOutcome !== "answered"
               ? initial.terminalState
               : {
-                  outcome: recoveredOutputLimit
+                  outcome: recoveredLengthStop
                     ? buildAgentRunTerminalOutcome({
                         ...initial.terminalState.outcome,
                         status: "error",
@@ -411,7 +411,7 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
     !answerOnlyExempt &&
     finalizationOutcome === "answered" &&
     finalizedPrepared.payloadsWithToolMedia?.length &&
-    isSettledTurnCutOffByOutputLimit(initial.attempt)
+    isSettledTurnCutOffByLengthLimit(initial.attempt)
   ) {
     finalizedPrepared.payloadsWithToolMedia.push(
       setReplyPayloadMetadata({ text: CUT_OFF_SUMMARY_NOTICE_TEXT }, { hostNotice: true }),
@@ -454,7 +454,7 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
     // Recovery owns the selected terminal only after delivery observation and
     // authority checks; failed or cancelled summaries retain the original facts.
     assertFinalizationActive();
-    if (!recoveredOutputLimit) {
+    if (!recoveredLengthStop) {
       runParams.onAttemptTerminalReplaced?.();
     }
   }

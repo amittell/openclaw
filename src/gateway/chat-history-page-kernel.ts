@@ -4,6 +4,7 @@ import type {
 } from "../config/sessions/session-history-types.js";
 import { resolveSessionTranscriptActiveLeafEntryId } from "../config/sessions/transcript-tree.js";
 import { createTranscriptDisplaySource } from "../sessions/transcript-display-position.js";
+import { readSessionTranscriptRunId } from "../sessions/transcript-events.js";
 import { augmentChatHistoryWithCanvasBlocks } from "./chat-display-projection.canvas.js";
 import {
   projectChatDisplayMessagesWithState,
@@ -14,8 +15,12 @@ import {
   dropPreSessionStartAnnouncePairs,
   projectedHistoryTurnBoundary,
 } from "./chat-display-projection.history.js";
+import { getMaxChatHistoryMessagesBytes } from "./chat-history-budget.js";
 import { attachChatHistoryReplyMessages } from "./chat-history-reply-messages.js";
-import { isChatHistoryResponsePageByteLimited } from "./chat-history-response-page.js";
+import {
+  isChatHistoryResponsePageByteLimited,
+  retainChatHistoryPageForContinuation,
+} from "./chat-history-response-page.js";
 import type { CurrentUserProfileDisplayResolver } from "./current-user-profile-display.js";
 import {
   dropChatHistoryOverreadContextMessage,
@@ -33,7 +38,11 @@ import type {
 } from "./session-transcript-read.types.js";
 
 export type ChatHistoryPageKernelOptions = {
-  readers: SessionTranscriptPageReader;
+  readers: SessionTranscriptPageReader & {
+    verifyRestoreRange?: (
+      range: NonNullable<ChatHistoryPageParams["restoreRange"]>,
+    ) => Promise<ChatHistoryPage["verifiedRange"]>;
+  };
   readOnly?: boolean;
   deferProfileDisplay?: boolean;
   resolveCurrentUserProfileDisplay?: CurrentUserProfileDisplayResolver;
@@ -94,6 +103,70 @@ export async function readChatHistoryPageKernel(
   params: ChatHistoryPageParams,
   options: ChatHistoryPageKernelOptions,
 ): Promise<ChatHistoryPage> {
+  const hint = params.restoreRange;
+  const range =
+    params.messageId && hint ? await options.readers.verifyRestoreRange?.(hint) : undefined;
+  const page = await readChatHistoryPageChunk(params, options, range);
+  const sequence = options.readMessageSequence;
+  if (!range || !hint || !sequence || !page.anchor) {
+    return page;
+  }
+
+  // Stored rows can be much larger than their display previews. Fill at least the
+  // ordinary backward span from bounded reads while the projected page still fits.
+  let endSeq = range.endSeq;
+  while (true) {
+    const oldestId = page.anchor.oldestMessageId;
+    if (!oldestId || oldestId === hint.startMessageId) {
+      break;
+    }
+    const oldest = page.messages.find((message) => readChatHistoryMessageId(message) === oldestId);
+    const nextSeq = oldest === undefined ? undefined : sequence(oldest);
+    if (
+      nextSeq === undefined ||
+      nextSeq <= range.startSeq ||
+      nextSeq >= endSeq ||
+      range.endSeq - nextSeq >= hint.fallbackLimit
+    ) {
+      break;
+    }
+    const cursor = retainChatHistoryPageForContinuation(page, params, sequence);
+    if (!cursor) {
+      break;
+    }
+    const older = await readChatHistoryPageChunk(
+      { ...params, messageId: cursor.messageId, pageCursor: cursor },
+      options,
+      { startSeq: range.startSeq, endSeq: nextSeq },
+    );
+    if (older.windowReset) {
+      return older;
+    }
+    const olderAnchor = older.anchor;
+    if (
+      !olderAnchor?.oldestMessageId ||
+      !older.messages.some(
+        (message) => readChatHistoryMessageId(message) === olderAnchor.oldestMessageId,
+      )
+    ) {
+      break;
+    }
+    page.messages = older.messages.concat(page.messages);
+    if (older.activity?.length) {
+      page.activity = older.activity.concat(page.activity ?? []);
+    }
+    page.anchor.oldestMessageId = olderAnchor.oldestMessageId;
+    page.anchor.hasOlder = olderAnchor.hasOlder;
+    endSeq = nextSeq;
+  }
+  return page;
+}
+
+async function readChatHistoryPageChunk(
+  params: ChatHistoryPageParams,
+  options: ChatHistoryPageKernelOptions,
+  verifiedRange: ChatHistoryPage["verifiedRange"],
+): Promise<ChatHistoryPage> {
   const {
     entry,
     sessionId,
@@ -135,6 +208,9 @@ export async function readChatHistoryPageKernel(
   // compaction span reads through `readCompactionShadowPage`, never through those readers.
   if (shouldReadAnchoredWindow({ messageId, compactionId, cliSessionId: undefined })) {
     const direction = pageCursor?.direction;
+    const pageLimit = verifiedRange
+      ? verifiedRange.endSeq - verifiedRange.startSeq
+      : (params.restoreRange?.fallbackLimit ?? max);
     let readPage: ReadSessionMessagesAroundIdResult | undefined;
     if (compactionId) {
       // A shadowed span is a fixed historical window: no live tail cursor and no CLI merge.
@@ -149,8 +225,9 @@ export async function readChatHistoryPageKernel(
       readPage = await readChatHistoryAnchorPage(options.readers, readScope, {
         messageId,
         // Directional pages exclude the anchor; older pages also need preceding turn context.
-        maxMessages: max + (direction === "older" ? 2 : direction === "newer" ? 1 : 0),
+        maxMessages: pageLimit + (direction === "older" ? 2 : direction === "newer" ? 1 : 0),
         direction,
+        ...(verifiedRange ? { maxBytes: getMaxChatHistoryMessagesBytes() } : {}),
         allowResetArchiveFallback: true,
         readOnly: options.readOnly,
       });
@@ -193,7 +270,7 @@ export async function readChatHistoryPageKernel(
       } else {
         pageMessages = pageMessages.slice(0, start);
         const firstSeq = readSequence(pageMessages[0]);
-        if (anchorSeq !== undefined && firstSeq !== undefined && anchorSeq - firstSeq > max) {
+        if (anchorSeq !== undefined && firstSeq !== undefined && anchorSeq - firstSeq > pageLimit) {
           overreadContextMessage = pageMessages[0];
           pageMessages = [
             overreadContextMessage,
@@ -202,6 +279,10 @@ export async function readChatHistoryPageKernel(
         }
       }
     }
+    const cursorMessages = dropChatHistoryOverreadContextMessage(
+      pageMessages,
+      overreadContextMessage,
+    );
     const localMessages = dropChatHistoryOverreadContextMessage(
       dropPreSessionStartAnnouncePairs(
         pageMessages,
@@ -214,6 +295,7 @@ export async function readChatHistoryPageKernel(
         includePluginSteering: params.includePluginSteering,
         subagentCoordination: options.readers.subagentCoordination,
         includeCommentaryFallbacks: true,
+        includeCommentaryLineRanges: params.includeCommentaryLineRanges,
         maxChars: effectiveMaxChars,
         toolResultMaxChars: params.toolResultMaxChars,
         resolveCronJobName: options.resolveCronJobName,
@@ -270,12 +352,25 @@ export async function readChatHistoryPageKernel(
         },
       };
     }
-    const cursorMessages = dropChatHistoryOverreadContextMessage(
-      pageMessages,
-      overreadContextMessage,
-    );
+    if (
+      verifiedRange &&
+      (projected.some(
+        (message) =>
+          readSessionTranscriptRunId(message) && readChatHistoryMessageSeq(message) === undefined,
+      ) ||
+        (cursorMessages.some(
+          (message) => readChatHistoryMessageId(message) === params.restoreRange?.startMessageId,
+        ) &&
+          !projected.some(
+            (message) => readChatHistoryMessageId(message) === params.restoreRange?.startMessageId,
+          )))
+    ) {
+      // A clipped ordinary page can omit context needed to disclose native run chatter.
+      return { messages: [], verifiedRange };
+    }
     const oldestSeq = readSequence(cursorMessages[0]);
     return {
+      ...(verifiedRange ? { verifiedRange } : {}),
       messages: await attachReplyMessages(projected),
       ...(projection.activity.length ? { activity: projection.activity } : {}),
       ...(source
@@ -301,6 +396,7 @@ export async function readChatHistoryPageKernel(
     max,
     toolResultMaxChars: params.toolResultMaxChars,
     includePluginSteering: params.includePluginSteering,
+    includeCommentaryLineRanges: params.includeCommentaryLineRanges,
     maxBytes: maxHistoryBytes,
     isPageFull: (projection) =>
       isChatHistoryResponsePageByteLimited(projection, params, options.readMessageSequence),
