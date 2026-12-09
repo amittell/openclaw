@@ -6258,3 +6258,262 @@ Not done, and open:
   (`f796277c27`; its new module is byte-identical in the carry).
 - The deploy kit's marker list must drop `isResetWindowEntry` (38 expected).
 - No deploy, no push, and nothing touched on mac-mini or rh-bot.
+
+## 12.6: the carry moves to the v2026.12.6 tag (2026-12-09)
+
+Upstream v2026.12.6 (`d2bdde99bd3e`, tag object `7338fcb2d87f`, both matching `git ls-remote`) is GitHub's
+latest stable release, published 2026-12-09T05:44:48Z. It starts a new release line: it is not a descendant of
+v2026.12.4. Its main base is `beac8db9aee` (2026-12-02), and 682 release commits sit on top. It is 5,134 commits
+ahead of 12.4 and 1,871 behind, with auto merge base `f1debfde108a` (11-24). v2026.12.5 (`7dea2a3e6a26`) is on the
+12.4 line (67 commits after 12.4) and is not an ancestor of 12.6; betas, and `v2026.12.9-beta.1`, were not
+considered. Session 68acf50e claimed the work in the alexm/openclaw room. Alex was asleep, so nothing went to him, and
+there is no push and no deploy.
+
+**Census: what 12.6 already ships.** The carry's commits committed by Alex (194 non-merge and 12 merges, all
+in `v2026.12.6..7d514eba7961`) against the 5,134 commits in `v2026.12.4..v2026.12.6`:
+
+- PR numbers in commit messages: of Alex's 121 upstream PRs, only #151921 is named in 12.6's new commits. Five
+  commit bodies name it, each quoting #208260's description, which cites it as history; #151921 has been on both lines
+  since 12.1. Of the 185 PR numbers in the carry's own messages, 23 appear, all as references in commits that land other work. #197960, the carry's pick
+  `f3ef01c63990`, is one: its source `285f053854c8` is an ancestor of both tags. Positive control: #215561, named in
+  12.6's commit `8873001b8a20`, is found.
+- `-x` sources: the carry has 52 distinct pick sources. 43 are ancestors of both 12.4 and 12.6. None of the other 9
+  is an ancestor of 12.6 or a `cherry picked from` source among 12.6's 654. One source, `4237e403797c` (#198452's
+  pick `d1cb53791da7`), is not in this object database; #198452 is not named in 12.6. Positive control: a 12.6 `-x`
+  source matches through the same comparison.
+- `git patch-id --stable`: 0 of the carry's 194 commits match any of 12.6's 5,128 commits with a patch. Positive
+  control: a 12.6 commit's recomputed patch-id is found.
+- Patch against tree, two ways:
+  - Line score: of the 645 files with fork-added lines (648 in the delta), 3 hold one line each that is new in 12.6
+    and that the fork added first. All three are incidental: an `io.audit` import, a `buildExternalRunFailureReply(`
+    call in a test, and a `state: { env },` fixture line.
+  - Reverse-apply: 6 of the 194 commits reverse-apply to 12.6's tree, and all 6 also reverse-apply to 12.4's, so
+    their content was already shipped before this carry. Three are upstream picks (#193451, #191422, #184433) and
+    three are fork removals. They are the instrument's own positive control.
+- Linked issues: 19 carried or recorded PR bodies hold 89 references. 12.6 names:
+  - #210294 (it removes the repository line-count limits; #190572's body mentions it);
+  - #213048 and #213861 (#190572);
+  - #204178 and #204260 (#191857, settled at 12.1), and #209947 (#191301, settled at 12.4);
+  - #163381, #204343 and #204900, which are incidental.
+- Files: 219 changed on both sides, all modified on both (12.6 deletes or renames no fork-modified file). 41
+  conflicted, 5 of them generated. Lines the fork removed that 12.6 also changed sit in 18 files, all among the 41.
+
+So **12.6 ships none of the carried patches, and nothing is dropped.** What the carry gives up is fork code that 12.6
+made redundant (below). Two carried PRs move to their current heads, because 12.6 now holds the upstream change each
+head reconciles with.
+
+**The merge** (`999ff1c2c714`, first parent the 12.4 carry `7d514eba7961`, second the tag). As at the 11.5 and 11.10
+cuts, the fork's delta over 12.4 is replayed onto 12.6 with v2026.12.4 as the merge base (`git merge-recursive
+v2026.12.4 -- HEAD v2026.12.6`, then MERGE_HEAD for the commit). An auto-base merge conflicts on 1,671 paths; this one
+conflicts on 41, all content. The commit's diff against the tag is 649 files (+39,716 / -2,197); the 12.4 carry
+against 12.4 was 648 (+39,778 / -2,241). It differs from the tag in no file outside the fork's 12.4 delta except the
+five 12.6 owners the delta moved to (below).
+
+Refreshed to the PR's current head:
+
+- **#190572 at `434d5faa6c2f`** ("judge Telegram topic threads and parent chats on top of the thread destination
+  check"). The head was not applied at 12.4 because 12.4 lacked main's #213048. 12.6 has #213048, and
+  `outbound-policy.ts` is identical in 12.6 and in the head's main base `3da24b3e08c2`.
+  - `outbound-policy.ts`, its test and `tool-permissions.md` take the head's delta merged onto 12.6
+    (`git merge-file`, clean).
+  - `topic-conversation.ts` keeps the fork's `formatTelegramDeliveryTarget`. Main added that function after the
+    12.6 cut, so the head relies on it and 12.6 lacks it.
+  - Of the head's other 15 files:
+    - 10 already equal the carry.
+    - 2 are generated, and regenerated.
+    - 2 differ only by the fork's line-cap splits (`schema.labels.message-tool.ts`, `tool-resolution-direct.ts`),
+      which stay.
+    - In `message-action-normalization.test.ts`, the carry writes the same five thread-argument cases as one mapped
+      table.
+- **#191857 at `032aa7a0bc24`** (main base `f7e163bc47d6`, an ancestor of 12.6). 12.6's #209824 folded the
+  requester-batch settlement into `settleRequesterBatchMemberDelivery`. The head gives it a `visibleFinalDelivered`
+  argument and records private consumption there, and the Stop-retired path passes `false`. `kernel.ts`,
+  `subagent-registry-lifecycle-wake.ts` and its retry test take the head's merge onto 12.6 (clean). The other 13 files
+  already equal it.
+
+Semantic conflicts, and how each was resolved:
+
+- **Exec completion authority** (`bash-tools.exec-notify.ts`, `session-event-context.ts`, `session-event-target.ts`,
+  `command-auth.ts`, `plugins/tools.ts`). 12.6 carries main's turn grant (#204756), its requester-run wake (#205129)
+  and #206665, which together replaced 11.11's #204785 `ownerContinuation`.
+  - The fork's branch-native #190472 requester (`notifyRequester` and `requester` on the event target) rides 12.6's
+    capture, without `ownerContinuation`.
+  - `session-event-context.ts` imports 12.6's `readSessionEventTargetScheduledRequester` and the fork's
+    `readSessionEventTargetRequester`.
+  - 12.6 decides owner authority in `readCommandSenderAdmission`: the turn grant, a current command-owner capability,
+    or a sender id in the owner list. The fork's rule that an event turn is never owner by identity now holds at that
+    call: an event turn passes no sender ids. Owner authority from the turn grant and from the host-bound
+    capability is unchanged. This keeps the 12.4 carry's behaviour; see the open decision on #190472 below.
+- **Length stops** (`incomplete-turn-recovery.ts`, `settled-turn-finalization.ts`). 12.6 renamed output-limit
+  recovery to length-limit (`isSettledTurnCutOffByLengthLimit`, `recoveredLengthStop`,
+  `LENGTH_LIMIT_FINALIZATION_INSTRUCTION`; a length stop no longer tells a full context window from an output cap). The
+  fork's answer-only pass keeps its exemption under the new names, and its three instructions sit beside 12.6's.
+- **Model-locked audio** (`get-reply.ts`). 12.6 moved the locked-model speech-to-text gate into
+  `get-reply-preprocessing.ts` (`restrictToConfiguredAudio`). #192348's swap to `hasAnyInboundAudio` moves there, so a
+  replied-to voice note is still transcribed while `hasInboundAudio` counts only the message's own audio. `get-reply.ts`
+  is the tag's file.
+- **chat.history** (`chat-history-handler.ts`, `chat-history-page-kernel.ts`, `chat-history-page-cursor.ts`,
+  `session-history-types.ts`). 12.6 moved the page read and the response page into `readChatHistoryRequestPage`
+  (`chat-history-session-read.ts`) and added `restoreRange`.
+  - The fork's `compactionId` span read now runs there through `readChatHistoryPageOrCompactionSpan`, and answers the
+    not-a-compaction error itself. The handler passes `compactionId` and is the tag's otherwise.
+  - The kernel's span branch sits beside 12.6's verified range: the span read keeps `max`, and the anchor read takes
+    12.6's `pageLimit` and byte cap.
+  - The selector refuses `compactionId` with a cursor, as before. `restoreRange` requires an older cursor, so the two
+    cannot meet.
+- **Config reload** (`config-reload.ts`). 12.6 extracted the external-change audit append into
+  `config-reload-source-audit.ts` (#209994). Its function body is byte-identical to the fork's line-cap split
+  `config-reload-external-audit.ts`; only the name and a doc comment differ. The fork module is retired, and its four
+  call sites are 12.6's bound `appendExternalAudit` again. The fork's reload-observation imports stay.
+- **Embedded dispatch** (`run-attempt-dispatch.ts`). 12.6 imports `admitted-run-context` as a namespace. The fork's
+  line-cap split `run-attempt-dispatch.active-assertion.ts` goes, and the file is 12.6's except for the fork's session
+  temperature.
+- **CI inventory** (`ci-proof-test-inventory.mts`). 12.6 (#204547) moved the release-only and PR-exempt lists to
+  `ci-test-tier-policy.mts`. The fork's 13 protected entries stay in the inventory, each beside the neighbour it had.
+  Its release-only entry (`state-migrations.fixed-store-owner`) and its exempt entry
+  (`cron.validation.remove-idempotence`) move to the tier policy.
+- **Message tool** (`message-tool-execution.ts`). 12.6's `recordSourceReplySettlement` replaces the inline
+  source-reply block. The fork's send guards (`sendGuards.recordDelivered`) follow it and still own the poll-vote echo
+  record.
+- **Bundle tools** (`attempt-bundle-tools.ts`). 12.6 filters client tools by the participation ceiling. The fork's
+  owner-only stub drop then runs on the client tools that are left.
+- Smaller hand resolutions:
+  - Imports or fields from both sides: `attempt-session-prepare.ts` (12.6's `responsesApi` and the fork's
+    `trustedLocalMediaToolNames`), `session-tool-result-guard-wrapper.ts`, `session-accessor.pending-inputs.ts` (12.6's
+    self-snooze cancel, then the fork's `requestHash` receipt), `server-connection-state.ts`, `media/store.ts`,
+    `account-config.ts`, `channel.ts`, `reply-tool-authority.ts` (#191787 had already dropped `resolveGlobalSingleton`).
+  - `memory-policy.ts`: 12.6's `memory-policy-data.js` import, plus the fork's sanitization names.
+  - The otel normalizer: the fork's removal of the redacted-JSON candidate cap stands.
+  - `plugin-sdk-surface-report.mts`: 12.6's budgets plus the fork's #158145 +3, so 3963 and 2283.
+  - Tests and docs: `reply-payloads-transport-dedupe.test.ts` is 12.6's restructured file plus the fork's #208260
+    table, now top level. `inbound-meta.current-message.test.ts` takes 12.6's `buildInboundUserContext`. In
+    `clients.md`, both capabilities are listed.
+- Generated, each from the tag's file through its own generator: `config-baseline.counts.json` and `.sha256`
+  (`pnpm config:docs:gen`), `bundled-channel-config-metadata.generated.ts` (`pnpm config:channels:gen`), and the
+  codex-runtime prompt snapshots (`pnpm prompt:snapshots:gen`, 6 files written). The fork's config-count delta is the
+  same as at 12.4 (+5 core, +10 channel, +2 plugin), and the snapshot delta touches the same 3 files with the same line
+  counts. `config:schema:check` passes.
+
+A scan of the staged merge found no conflict markers in its 14,730 staged files. No test title is duplicated beyond
+either parent (1,070 titles in the both-sides test files). 87 lines appear more often than in either parent. Each
+one in an auto-merged file is an exact sum of two independent additions (ours + theirs - base). The rest are in the
+hand-resolved, refreshed or regenerated files above.
+
+**Fork code retired with this carry**, because 12.6 now owns the responsibility or removed the guard it served:
+
+- `src/gateway/config-reload-external-audit.ts`: 12.6's `config-reload-source-audit.ts` is the same function (above).
+- `src/gateway/server-methods/chat-history-handler.response-page.ts`: a line-cap split of the handler's response-page
+  step. 12.6's `readChatHistoryRequestPage` owns that step, with the same encoded-segment registration and
+  `SerializedJsonArray` wrapping.
+- `src/agents/embedded-agent-runner/run/run-attempt-dispatch.active-assertion.ts`: a line-cap split of upstream's
+  active-run check, which 12.6 rewrote in place.
+- The other line-cap splits stay. The two 12.4 exec moves (`bash-tools.exec-subagent-execution.ts`,
+  `bash-tools.exec-timeout-ms.ts`) hold upstream code that is byte-identical in 12.6, so neither keeps a stale copy.
+  With #210294, nothing requires any of these splits any more; undoing them would only churn.
+- `62446780b39`: 31 fork records under `config/test-lines-allocations/`. #210294 removed the test-lines ratchet and
+  every reader of that directory (0 references outside it at the tag). Upstream's own two records stay.
+
+**After the merge commit**, in order:
+
+- `2d284d6028f`: `memory-refresh.ts` imports `MEMORY_CATEGORIES` from `memory-policy-data.js`. 12.6 moved it out of
+  `config.ts`, and `tsgo:extensions` failed with TS2305.
+- `dcc28c08eee`: the Telegram dispatch harness takes an optional `runtime` again. 12.6 dropped it, and the fork's
+  final-delivery lifecycle tests (#170110), which pass a logging runtime, failed `tsgo:extensions:test` with TS2353 at
+  6 call sites. v2026.12.4's harness and #170110's head (`49c84c486d7d`) both have it.
+- `62446780b39`: the dead test-lines allocations (above).
+- `d459d57eb171`: test re-anchor for the fork's answer-only pass (see Qualification).
+- `056a4726dd6b`: test re-anchor for 12.6's owner gate wording (see Qualification).
+
+Red-before control for the two type fixes: `tsgo:extensions` (1 error) and `tsgo:extensions:test` (7 errors) were
+measured on the staged merge, before either commit. At `62446780b39`, all five tsgo lanes report 0 errors.
+
+**Qualification** on the M4 Pro (Node 26.12.1, pnpm 12.15.0, `TMPDIR=/Volumes/m4-store/alex/agent-scratch/t68r`), in
+the branch worktree `/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry126`, 08:20-09:36Z. Bare 12.6
+ran in a control worktree of the tag, `/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-t126`. The guards
+that take a base got `v2026.12.6^{commit}`, or the local ref `refs/c68acf/v2026.12.6` (which equals it).
+
+| Check                                                               | Result                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tsgo:core`, `tsgo:extensions`                                      | 0 errors at `62446780b39`. Staged merge: `tsgo:extensions` 1 (TS2305, fixed by `2d284d6028f`)                                                                                                                                                                                                                                             |
+| `tsgo:core:test` (`CI=1`), `tsgo:extensions:test`, `tsgo:test:root` | 0 errors at `62446780b39`, and `tsgo:core:test` and `tsgo:extensions:test` again at `d459d57eb171`. Staged merge: `tsgo:extensions:test` 7 (TS2305 and 6 × TS2353, fixed by `2d284d6028f` and `dcc28c08eee`)                                                                                                                              |
+| `pnpm build` at `62446780b39`                                       | rc 0 in 136 s. `build-info` names version 2026.12.6 and that commit                                                                                                                                                                                                                                                                       |
+| Fork markers (the 12.4 list)                                        | 38 in source, as at 12.4. None missing from dist, and 5 also in bare 12.6 source                                                                                                                                                                                                                                                          |
+| `check-changed --base refs/c68acf/v2026.12.6` (649 files)           | 40 lanes: 39 ok and 1 failed. Lint passes, which it did not at 12.4. Failed: the dead-export scan, with 24 entries identical by file and name to the 12.4 carry's. Bare 12.6 reports 0 in all three scans, so they are the carry's own exports, unchanged since 12.1                                                                      |
+| `check:assertion-safety --base v2026.12.6^{commit}`                 | rc 0                                                                                                                                                                                                                                                                                                                                      |
+| `check:line-cap-ratchet`                                            | Does not exist at 12.6: #210294 removed it and the max-lines and test-lines ratchets                                                                                                                                                                                                                                                      |
+| Conflict-marker and duplicate scan of the merge                     | No markers. No test title duplicated beyond either parent. Every auto-merged duplicate line is a sum (above)                                                                                                                                                                                                                              |
+| Focused + carried tests: 171 files                                  | Tests of all 41 conflicted files and of every fix-up or hand-edited file, plus the fork's own tests beside the 219 both-sides files. Run in 25 shards at 1 project × 2 workers, 922 s. The shard summaries sum to 171 files passed and 1 failed, and 3,419 tests passed and 2 failed (below). A file that runs in two shards counts twice |
+| Rest of the 12.4-method related set: 392 files                      | That set is the fork's 205 changed test files plus the siblings of its changed source, 538 files, less the 146 already run. 33 shards, 1,561 s. 4,477 tests passed, 3 failed in 1 file (below), 1 skipped                                                                                                                                 |
+
+The one failing file in the focused run was `settled-turn-finalization.incomplete.test.ts`, with 2 of 3 tests
+failing on the carry. Run alone on the carry, it fails the same way; on bare 12.6 it passes 3 of 3. 12.6's #211127
+added an assertion that the summary pass after the interrupted turn is prompted with "Your previous turn reached a
+length limit". The fork's answer-only pass prompts that turn instead, because its length stop holds only reasoning.
+The carry behaved the same way at 12.4, when the prompt was not asserted. `d459d57eb171` re-anchors the assertion to
+the fork's instruction, and the file passes 3 of 3. The cut-off notice, the `incomplete_turn` error and the length stop
+reason are still asserted (see the open decision on length stops).
+
+The one failing file in the rest of the related set was `owner-only-tool-stubs.test.ts`, the fork's own #102030
+test, with 3 of 6 failing. 12.6 rewords the owner gate through `operator-refusal.ts`: "I did not run <tool>. It needs
+the Gateway owner's authority, and this turn does not run with it." The test matched 12.4's "<tool> needs the owner's
+authority", while every gated call still returned the gate (`details.gated`) and no real owner-only tool ran.
+`056a4726dd6b` takes the sentence that upstream's own turn-authority test support uses, and the file passes 6 of 6. The
+file does not exist in bare 12.6, so there is no tag control for it.
+
+The two test-only commits after the qualification head were re-checked as follows:
+
+- all five tsgo lanes, with 0 errors at `056a4726dd6b`;
+- `check-changed --base 62446780b39`: 25 lanes, 24 ok. The dead-export scan failed with the same 24 entries.
+
+**Not done:**
+
+- The full `pnpm test` suite. Ran: the focused and carried set, and the rest of the 12.4-method related set. Not run:
+  the thousands of test files 12.6 changed since 12.4.
+- The postgres tests skip without a PostgreSQL connection.
+- No live proof on a bot: no Telegram topic send for the refreshed #190572, and no exec completion for #190472.
+- No push, no deploy, nothing touched on mac-mini or rh-bot.
+- The dist build in this worktree is the deploy kit's `pnpm install --frozen-lockfile` + `pnpm build`, at the branch
+  head. The bots' own trees (rh-bot `~/openclaw-local`, mac-mini's link-swap tree) are built on the hosts at deploy
+  time, as on 12-08 and 12-09.
+
+**Open decisions for Alex** (the carry keeps the conservative choice in each, which is the 12.4 carry's behaviour):
+
+1. **#190472: branch-native, or the PR's head?**
+   - The carry keeps the branch-native variant (`bf164e56334`). Its header says to drop it when a tag carries #190472,
+     and no tag does.
+   - But its premise is stale. It says upstream's fix needs #157806 and #185476, which the branch lacked. Both have
+     been in every carry base since 12.1, and both are ancestors of 12.4 and 12.6.
+   - The PR head `0c93927fff61` behaves differently:
+     - an owner keeps owner-only tools on their completion turn while they remain an owner;
+     - DM policy is re-resolved when the completion runs;
+     - node `system.run` completions are covered;
+     - there is a QA scenario.
+   - Its main base `e4a7e7a47e1b` is newer than 12.6's cut, and its delta conflicts in `session-event-context.ts` and
+     `session-event-target.ts` on 12.6. So switching to it is a port, not a pick.
+   - This merge maps the variant's event-turn owner rule onto 12.6's `readCommandSenderAdmission`, unchanged in effect.
+2. **Length stops and the answer-only pass.** 12.6 (#211127) reports a length stop as "a length limit", because it
+   cannot tell a full context window from an output cap. Its fixture is a full-context stop (32,768 of 32,768 tokens,
+   296 of them output).
+   - The fork's answer-only pass still fires on any length stop whose reply holds only reasoning. It then tells the
+     model it "used its whole output budget on reasoning".
+   - After tool work, the cut-off notice and failed status stand, per the 11-16 ruling.
+   - Options: keep the pass as it is (the carry), make it stand aside when the context window is full, or reword its
+     instruction.
+3. **#170110's head moves the "telegram final delivery outcome=" line to `logVerbose`**, which is debug level. The
+   carry keeps it at info through `runtime.log`. The deploy kit's verify and soak scripts count those lines, so following
+   the head would also need a kit change.
+
+Observation, not a decision: 1,869 non-merge upstream commits on the 12.4 line are not in 12.6, and the merge does not carry
+them, because the merge base is v2026.12.4.
+
+- Each was traced into 12.6 by `-x` source ancestry (1,264), the same source picked on the 12.6 line (286),
+  patch-id (21) or PR number (2). Another 104 are release bookkeeping.
+- 192 were not traced; 63 of them have product-shaped subjects, for example `685be967e1d9` "fix(cron): recover saved
+  scheduled authority on startup" and `b060239e7970` "fix(cron): settle spawned child results before run
+  finalization".
+- Whether 12.6 fixes each of them another way was not checked. The list is
+  `/Volumes/m4-store/alex/agent-scratch/c126/residue-notfound.txt` (session scratch).
+
+Carried PR heads that moved and are not applied: #190472 and #170110 (above); #189956 `5cf784a0a92e` (its own
+refactor split); #190513 `8bf1dc99088f` (a QA scenario only); #191787 `349e87c68b76` (`delivery-context.ts` there
+lacks the fork's `carrierText`); #191301 `ee1bd6815707` (the carry adds its own routing pins to that test).
