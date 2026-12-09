@@ -153,8 +153,10 @@ async function callAsTheLoopWould(tool: CallableTool, name: string): Promise<unk
   }
 }
 
+// v2026.12.6 words the owner gate through operator-refusal.ts; agent-tools.turn-authority's own
+// test support reads the same sentence.
 function ownerGateText(name: string): string {
-  return `${name} needs the owner's authority`;
+  return `I did not run ${name}. It needs the Gateway owner's authority`;
 }
 
 const loopModel: Model = {
