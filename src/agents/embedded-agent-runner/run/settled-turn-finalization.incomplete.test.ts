@@ -286,7 +286,12 @@ it.each([
             const deliveredText = result.payloads?.map((payload) => payload.text ?? "").join("\n");
             expect(deliveredText).toContain(summary);
             if (interrupted) {
-              expect(finalizationPrompt).toContain("Your previous turn reached a length limit");
+              // Fork (answer-only pass, kept over upstream #182231): a length stop whose reply holds
+              // only reasoning gets the answer-only instruction. After tool work the cut-off notice
+              // and failed status still stand (Alex, 2026-11-16, room #617), as asserted below.
+              expect(finalizationPrompt).toContain(
+                "Your previous response used its whole output budget on reasoning and stopped before it wrote an answer.",
+              );
               expect(deliveredText).toContain(cutoffNotice);
               expect.soft(result.meta.error).toMatchObject({
                 kind: "incomplete_turn",
