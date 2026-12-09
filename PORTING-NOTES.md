@@ -6571,3 +6571,61 @@ pick of main's `58d8da715edc`.
   (`subagent-announce-handoff.ts`).
 - Carrying it would be a hand port of one line and its import, and the residue analysis rates its impact as unproven.
 - Its suggested settlement: run the commit's receipt test with an interrupted child on the carry. Not picked.
+
+**Outcome for `f7a00468618b` (2026-12-09): the test shows a gap, carried as `251e43ce8035`.** Alex's ruling
+(alexm/openclaw room, 16:19Z) was to test first and to port the line only if the test showed a gap.
+
+- The test is `f7a00468618b`'s receipt test ("retains direct completion receipt across %s without private or settle
+  flags"), adapted to what 12.6's `subagent-announce.ts` sends for an interrupted child: `subagentCompletions: []` and
+  a `task_completion` event with `status: "unknown"`, `statusLabel: "worker outcome unknown"` and
+  `noVisibleResult: true`. It keeps the original's three cases: completed, stopped (Stop through the abort signal), and
+  transient (`releasePreparedAgentRunUserTurnAfterFailure` before consumption). It is "retains an interrupted child's
+  direct completion receipt across %s", in `agent-run-settle-continuation.native.test.ts`.
+- Carry `2041ca2edfea` plus the test: 3 of 3 fail, and the file's other 18 pass.
+  - completed: the replay has no receipt (`getProcessingCompletion()` is undefined).
+  - stopped: the Stop writes no `cancelled` receipt.
+  - transient: the retry throws "Pending input ownership ended; submit a new turn to continue".
+- Control 1: the 12.4 carry `7d514eba7961`, in a temporary worktree with the same test. 3 of 3 pass, and 23 of 23 in
+  the file, including `f7a00468618b`'s own 3.
+- Control 2: a scratch worktree at `2041ca2edfea` with the test, and with only the tracking line and its import
+  changed to 12.4's form. 3 of 3 pass, 21 of 21 in the file. In reverse, 12.4 with the line set back to the length
+  check fails all 6 receipt cases (its own 3 and the new 3).
+- Why the list is empty: 12.6's `subagentCompletionForOutcome` returns an entry only for `ok`, `error`, `timeout` and
+  `killed`. A child whose worker status is `interrupted` (ended by `gateway-restart`, the status that #207713's
+  recovery wakes the parent with) or `unknown` sends `[]`. 12.4's backport of #208455 (`69eed37c2dd`) maps the status
+  through `readOutcome` instead, which keeps `interrupted`. On 12.4, therefore, only `unknown` sent `[]`, and
+  `f7a00468618b`'s predicate tracked it.
+- User-visible effect, for such a child: the parent's completion turn has no processing receipt.
+  - Measured: if a transient failure hits before the parent consumes it, it cannot retry, so the parent never receives
+    the child's outcome. A Stop is not recorded either.
+  - Read, not run: when a replay arrives after the Gateway's dedupe is gone, `agent-run-admission-phase.ts` dispatches
+    the parent again, because `reconcileAgentRunUserTurnCompletion` finds no receipt.
+  - `docs/tools/subagents/operations.md` already promises both: "a transient failure before the requester consumes
+    the outcome can retry. An intentional Stop or a completed receipt still prevents replay."
+- The port: `251e43ce8035` replaces `Boolean(params.subagentCompletions?.length)` with 12.4's
+  `isSubagentAnnounceCompletionHandoff(...)` and adds the test. Removing the length check loses no tracked turn. On
+  12.6, non-empty completion lists come only from `subagent-announce.ts`, which always sends `subagent_announce`
+  provenance and one `task_completion` event. The only other source is `subagent-announce.requester-settle-wake.ts`,
+  which always passes `settleWakeSourceSessionKeys`, so `settleWakeReplay` tracks those turns.
+- A correction to the open item above: `58d8da715edc` is not a main commit.
+  - It is not in this repository's objects.
+  - On upstream/main `7bad83ad3a9` (12-09), `git log -S isSubagentAnnounceCompletionHandoff --
+    src/gateway/agent-turn/agent-run-user-turn.ts` finds no commit. The same search for the length check finds
+    `82e52b648cf` (#201544).
+  - The earliest copy, `822f66eb9fe` in v2026.11.7, says "Release-only adaptation for 2026.11.7".
+- Tests at `251e43ce8035`: 9 files, 116 passed.
+  - settle-continuation native: 21.
+  - `agent-run-user-turn`: 14.
+  - `subagent-announce-handoff`: 12.
+  - `subagent-announce-direct-delivery`: 28.
+  - `server.private-completion`: 27.
+  - `server.sessions-send-resume`: 9.
+  - `server.subagent-live-requester-expiry.product`: 3.
+  - `server.subagent-announce-owner.product`: 1.
+  - `server.participation-spawn`: 1.
+- The real-Gateway restart e2e (`test/gateway-subagent-completion-restart.e2e.test.ts`): 13 of 13 scenarios passed,
+  in 365 s.
+- `tsgo:core` reports 0 errors. Its positive control was a TS2322 injected into `agent-run-user-turn.ts` in the scratch
+  copy, which tsgo reported. The changed test graphs (`run-tsgo-core-test-shards.mjs --changed-paths-json`) passed all
+  29, with 0 errors. `oxfmt` and `oxlint` are clean on both files.
+- Cost: the new cases take 0.5 to 1.3 s each. The whole file runs in about 60 s.
