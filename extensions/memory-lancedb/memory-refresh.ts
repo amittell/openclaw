@@ -4,10 +4,11 @@ import path from "node:path";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { Type } from "typebox";
-import { MEMORY_CATEGORIES, type MemoryConfig } from "./config.js";
+import type { MemoryConfig } from "./config.js";
 import type { Embeddings } from "./embeddings.js";
 import { memoryVisibilityScopeForCaller } from "./lancedb-schema.js";
 import type { MemoryDB, MemoryEntry } from "./lancedb-store.js";
+import { MEMORY_CATEGORIES } from "./memory-policy-data.js";
 
 // Keep conflict previews aligned with MemoryDB.search's default threshold.
 const REFRESH_CONFLICT_MIN_SCORE = 0.5;
