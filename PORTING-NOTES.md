@@ -6517,3 +6517,57 @@ them, because the merge base is v2026.12.4.
 Carried PR heads that moved and are not applied: #190472 and #170110 (above); #189956 `5cf784a0a92e` (its own
 refactor split); #190513 `8bf1dc99088f` (a QA scenario only); #191787 `349e87c68b76` (`delivery-context.ts` there
 lacks the fork's `carrierText`); #191301 `ee1bd6815707` (the carry adds its own routing pins to that test).
+
+### Parity picks (2026-12-09)
+
+Three 12.4-line runtime fixes that the 12.6 merge did not carry: the LOST runtime rows of the residue analysis
+(`/Volumes/m4-store/alex/agent-scratch/c126/residue-classified.md`, session scratch). Each source is on upstream main
+(`refs/c68acf/upstream-main`, `5742b8af253`, 12-09) and is not an ancestor of v2026.12.6. Each was picked with
+`git cherry-pick -x`, one at a time, in the order below. All three applied without conflicts, and each pick's
+`git patch-id --stable` equals its source's. `cherry-pick` keeps the upstream author whatever `GIT_AUTHOR_*` says, so
+each pick was then amended with `--reset-author`. The upstream messages, with their `Co-authored-by` lines, are kept.
+
+- `67d8bb38e101`, "fix(media): show static media model lists as examples" (#211443), from `fdf666d03d19`.
+  - 12.4-line equivalent: `c5131cb4ec69`, with the same patch-id.
+  - Effect: `image_generate`, `video_generate` and `music_generate` `action=list` print the static model list as
+    `examples:` and say it is not a full list. `MEDIA_GENERATE_MODEL_CHOICE_GUIDANCE` appears 7 times in source, as
+    in the 12.4 carry.
+  - Tests: 8 files, 148 passed. They are `image-generate-tool` (plus `.auth` and `.clawrouter`), `music-generate-tool`
+    (plus `.status`), `video-generate-tool` (plus `.storage`) and `media-tool-shared`. `media-tool-shared` is the test
+    that imports `media-generate-tool-actions-shared.ts`, which has no co-located test.
+- `0eecdd8353c1`, "fix(infra): admit state temp ancestors before creation" (#212410), from `59f0226cd1c9`.
+  - 12.4-line equivalent: `df2c83c65c85`. The two patches differ only in context lines: 12.6 has the `worker` temp
+    purpose.
+  - Effect: the state temp fallback's existing ancestors are admitted before the directory is created, so a refused
+    fallback no longer leaves `state/tmp/openclaw-<uid>` behind (upstream's `update --dry-run` no-write case).
+  - Tests: `tmp-openclaw-dir` and `tmp-openclaw-dir.browser-import`, 2 files, 30 passed.
+- `00bc422a75bc`, "fix: paste plain answers after a terminal reset" (#212113), from `f726bcc95823`.
+  - 12.4-line equivalent: `9741e3b6dd6b`, with the same patch-id.
+  - Effect: `AnsiSequenceStripper` reports `ESC c`, and the exec runtime clears bracketed paste on it.
+  - Tests: 5 files, 129 passed and 1 skipped (`shell-utils`' Windows-only `runIf(isWin)` case). They are
+    `bash-tools.exec-runtime` (plus `.broker` and `.cleanup`), `shell-utils` and terminal-core's `ansi.test.ts`.
+    `ansi.test.ts` is the test that imports `ansi-sequences.ts`, which has no co-located test.
+  - The pick's own `bash-tools.process.e2e.test.ts`, under `test/vitest/vitest.e2e.config.ts`: 9 of 9 passed.
+
+The tests ran on the M4 Pro with Node 26.12.1, 2 workers and `OPENCLAW_VITEST_RUNTIME=node`.
+
+`tsgo:core` and `tsgo:extensions` both report 0 errors at `00bc422a75bc`. The incremental lanes took 2-3 s, so both
+projects were also checked without a build-info file, with 0 errors in 23,003 and 29,507 files. As a positive control,
+a scratch file outside the tree misused the two new surfaces in the core program. It assigned
+`MEDIA_GENERATE_MODEL_CHOICE_GUIDANCE` to a number and passed a number as `AnsiSequenceStripper`'s `onControl`. tsgo
+reported TS2322 and TS2345 for it. No failures, no fix-up commits, and no bare-12.6 comparisons were needed.
+
+Not run: the wider importer set that upstream's PR evidence used (`message-tool`, `session-produced-media-delivery`,
+`update-dry-run-state.process`, and others). There is no live proof on a bot, and nothing was pushed.
+
+**Open item for Alex: `f7a00468618b`**, "fix: repair release completion tracking and runtime types". It is a 12.4-line
+pick of main's `58d8da715edc`.
+
+- In it, `agent-run-user-turn.ts` sets `trackRequesterCompletion` through `isSubagentAnnounceCompletionHandoff(...)`.
+- The carry and upstream main at `5742b8af253` both still use `Boolean(params.subagentCompletions?.length)`, so main
+  differs from the release-line form.
+- The patch does not apply on the carry. `git apply --check` fails at the import hunk (`agent-run-user-turn.ts:20`),
+  because 12.6's imports there differ. The helper itself is present in the carry
+  (`subagent-announce-handoff.ts`).
+- Carrying it would be a hand port of one line and its import, and the residue analysis rates its impact as unproven.
+- Its suggested settlement: run the commit's receipt test with an interrupted child on the carry. Not picked.
