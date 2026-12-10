@@ -158,7 +158,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
       const prepared = await prepareContext({
         ...fixture.input,
         sessionVersion,
-        appendOnlyRuntimeContext: true,
         mcpDiagnostics: [
           {
             serverName: "fixture",
@@ -215,8 +214,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     const prepared = await prepareContext({
       ...fixture.input,
       sessionVersion: 4,
-      appendOnlyRuntimeContext: true,
-      inHistorySystemUpdates: false,
     });
     const fallback = prepared.runtimeContextMessageForCurrentTurn!;
     expect(prepared.isDispatchedCanonicalFallback).toBe(true);
@@ -226,7 +223,7 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     const capture = async (native: boolean, history = source) => {
       const { payload } = await captureAnthropicRequest("provider", {
         model: {
-          id: "claude-opus-5",
+          id: "claude-opus-5-5",
           baseUrl: native ? "https://api.anthropic.com" : "https://proxy.example/v1",
           input: ["text", "image"],
         },
@@ -236,8 +233,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
           messages: convertToLlm(
             normalizeMessagesForLlmBoundary(history, {
               sessionVersion: 4,
-              appendOnlyRuntimeContext: true,
-              inHistorySystemUpdates: native,
               includeTimestamp: false,
             }),
           ),
@@ -254,15 +249,11 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     };
     const native = await capture(true);
     expect(native.at(-1)).toEqual({
-      role: "system",
-      content: [{ type: "text", text: fallback.content }],
-      clear_at: "next_user_message",
-    });
-    const proxy = await capture(false);
-    expect(proxy.at(-1)).toEqual({
       role: "user",
       content: `OpenClaw runtime context:\n${fallback.content}\nEnd OpenClaw runtime context.`,
     });
+    const proxy = await capture(false);
+    expect(proxy).toEqual(native);
     expect(await capture(true)).toEqual(native);
     const replay = await capture(false, [
       ...source,
@@ -340,8 +331,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
       const result = await prepareContext({
         ...fixture.input,
         sessionVersion,
-        appendOnlyRuntimeContext: sessionVersion === 4,
-        inHistorySystemUpdates: sessionVersion === 4,
         isRawModelRun: state === "raw",
       });
 
@@ -356,7 +345,7 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
       if (dispatchedFallback) {
         expect(carrier?.details).toMatchObject({
           kind: "runtime-context",
-          turnScoped: true,
+          turnScoped: false,
           replay: "append",
         });
         expect(carrier?.content.match(/Use the backup provider's visual guidance\./g)).toHaveLength(
@@ -404,7 +393,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     deleteSession("exec-a");
     const nextTurn = await prepareContext({
       ...fixture.input,
-      appendOnlyRuntimeContext: true,
       messages: [...messages, active.runtimeContextMessageForCurrentTurn!],
     });
     expect(nextTurn.runtimeContextMessageForCurrentTurn?.content).not.toContain("exec-a running");
@@ -434,7 +422,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     );
     const empty = await prepareContext({
       ...fixture.input,
-      appendOnlyRuntimeContext: true,
       messages: [...messages, active.runtimeContextMessageForCurrentTurn!],
     });
     expect(empty.systemPromptForHook).toBe(active.systemPromptForHook);
@@ -456,7 +443,7 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
   it("does not replay unchanged state snapshots into the next turn's history", async () => {
     const fixture = createInput();
     fixture.input.capabilityToolNames = new Set(["process", "sessions_spawn", "session_status"]);
-    const first = await prepareContext({ ...fixture.input, appendOnlyRuntimeContext: true });
+    const first = await prepareContext(fixture.input);
     const firstCarrier = first.runtimeContextMessageForCurrentTurn!;
     expect(firstCarrier.content).toContain("## Temporal Context");
     const history = [
@@ -467,7 +454,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     ] as AgentMessage[];
     const second = await prepareContext({
       ...fixture.input,
-      appendOnlyRuntimeContext: true,
       messages: history,
     });
     // Nothing changed since the snapshot already in history, so this turn adds no snapshot bytes.
@@ -480,11 +466,10 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
   it("adds no second snapshot copy when an attempt is retried within one turn", async () => {
     const fixture = createInput();
     fixture.input.capabilityToolNames = new Set(["process", "sessions_spawn"]);
-    const first = await prepareContext({ ...fixture.input, appendOnlyRuntimeContext: true });
+    const first = await prepareContext(fixture.input);
     // The failed attempt persisted its user turn and carrier before the retry prepares again.
     const retry = await prepareContext({
       ...fixture.input,
-      appendOnlyRuntimeContext: true,
       messages: [
         ...messages,
         { role: "user", content: "Visible request", timestamp: 123 } as AgentMessage,
@@ -502,7 +487,6 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     fixture.input.capabilityToolNames = new Set(["process", "sessions_spawn"]);
     const compacted = await prepareContext({
       ...fixture.input,
-      appendOnlyRuntimeContext: true,
       // Compaction summarized the earlier carriers away; the summary may describe stale state.
       messages: [
         { role: "compactionSummary", summary: "exec-a was running", timestamp: 0, tokensBefore: 0 },
@@ -515,37 +499,23 @@ describe("prepareEmbeddedAttemptPromptContext", () => {
     expect(content).toContain("## Temporal Context");
   });
 
-  it.each([
-    { clears: false, resent: false },
-    { clears: true, resent: true },
-  ])(
-    "resends snapshots from turn-scoped updates only when the route clears them: $clears",
-    async ({ clears, resent }) => {
-      const fixture = createInput();
-      fixture.input.capabilityToolNames = new Set(["sessions_spawn"]);
-      const route = {
-        appendOnlyRuntimeContext: true,
-        inHistorySystemUpdates: true,
-        clearsTurnScopedSystemUpdates: clears,
-      };
-      const first = await prepareContext({ ...fixture.input, ...route });
-      const second = await prepareContext({
-        ...fixture.input,
-        ...route,
-        messages: [
-          ...messages,
-          first.runtimeContextMessageForCurrentTurn!,
-          makeAgentAssistantMessage({ content: [{ type: "text", text: "Done." }], timestamp: 200 }),
-          { role: "user", content: "Previous request 2", timestamp: 300 },
-        ] as AgentMessage[],
-      });
-      expect(second.runtimeContextMessageForCurrentTurn?.content ?? "").toEqual(
-        resent
-          ? expect.stringContaining("## Active Subagents")
-          : expect.not.stringContaining("## Active Subagents"),
-      );
-    },
-  );
+  it("does not resend snapshots already present in a retained runtime context", async () => {
+    const fixture = createInput();
+    fixture.input.capabilityToolNames = new Set(["sessions_spawn"]);
+    const first = await prepareContext(fixture.input);
+    const second = await prepareContext({
+      ...fixture.input,
+      messages: [
+        ...messages,
+        first.runtimeContextMessageForCurrentTurn!,
+        makeAgentAssistantMessage({ content: [{ type: "text", text: "Done." }], timestamp: 200 }),
+        { role: "user", content: "Previous request 2", timestamp: 300 },
+      ] as AgentMessage[],
+    });
+    expect(second.runtimeContextMessageForCurrentTurn?.content ?? "").not.toContain(
+      "## Active Subagents",
+    );
+  });
 
   it("quotes producer data in the new-session model prompt while retaining transcript bytes", async () => {
     const fixture = createInput();

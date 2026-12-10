@@ -39,6 +39,7 @@ import { hasComposedVisibleAnswerAfterSettledTools } from "./incomplete-turn-cla
 import { shouldTreatEmptyAssistantReplyAsSilent } from "./incomplete-turn-recovery.js";
 import { isPossiblyDeliveredMessageSend } from "./silent-stop-nudge.js";
 import { readSubscriptionCompletionEvidence } from "./subscription-completion-evidence.js";
+import { shouldDeferHooksForSupersededPreparedRuntime } from "./superseded-runtime-recovery.js";
 import type { EmbeddedRunAttemptResult } from "./types.js";
 
 type EmbeddedAttemptSubscription = ReturnType<typeof subscribeEmbeddedAgentSession>;
@@ -199,11 +200,23 @@ export function completeEmbeddedAttemptResult(
   const { assistantTexts, setTerminalLifecycleMeta } = subscription;
   const evidence = readSubscriptionCompletionEvidence(subscription);
 
+  const deferCompletionHooksForSupersededRuntime = shouldDeferHooksForSupersededPreparedRuntime({
+    attempt,
+    terminal: state.terminal,
+    currentAttemptAssistant: state.currentAttemptAssistant,
+    currentAttemptCompletedAssistant: state.currentAttemptCompletedAssistant,
+    messagesSnapshot: state.messagesSnapshot,
+    subscription,
+    yieldDetected: state.yieldDetected,
+    hasClientToolCalls: clientToolCallSlots.some((slot) => slot.completed && Boolean(slot.params)),
+  });
+
   if (
     !attempt.inputAlreadyDelivered &&
     attempt.operation !== "settled-tool-finalization" &&
     hookRunner?.hasHooks("llm_output") &&
     terminal.promptErrorSource !== "hook:before_agent_run" &&
+    !deferCompletionHooksForSupersededRuntime &&
     // A refresh continues this logical turn; its final attempt reports the output.
     !(state.terminal.kind === "ok" && captureAgentPluginRuntimeRefresh().continuesAfterAttempt())
   ) {
@@ -322,7 +335,17 @@ export function completeEmbeddedAttemptResult(
         !isInsideCode(inlineStart, findCodeRegions(sourceText))
           ? inlineCall[1]
           : undefined);
-      const allowed = name && resolveToolCallName(name, allowedToolNames, undefined, true);
+      const tagged = sourceText.trim();
+      const taggedCall =
+        (tagged.endsWith("</tool_call>") ||
+          !tagged.slice(tagged.lastIndexOf("<tool_call>")).includes("</tool_call>")) &&
+        /^<tool_call>\s*\{\s*"name"\s*:\s*"([^"]+)"\s*,\s*"arguments"\s*:/.exec(tagged);
+      const allowed = resolveToolCallName(
+        name ?? (taggedCall ? taggedCall[1]! : ""),
+        allowedToolNames,
+        undefined,
+        true,
+      );
       if (allowed) {
         textToolCall = { name: allowed };
       }
