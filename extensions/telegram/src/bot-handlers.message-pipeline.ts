@@ -539,7 +539,15 @@ export function createTelegramMessagePipeline({
         const node = message.reply_to_message
           ? await getCachedMessage(message.chat.id, String(message.reply_to_message.message_id))
           : undefined;
-        const media = await hydrateMedia(source, primary.fileRef.file_id, node ?? undefined);
+        // Same scope rule as the reply-chain and external-reply reads above: a replied-to
+        // message keeps its own chat and thread, an external reply takes this turn's chat.
+        const scope = message.reply_to_message
+          ? buildTelegramMediaScope(
+              message.reply_to_message.chat?.id,
+              message.reply_to_message.message_thread_id,
+            )
+          : buildTelegramMediaScope(message.chat?.id, message.message_thread_id);
+        const media = await hydrateMedia(source, primary.fileRef.file_id, scope, node ?? undefined);
         if (media) {
           replyMedia.push(media);
           if (media.fileUniqueId) {
