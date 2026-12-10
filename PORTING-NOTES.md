@@ -6674,3 +6674,176 @@ rh-bot is redeployed to match.
   - The changed test graphs (`run-tsgo-core-test-shards.mjs --changed-paths-json` for the two files) passed all 29.
 - Not run: live proof on a bot (a deferred restart-needing reload that then restarts), and a control on the extensions
   lane. Upstream's real-Gateway proof was on main, not 12.6. Nothing was pushed.
+
+## 12.7: the carry moves to the v2026.12.7 tag (2026-12-10)
+
+Upstream v2026.12.7 (`717efdcffbbe`, tag object `8f1a5e8bf475`, both matching `git ls-remote`) is GitHub's latest
+stable release, published 2026-12-09T23:57:15Z. It descends from v2026.12.6: 209 commits and 1,089 files on top of
+it. Alex, 2026-12-10T12:21:45Z: "Prepare 12.7 carry now ... Merge v2026.12.7 into our 12.6 carry on the M4 with the
+usual census, residue check and tests. No push or deploy." The base is the 12.6 carry `89622d9744af`, which both bots
+run. At 15:01Z the other tags newer than 12.6 were `v2026.12.6-1` (a 12.6 hotfix, below) and `v2026.12.9-beta.1` and
+`beta.2` (betas were not considered).
+
+A first attempt that morning left this worktree with an uncommitted merge of the tag (MERGE_HEAD set, 1,087 staged
+files, 0 unmerged) for about two hours. Its three staged resolutions were saved, the merge was aborted, and the merge
+was redone from `89622d9744af`. The redo's three resolutions are byte-identical to the saved ones.
+
+**Census: what 12.7 already ships.** The carry's 208 non-merge commits committed by Alex (`v2026.12.7..HEAD`) against
+the 209 commits in `v2026.12.6..v2026.12.7`:
+
+- PR numbers in commit messages: none of Alex's 121 upstream PRs (the 12-09 list) is named in 12.7's commits. Of the
+  carry's PR numbers, only #214657 appears as a landing. #213382, #214103 and #214710 appear too, but only because the
+  merge commit's own message names them. Positive control: #217063, named in 12.7's `b351e0c86fe9`, is found.
+- `-x` sources: the carry has 56 distinct pick sources. 43 are ancestors of both tags. `a283b7463977` (#214657, the
+  carry's `7c3fa1dcc785`) is the `-x` source of 12.7's `8fd62e06d8d`. None of the others is an ancestor of 12.7 or a
+  `cherry picked from` source among 12.7's 178. `4237e403797c` (#198452's pick) is still not in this object database.
+  Positive control: a 12.7 `-x` source matches through the same comparison.
+- `git patch-id --stable`: 1 of the 208 matches one of 12.7's 209: `7c3fa1dcc785` equals `8fd62e06d8d`
+  (`adf8fe0619df`). Positive control: 12.7's head commit's recomputed patch-id is found.
+
+So **12.7 ships exactly one carried patch, the #214657 pick**, and it merges as already applied (below).
+
+**The merge** (`55a3ae011f1c`, first parent the 12.6 carry `89622d9744af`, second the tag; merge base v2026.12.6).
+36 files changed on both sides. 3 conflicted, all content, predicted exactly by `git merge-tree`. Each was read in
+diff3 form:
+
+- `docs/gateway/background-process.md`: the fork's first bullet (the #190472 sender tool policy sentences), then
+  12.7's rewritten coalescing bullet and its new 20-turn pause bullet (#214710). The fork had not changed the second
+  bullet, and 12.7 had not changed the first.
+- `src/agents/embedded-agent-runner/run/terminal-resolution.ts`: 12.7 (#213382) passes `attemptReplaySafe` to
+  `completeEmbeddedRun` on the reasoning-only exhaustion path. The fork spreads its subagent exhaustion result
+  (`resolveSubagentReasoningOnlyExhaustion`) over the four fields 12.7 left unchanged. The resolution keeps both:
+  `attemptReplaySafe,` then `...exhaustedTurn,`.
+- `src/infra/state-migrations.audit-skips.test.ts`: both sides append cases at the end (an empty diff3 base). The
+  fork's missing-companion refusal case comes first, then 12.7's two truncated-companion cases (#214103).
+
+`restart.ts` and `restart-suspension.test.ts` now equal the tag's: 12.7's `8fd62e06d8d` is the same `-x` pick of
+`a283b7463977` that the 12.6 carry made, so #214657 merges as already applied.
+
+Checks on the staged merge:
+
+- No conflict markers in the 1,085 staged files.
+- 8 lines appear more often than in either parent, each an exact sum of two independent additions (ours + theirs -
+  base): one `database-worker-inventory.mjs` entry, one failure-reply test call, and 6 in the audit-skips test above.
+- No test title is duplicated beyond either parent (186 titles in the both-sides test files). For trap 5, none of the
+  618 test titles the fork's 215 changed test files add is also added by 12.7 in another file.
+- 12.7 deletes or renames 2 files, neither of them fork-modified.
+- The merge differs from the tag in 635 files, all inside the fork's 637-file delta over 12.6. The other 2 are the
+  #214657 files above.
+
+**Auto-merged files, read for semantic collisions.** The fork's and 12.7's hunks sit within 30 lines of each other in
+13 of the 36 both-sides files: the 3 conflicts, the 2 #214657 files, and 8 auto-merged files. Those 8 were read, plus
+`runtime-context-prompt.ts` and `tool-resolution.ts`:
+
+- `bot-handlers.message-pipeline.ts`: a real break, fixed in `82be01bdbe4d` (below).
+- `plugin-runtime-refresh.ts`: 12.7 (#213770) extracts `buildContinuation`, which both the plugin-refresh path and the
+  new superseded-runtime path use. The fork's `messageSendMayHaveLanded` capture sits inside it, so a send that may
+  have landed carries across both kinds of continuation.
+- `terminal-resolution.ts` (#214660, #213382): a pending child now suppresses missing-answer recovery even after
+  authored silence. The fork's silent-stop nudge keys on undelivered text under `message_tool_only` and is unchanged
+  by this. `resolveSubagentReasoningOnlyExhaustion` recomputes the same six replay-safety conditions that 12.7 now
+  names `attemptReplaySafe`. The two lists are identical today; a follow-up could pass the value in.
+- The runtime-context files (#213523, "make runtime context append-only"). It removes the `appendOnlyRuntimeContext`
+  and `inHistorySystemUpdates` paths. The fork's `carrierText` still feeds the `conversation-data` fragment of
+  non-escaped (transcript v3) turns in `attempt-prompt-build.ts`, and `appendCurrentInboundContext` still appends to it.
+- `bash-tools.exec-run.ts` (#215022), `attempt-result.ts`, `attempt-session-runtime-prepare.ts` and
+  `tool-resolution.ts`: the fork's lines are independent of 12.7's.
+- Exec completions (#214710): every completion now goes through the batch lane, which waits about one second
+  (`session-event-batch.ts`, not fork-modified). `startGroup` uses a lone occurrence's own target, and
+  `combineSessionEventTargetsForHost` copies the first target's retained scope, which includes the fork's #190472
+  `requester`. Its fork check refuses to combine different requesters, so batched completions keep the sender policy.
+
+**After the merge commit:**
+
+- `82be01bdbe4d`, "fix(telegram): give 12.7's buffered reply media the fork's media scope". 12.7's #215108 adds
+  `resolveBufferedReplyMedia`, which calls `hydrateMedia(source, fileId, node)`. The fork's `hydrateMedia` takes the
+  media-store provenance scope as its third parameter. The merged call therefore passed the cached node as the scope:
+  `tsgo:extensions`, `tsgo:extensions:test` and `tsgo:test:root` each reported TS2345 at the merge commit (red-before
+  control). The call now passes the scope that the fork's other two reply reads use: a replied-to message's own chat
+  and thread, or this turn's chat for an external reply.
+
+**Residue.**
+
+- The 12.6 residue table's 63 rows (`c126/residue-classified.md`) were re-checked against 12.7 and this carry, by PR
+  number and sha prefix in 12.7's messages and by per-file `git apply --check` against temporary indexes.
+  - No row changes class.
+  - None of the 8 LOST rows is named in 12.7. The #211443 and #212113 patches forward-apply to 12.7 (8 of 8 and 4 of
+    4 files) and reverse-apply to the carry, so their picks stay. #212410's 12.4-line patch applies to neither tree (it
+    differs from the main pick only in context lines), and its pick `0eecdd8353c1` is in files 12.7 did not touch.
+    `f7a00468618b` forward-applies to 12.7 in 3 of 4 files, and 12.7's `agent-run-user-turn.ts` still has the length
+    check, so the port `251e43ce8035` stays.
+  - The 4 test and tooling rows (#211233, #212205, #157095, #211263) still forward-apply to 12.7, so they stay LOST.
+  - Where 12.7 changed a COVERED row's files, the change is 12.7's own later work, not a loss. Examples: the codex
+    app-server version again, and the Google plan error wording and plan OAuth.
+- `v2026.12.6-1` (`b3799b4e691a`, tagged 2026-12-09 21:23Z) is a 12.6 hotfix that 12.7 does not descend from: 7
+  commits, two of them release bookkeeping.
+  - The five product commits are bundled backports. Every PR they name is in 12.7. #213412 is in 12.7 as `3829e98a345`
+    by subject. #213982 is a main-only feature that 12.6-1 says 12.6 lacks, and 12.7 lacks it too.
+  - Share of their added lines (20+ characters) present in 12.7: 7/7, 1,318/1,330, 164/165, 504/518 and 1,117/1,125.
+  - The absent lines are 12.6-specific adaptations or Android test code. For example, 12.6-1's
+    `prepareCronModelSelectionGuard` is its port of #214049, which 12.7 has natively (`cce6d0eff75`, through
+    `preparePersonalModelSelection` in `cron-input-validation.ts`). So all five are COVERED, and nothing is LOST.
+
+**Parity picks.** #214657 (`7c3fa1dcc785`) is now redundant: 12.7 carries the same source, and the merge holds the
+tag's files. #211443 (`67d8bb38e101`), #212410 (`0eecdd8353c1`), #212113 (`00bc422a75bc`) and the completion-tracking
+port `251e43ce8035` are still needed, since 12.7 lacks each. `agent-run-user-turn.ts` and the Telegram loopback
+approval fix (#210920, `isLoopbackHost` in `approval-handler.runtime.ts`) are byte-identical to the 12.6 carry, and
+12.7 touched neither file.
+
+**Database schema.** `src/state/openclaw-schema-versions.ts` is unchanged between the tags: agent 45, state 42 at
+v2026.12.6, v2026.12.7, the 12.6 carry and this head. Control: the same file changed in 3 commits between 12.4 and
+12.6, when it moved from 43/41. A deploy from the 12.6 carry needs no schema migration, and a rollback to 12.6 needs no
+DB restore for schema reasons.
+
+**Qualification** on the M4 Pro (Node 26.12.1, pnpm 12.15.0, `TMPDIR=/Volumes/m4-store/alex/agent-scratch/t68r`,
+`OPENCLAW_VITEST_RUNTIME=node`), in the branch worktree
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry127`, 15:09-16:15Z. Bare 12.7 ran in a control worktree
+of the tag, `c68acf-t127`, with its own `pnpm install --frozen-lockfile`. The guards that take a base got
+`refs/c68acf/v2026.12.7`, which equals `717efdcffbbe`.
+
+| Check                                                             | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tsgo, five lanes                                                  | `tsgo:core` and `tsgo:core:test` (`CI=1`, 29 shards): 0 errors at the merge commit. `tsgo:extensions`, `tsgo:extensions:test` and `tsgo:test:root`: 1 error each at the merge commit (the TS2345 above), 0 at `82be01bdbe4d`. Positive control: a TS2322 appended to `terminal-resolution.ts` was reported by `tsgo:core`, which read 0 again once the line was removed                                                                                                                                                                            |
+| `pnpm build` at `82be01bdbe4d`                                    | rc 0 in 142 s. `build-info` names version 2026.12.7 and that commit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Fork markers (the deploy kit's list: 45 fixed strings, 2 regexes) | 39 in source (38 fixed, 1 regex), each with the same file count as in the 12.6 carry, and all 39 in the dist's runtime files. The same 5 as at 12.6 are also in bare 12.7's source. Controls: upstream `readChatHistoryAnchorPage` is found in source and dist, and a nonsense string in neither                                                                                                                                                                                                                                                   |
+| `check-changed --base refs/c68acf/v2026.12.7` (635 files)         | 40 lanes: 39 ok, 1 failed, in 493 s, with 0 ENOENT lines. The failure is the dead-export scan: 24 entries, identical by file and name to the 12.6 carry's. The same scan on bare 12.7 reports 0 in all three scans, so these are the carry's own exports, unchanged since 12.1                                                                                                                                                                                                                                                                     |
+| `check:assertion-safety --base 717efdcffbbe`                      | rc 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Tests: 859 files                                                  | The union of four sets. Focused (71): tests of the conflicted files, the fix-up and every both-sides file. Marker (86): tests beside the 75 non-test files holding a fork marker. Related (551): the 12.4/12.6 method, i.e. the fork's 209 changed test files plus siblings of its changed source. Tag (302): the test files 12.7 changed. Ran in 73 shards at 2 projects × 4 workers, 1,755 s. 851 files passed, 4 failed, 4 skipped. 15,193 tests passed, 121 failed, 65 skipped. The tooling shard prints its summary twice; it is counted once |
+| `bash-tools.process.e2e.test.ts` (both-sides; e2e config)         | 9 of 9                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Config validate, copies of both live configs                      | Both valid, 0 issues, with this tree and with the 12.6 carry's CLI (what the bots run). mac-mini: 6 warnings with each CLI; rh-bot: 5 with each. All of them say a configured plugin load path is unavailable; those paths exist only on the bots. The copies were 0600 files on the M4, unchanged by validation, and deleted afterwards                                                                                                                                                                                                           |
+
+The 4 failing test files are all release tooling under `test/scripts`, where the fork has no delta. Each one, run alone,
+fails the same way with the same counts on the carry and on bare 12.7:
+
+- `ci-workflow-planning`: 106 of 773 ("Linux workflow tests require Bash 5+"; the M4 has bash 3.2).
+- `test-install-sh-docker`: 7 of 73 (bash 3.2 cannot parse the script).
+- `ci-published-driver-update-plan`: 5 of 34 (`sha256sum: command not found`).
+- `prepublish-plugin-registry-shell`: 3 of 9 (Bash 5+).
+
+So there are no carry-caused test failures. The fork-area files all passed, including the completion-tracking test's
+three interrupted-child cases (`agent-run-settle-continuation.native`), `approval-handler.runtime`,
+`session-event-handoff`, `session-event-batch`, `state-migrations.audit-skips`, the Telegram `bot.test.ts` (#215108's
+test), `runtime-context-prompt` and `plugin-runtime-refresh`.
+
+**Not done:**
+
+- The full `pnpm test` suite. The PostgreSQL tests skip without a PostgreSQL connection.
+- No live proof on a bot. In particular, nothing exercised a Telegram reply to a buffered message with media, or a
+  batched exec completion's sender policy.
+- Config validation ran on the M4, so the plugin config behind each bot's local plugin load path (mac-mini
+  `brain-first-gate`, rh-bot `camofox-browser`) was preserved uninspected by both CLIs. The deploy kit's on-host
+  validation covers it.
+- No push, no deploy, and nothing touched on mac-mini or rh-bot.
+
+**For Alex before a deploy:**
+
+- The three 12.6 open decisions stand unchanged: #190472's variant, the answer-only pass on length stops, and
+  #170110's log level. 12.7 does not touch any of their files.
+- Two 12.7 behaviour changes the bots will see.
+  - #213523 makes runtime context append-only. Its PR notes that on the first upgraded turn, a direct-Anthropic or
+    native-Responses session loses its cached prompt prefix once. Previously cleared turn-scoped bodies are also sent
+    and counted again, so a session near its compaction trigger can compact earlier.
+  - #214710 makes every exec completion wait about one second before it starts its turn. After 20 completion turns
+    since the last human message, a conversation stops starting them and posts a pause notice.
+- A follow-up, not a blocker: the fork's subagent exhaustion helper repeats the replay-safety list that 12.7 now
+  computes once as `attemptReplaySafe`.
