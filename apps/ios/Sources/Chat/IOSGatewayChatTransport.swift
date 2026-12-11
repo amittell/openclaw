@@ -432,8 +432,20 @@ ChatPRReaderTransport {
     {
         let request = OpenClawChatGatewayRequests.chatMetadata(
             sessionKey: sessionKey,
-            fallbackAgentID: self.globalAgentId)
-        let response = try await gateway.request(request, ifCurrentRoute: route)
+            fallbackAgentID: self.globalAgentId,
+            includeModels: false)
+        let response: Data
+        do {
+            response = try await self.gateway.request(request, ifCurrentRoute: route)
+        } catch let error as GatewayResponseError
+            where error.method == "chat.metadata" && error.code == "INVALID_REQUEST" &&
+            error.message == "invalid chat.metadata params: at root: unexpected property 'includeModels'"
+        {
+            let legacyRequest = OpenClawChatGatewayRequests.chatMetadata(
+                sessionKey: sessionKey,
+                fallbackAgentID: self.globalAgentId)
+            response = try await self.gateway.request(legacyRequest, ifCurrentRoute: route)
+        }
         return try JSONDecoder().decode(OpenClawChatMetadataCapabilities.self, from: response).swarmEnabled
     }
 
@@ -750,9 +762,9 @@ ChatPRReaderTransport {
         let response = try await GatewayPayloadDecoding.decode(ArtifactsDownloadResult.self, from: bytes)
         guard response.artifact.id == artifactId,
               await self.gateway.currentRoute() == route else { throw CancellationError() }
-        let data = try await mediaArtifactLoader.tileThumbnail(from: response, expectedGatewayID: gatewayID)
+        let media = try await mediaArtifactLoader.tileThumbnail(from: response, expectedGatewayID: gatewayID)
         guard await self.gateway.currentRoute() == route else { throw CancellationError() }
-        return OpenClawChatMediaData(data: data, mimeType: "image/webp")
+        return media
     }
 
     func loadMediaArtifact(

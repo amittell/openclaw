@@ -11,6 +11,7 @@ import {
   composeSessionSourceAssertion,
 } from "../config/sessions/session-source-authority.js";
 import { isHostPluginApprovalMethod } from "../infra/approval-gateway-runtime-methods.js";
+import { materializeErrorStack } from "../infra/error-graph-internal.js";
 import { getActivePluginRegistry } from "../plugins/runtime.js";
 import {
   getCanonicalGatewayContextResolver,
@@ -105,6 +106,7 @@ export async function withOperatorToolGatewayAuthority<T>(
     );
   } finally {
     lifetime.abort(new Error("operator tool invocation authority expired"));
+    materializeErrorStack(lifetime.signal.reason);
     captured?.release();
   }
 }
@@ -122,6 +124,7 @@ export function captureOperatorToolGatewayContinuationContextInternal(
       ? {
           agentId: caller.agentId,
           sessionKey: caller.sessionKey,
+          cwd: caller.sessionEventCwd,
           origin: resolveGatewayToolOperatorSelection({ requireRequesterOrigin: true })
             .requesterOrigin,
         }
@@ -189,6 +192,7 @@ export function captureOperatorToolGatewayContinuationContextInternal(
           return;
         }
         lifetime.abort(new Error("Gateway continuation ended. Start a new request."));
+        materializeErrorStack(lifetime.signal.reason);
         for (const signal of signals) {
           signal.removeEventListener("abort", release);
         }
@@ -221,6 +225,7 @@ export function captureOperatorToolGatewayContinuationContextInternal(
         operatorAuthority: captured?.authority,
         scopes: resolved.client.connect.scopes,
         requesterOrigin: requester?.origin,
+        ...(requester?.cwd ? { requesterCwd: requester.cwd } : {}),
         signal: lifetime.signal,
         release,
         run: runInScope,
