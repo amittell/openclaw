@@ -6847,3 +6847,154 @@ test), `runtime-context-prompt` and `plugin-runtime-refresh`.
     since the last human message, a conversation stops starting them and posts a pause notice.
 - A follow-up, not a blocker: the fork's subagent exhaustion helper repeats the replay-safety list that 12.7 now
   computes once as `attemptReplaySafe`.
+
+## 12.8: the carry moves to the v2026.12.8 tag (2026-12-11)
+
+Upstream v2026.12.8 (`d62c5728597f`, tag object `8929f82b5bc6`, both matching `git ls-remote`) is GitHub's latest
+stable release, published 2026-12-10T21:49:18Z. It descends from v2026.12.7: 149 commits and 759 files on top of it.
+Alex, 2026-12-11T16:08:22Z: "Prepare the 12.8 carry ... merge v2026.12.8 into our 12.7 carry on the M4, qualify it
+(fork markers, residue, build, tests, both configs, DB schema), push, then ask you before deploying." The base is the
+12.7 carry `bf97c985543a`, which both bots run.
+
+`v2026.12.9` (`1ffc7c24dd1d`, tag object `a7cfd28082cf`) was tagged 2026-12-11T09:53Z and had no GitHub release at
+16:12Z. It is a new release line, not a patch on this one: v2026.12.8 is not its ancestor, and 12.9 has 2,752 commits
+that 12.8 lacks. Betas were not considered.
+
+**Census: what 12.8 already ships.** The carry's 210 non-merge commits committed by Alex (`v2026.12.8..bf97c985543a`)
+against the 149 commits in `v2026.12.7..v2026.12.8`:
+
+- PR numbers in commit messages: none of Alex's 123 upstream PRs (the 12-11 list: 28 merged, 18 open, 77 closed) is
+  named in 12.8's commits, and neither is any of the 197 PR numbers in the carry's own messages. Positive control:
+  #217023, named in 12.8's `e0d4be2b3d0a`, is found.
+- `-x` sources: the carry has 56 distinct pick sources. 43 are ancestors of both tags. None of the others is an
+  ancestor of 12.8 or a `cherry picked from` source among 12.8's 118. `4237e403797c` (#198452's pick) is still not in
+  this object database. Positive control: a 12.8 `-x` source matches through the same comparison.
+- `git patch-id --stable`: 0 of the 210 match one of 12.8's 149. Positive control: 12.8's head commit's recomputed
+  patch-id is found.
+
+So **12.8 ships none of the carried patches**, and no upstream PR of Alex's landed in it.
+
+**The merge** (`d33a200caffa`, first parent the 12.7 carry `bf97c985543a`, second the tag; merge base v2026.12.7).
+It was run as `git merge --no-ff --no-commit` so the staged result could be scanned and `node_modules` installed before
+the commit hook ran, then committed with the same message. 12 files changed on both sides, and none conflicted. The
+staged tree equals the one `git merge-tree --write-tree` predicted (`49e0ab4c2bcf`), and the pre-commit hook's oxfmt
+pass (379 files) left it unchanged.
+
+Checks on the staged merge:
+
+- No conflict markers in the 759 staged files.
+- No line appears more often than in either parent, and no test title is duplicated beyond either parent. For trap 5,
+  none of the 618 test titles the fork's 215 changed test files add is also added by 12.8 in another file (12.8
+  changes 143 test files and adds 114 titles).
+- 12.8 deletes or renames no file, so no fork-modified file was deleted under the merge.
+- No line the fork removed was also changed by 12.8 (0 of the 12 both-sides files).
+- The merge differs from the tag in 635 files, which is exactly the fork's 635-file delta over 12.7, and
+  `git diff --shortstat` against the tag (+40,437 / -2,229) equals the carry's against 12.7.
+
+**Both-sides files, read for semantic collisions.** The nearest fork and 12.8 hunks are 13 to 1,374 lines apart:
+
+- `src/auto-reply/reply/session-event-target.ts`: 12.8 (#216491) expands `group:` entries when it intersects
+  completion tool allowlists, so a Claude CLI agent woken by a finished command keeps its tools. The fork's #190472
+  requester retention and the different-requester refusal in `combineSessionEventTargetsForHost` are separate
+  functions.
+- `src/gateway/agent-turn/agent-run-execution-phase.ts`: 12.8 (#216851) passes a settle batch's requester cwd; the
+  fork's completed-turn marker call sits after the run, unchanged.
+- `src/agents/tools/sessions-history-tool.ts`: 12.8 (#213011) moves `SESSIONS_HISTORY_MAX_BYTES` into
+  `sessions-history-limits.ts`. The fork's `compactionId` span read and its `shadowedCount`/`returnedCount` are
+  unchanged.
+- `src/agents/embedded-agent-runner/run/attempt.ts`: 12.8 (#216731) waits for in-flight exec before a one-shot run's
+  completion cleanup; the fork's `messageToolCallable` result field is independent.
+- `docs/gateway/background-process.md` and `docs/tools/subagents/announce.md`: each side edits a different paragraph.
+- `sqlite-database-admission-descriptor.ts`, `config/knip.config.ts`, `scripts/pr-lib/wrapper-components.txt`,
+  `test/scripts/lint-suppressions.test.ts` and the two vitest path lists: separate entries.
+
+12.8 touches no other fork-modified file. No fix-up commit was needed: every tsgo lane reports 0 errors at the merge
+(below), so no 12.8 API change reaches the fork's callers at the type level.
+
+**Residue.**
+
+- The 12.6 residue table's 63 rows (`c126/residue-classified.md`) were re-checked against 12.8 and this merge, by PR
+  number and sha prefix in 12.8's messages and by per-file `git apply --check` against temporary indexes of 12.7, 12.8
+  and the merge (`c128/residue128.txt`, session scratch).
+  - No row changes class, and no row is named in 12.8.
+  - The 8 LOST rows read as at 12.7. The #211443 and #212113 patches still forward-apply to 12.8 (8 of 8 and 4 of 4
+    files) and reverse-apply to the merge, so their picks stay. 12.8 touched none of the LOST rows' files.
+  - 12.8 touched files of 8 COVERED rows, each 12.8's own later work, not a loss. For example `doctor-maintenance.ts`
+    (#215340) still passes `params.legacyPostCore` (`fd7519709536`'s fix), and the codex `package.json` and i18n
+    catalogs moved again.
+- Parity picks: #211443 (`67d8bb38e101`), #212410 (`0eecdd8353c1`), #212113 (`00bc422a75bc`) and the
+  completion-tracking port `251e43ce8035` are still needed; 12.8 touched none of their files.
+- `src/gateway/agent-turn/agent-run-user-turn.ts` (the port's `isSubagentAnnounceCompletionHandoff`) and
+  `extensions/telegram/src/approval-handler.runtime.ts` (the #210920 loopback fix, `isLoopbackHost`) are byte-identical
+  to the 12.7 carry, and 12.8 changed neither file.
+
+**Database schema.** `src/state/openclaw-schema-versions.ts` is the same blob (`85c3aec5c8df`) at v2026.12.7,
+v2026.12.8, the 12.7 carry and this head: agent 45, state 42. Control: the same file changed in 3 commits between 12.4
+and 12.6. 12.8 (#216654) makes SQLite admission refuse a database with a newer schema before it reads the catalog; with
+no version change, a deploy needs no schema migration and a rollback to the 12.7 carry needs no DB restore for schema
+reasons.
+
+**Qualification** on the M4 Pro (Node 26.12.1, pnpm 12.15.0, `TMPDIR=/Volumes/m4-store/alex/agent-scratch/t68r`,
+`OPENCLAW_VITEST_RUNTIME=node`), in the branch worktree
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry128`, 16:14-17:3xZ, at load averages of 25 to 48 from
+other work on the host. Bare 12.8 ran in a control worktree of the tag, `c68acf-t128`, with its own
+`pnpm install --frozen-lockfile`. The guards that take a base got `refs/c68acf/v2026.12.8`, which equals
+`d62c5728597f`. Everything ran at the merge commit `d33a200caffa`.
+
+| Check                                                             | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| tsgo, eight lanes                                                 | `tsgo:core`, `tsgo:extensions`, `tsgo:extensions:test`, `tsgo:test:root`, `tsgo:core:test` (`CI=1`), `tsgo:ui`, `tsgo:scripts` and `tsgo:extensions:all`: 0 errors each. The worktree was new, so the first run had no build-info cache. Positive control: a TS2322 appended to `session-event-target.ts` was reported by `tsgo:core`, which read 0 again once the line was removed                                                                                                                    |
+| `pnpm build`                                                      | rc 0 in 217 s. `build-info` names version 2026.12.8 and the merge commit                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Fork markers (the deploy kit's list: 45 fixed strings, 2 regexes) | 39 in source (38 fixed, 1 regex), each with the same file count as in the 12.7 carry, and all 39 in the dist's runtime files. The same 5 as at 12.7 are also in bare 12.8's source. Controls: upstream `readChatHistoryAnchorPage` is found in source and dist, and a nonsense string in neither                                                                                                                                                                                                       |
+| `check:changed --base refs/c68acf/v2026.12.8` (635 files)         | 24 lanes: 23 ok, 1 failed, in 458 s, with 0 ENOENT lines. The failure is the dead-export scan: 22 distinct entries, identical to the 12.7 qualification's, all in files the fork modified. So these are the carry's own exports, as at 12.7                                                                                                                                                                                                                                                            |
+| `check:assertion-safety --base d62c5728597f`                      | rc 0 (2,325 files)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Tests: 705 files                                                  | The union of four sets, by the 12.7 method. Focused (32): tests of the 12 both-sides files. Marker (86): tests beside the 75 non-test files holding a fork marker. Related (551): the fork's 209 changed test files plus siblings of its changed source. Tag (131): the test files 12.8 changed. Ran in 64 shards at 2 projects × 4 workers, 3,132 s. 700 files passed, 1 failed, 4 skipped. 11,403 tests passed, 5 failed, 36 skipped. The tooling shard prints its summary twice; it is counted once |
+| Importers of the both-sides modules                               | 26 more test files that import `session-event-target`, `session-event-batch`, `agent-run-execution-phase` or `sessions-history-tool` and were not in the 705 (for example `owed-exec-requester`, `session-event-batch`, `mcp-http.exec-completion`, `server.native-completion-authority`): 26 passed, 411 tests, 157 s                                                                                                                                                                                 |
+| e2e config                                                        | `bash-tools.process.e2e` 9 of 9; `embedded-agent-runner.transport-refresh.e2e` (12.8 changed it) 10 of 10                                                                                                                                                                                                                                                                                                                                                                                              |
+| Config validate, copies of both live configs                      | Both valid, 0 issues, with this tree and with the 12.7 carry's CLI (what the bots run). mac-mini: 6 warnings with each CLI; rh-bot: 5 with each. All of them say a configured plugin load path is unavailable; those paths exist only on the bots. The copies were 0600 files on the M4, unchanged by validation, and deleted afterwards                                                                                                                                                               |
+
+The one failing test file is release tooling under `test/scripts`, where the fork has no delta:
+`install-smoke-resident-update` (12.8's `df6fd256bfb` changed it) fails 5 of 5 with `bash: -c: line 392: unexpected EOF
+while looking for matching`, because the M4's bash is 3.2. Run alone, it fails the same way with the same count on the
+carry and on bare 12.8. So there are no carry-caused test failures.
+
+**12.8 behaviour the bots will see** (CHANGELOG/2026.12.8.md and the commits):
+
+- Telegram: 12.8 changes no Telegram plugin code (only its `package.json` version).
+- Automations: #217047 withholds a stale main-session announcement from an `agentTurn` job (`session-event-delivery.ts`
+  now checks `resolveStaleCronDeliveryError`). #215776 keeps silent jobs from posting a collected child's answer.
+  #214425 stops retrying dismissals for deleted automations. #217158 keeps shell alias failures and recovered results.
+- Exec and background commands: #216731 lets a one-shot run finish in-flight exec before cleanup, #216614 makes
+  `sessions_yield` return an already-exited command's result, and #216582 stops abort reasons pinning finished runs.
+- Approvals: #215666 enforces migrated legacy default-agent approval fields, and #214746 uses the selected profile for
+  exec approval checks and sockets. Creating a device setup code now needs Gateway administrator access (#215520).
+- Subagents: #216128 (complete answers from large batches), #216138 (no false delivery notice for a successful child
+  without a result), #216583 and #216851.
+- Memory: #217008 keeps `memory_search` debug data out of the model's text.
+- Models: #216442 (Ollama setup checks its configured server), #212340 (Gemini open-record tool arguments), #216556
+  and #217024 (image and video model setup).
+- Gateway and storage: #217205 and #216668 keep cold session reads and large session discovery off the request path,
+  #216654 refuses a newer-schema database before reading its catalog, and #216362 stops copying a streaming reply for
+  every delta.
+- Update and Doctor: #215340, #215650 and #216504 let interrupted shell and Git upgrades resume through Doctor and
+  Gateway startup. #215597's heartbeat change is in `scripts/install.sh`, which the deploy kits do not run.
+
+**Not done:**
+
+- The full `pnpm test` suite. The PostgreSQL tests skip without a PostgreSQL connection.
+- No live proof on a bot.
+- Config validation ran on the M4, so the plugin config behind each bot's local plugin load path (mac-mini
+  `brain-first-gate`, rh-bot `camofox-browser`) was preserved uninspected by both CLIs. The deploy kit's on-host
+  validation covers it.
+- No deploy, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy:**
+
+- Whether to deploy 12.8 or wait for 12.9. 12.8 is the latest GitHub release; `v2026.12.9` is tagged but not
+  released, and it is a new release line that would need its own carry.
+- The three 12.6 open decisions stand unchanged: #190472's variant, the answer-only pass on length stops, and
+  #170110's log level. 12.8 touches no file of the last two. Of the #190472 variant's 18 files it touches three, all
+  read above: `session-event-target.ts` (#216491 expands `group:` entries in the completion allowlist intersection,
+  which the fork's sender policy feeds), `background-process.md` and a vitest path list.
+- The 12.7 deploy notes apply: mac-mini's Doctor ran 1,244 s and wrote an ~8.2 GB capture to
+  `~/.openclaw.update-captures`, so its kit's space gate must budget for that again.
