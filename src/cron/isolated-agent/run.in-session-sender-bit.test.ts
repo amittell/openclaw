@@ -428,22 +428,49 @@ const NON_OWNER_SURFACE = {
   },
 };
 
+// Fork rule (sessions-owner-assignment.ts, 2026-10-12): a non-owner may assign an owner only
+// within its session tree, never to any visible session as upstream #154239 allows. From the
+// in-session session:<key> run and the child run, OTHER_KEY is outside that tree. The tree check's
+// lineage read (sessions.describe) needs operator authority these scheduled runs do not carry, so
+// the check fails closed and reports the lookup failure rather than its tree verdict.
+const FORK_TREE_REFUSAL = {
+  result: "refused",
+  by: "rpc",
+  error:
+    "ToolAuthorizationError: Session status denied because spawned-session ownership lookup failed; ask the operator to inspect OpenClaw logs.",
+  rpc: "sessions.describe",
+} as const;
+
 it.each([
   // The context leaves in-session runs to the session turn's own command-owner check
   // (execution-context-registry.ts:190), which decides false for a scheduled session event.
-  { name: "in-session main", target: "main", contextSenderBit: "null" },
-  { name: "in-session session:<key>", target: `session:${SESSION}`, contextSenderBit: "null" },
+  { name: "in-session main", target: "main", contextSenderBit: "null", assigned: true },
+  {
+    name: "in-session session:<key>",
+    target: `session:${SESSION}`,
+    contextSenderBit: "null",
+    assigned: false,
+  },
   // Control: a child run takes false from its context.
-  { name: "child control", target: "isolated", contextSenderBit: '{"senderIsOwner":false}' },
+  {
+    name: "child control",
+    target: "isolated",
+    contextSenderBit: '{"senderIsOwner":false}',
+    assigned: false,
+  },
 ] as const)(
   "a non-owner requester's $name run reaches the tool factory as a non-owner",
-  async ({ target, contextSenderBit }) => {
+  async ({ target, contextSenderBit, assigned }) => {
     const { observed } = await runScheduled(target);
     expect(observed).toEqual({
       contextSenderBit,
       // A parent-linked requester whose role is not owner gets only its own automation.
       automationsScope: "self",
       ...NON_OWNER_SURFACE,
+      actions: {
+        ...NON_OWNER_SURFACE.actions,
+        ...(assigned ? {} : { assign_owner: FORK_TREE_REFUSAL }),
+      },
     });
     expect(
       rpcCalls.filter(
@@ -454,10 +481,16 @@ it.each([
           call.method === "sessions.delete",
       ),
     ).toEqual([]);
-    expect(loadSessionEntry({ agentId: "main", sessionKey: OTHER_KEY })).toMatchObject({
-      sessionId: OTHER_ID,
-      owner: { actor: { type: "human", id: member().id }, assignedBy: { type: "agent" } },
-    });
+    const other = loadSessionEntry({ agentId: "main", sessionKey: OTHER_KEY });
+    if (assigned) {
+      expect(other).toMatchObject({
+        sessionId: OTHER_ID,
+        owner: { actor: { type: "human", id: member().id }, assignedBy: { type: "agent" } },
+      });
+    } else {
+      expect(other).toMatchObject({ sessionId: OTHER_ID });
+      expect(other?.owner).toBeUndefined();
+    }
   },
 );
 
