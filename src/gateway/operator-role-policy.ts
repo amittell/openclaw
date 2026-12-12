@@ -350,7 +350,7 @@ export function resolveOperatorRolePolicy(
     }
   }
   if (actor?.kind === "system") {
-    return undefined;
+    return client?.internal?.scheduledRequesterCeiling?.role;
   }
   if (actor?.kind === "operator" && authority) {
     assertAdmittedRunOperatorAuthority(authority);
@@ -601,7 +601,9 @@ export function assertOperatorCloudProfileDispatchAllowed(params: {
   throw new SessionMutationAuthorizationChangedError(
     errorShape(
       ErrorCodes.FORBIDDEN,
-      "Your operator role cannot dispatch to this cloud profile; choose your own session and an allowed profile, or ask a gateway administrator to update your role.",
+      !role || role.scopes.includes(ADMIN_SCOPE)
+        ? "This dispatch requires admin access (operator.admin). For CLI calls, pass --admin to request it."
+        : "Your operator role cannot dispatch to this cloud profile; choose your own session and an allowed profile, or ask a gateway administrator to update your role.",
     ),
   );
 }

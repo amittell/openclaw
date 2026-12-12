@@ -231,7 +231,7 @@ function decodeQuotedRemoteFileName(value: string): string {
   return value.replace(/\\"/gu, '"');
 }
 
-function parseContentDispositionFileName(header?: string | null): string | undefined {
+export function parseContentDispositionFileName(header?: string | null): string | undefined {
   if (!header) {
     return undefined;
   }
@@ -305,6 +305,7 @@ async function fetchGuardedMediaResponse(
             ? withTrustedExplicitProxyGuardedFetchMode
             : withStrictGuardedFetchMode)({
             url,
+            outboundHttpFamily: "media",
             fetchImpl,
             ...(beforeRequest ? { beforeRequest } : {}),
             init: requestInit,

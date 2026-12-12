@@ -79,12 +79,14 @@ export function createSessionEventReplyDelivery(params: {
     deliveryAttempted: false,
     deliveryAmbiguous: false,
     get channelRoute() {
-      if (params.options.deliver === false || params.target()?.deliver === false) {
-        return undefined;
-      }
-      const route = params.route();
-      // Internal/WebChat transcript results are not evidence of a transport send.
-      return route?.channel && route.channel !== INTERNAL_MESSAGE_CHANNEL ? route : undefined;
+      const target = params.target();
+      const route = params.route() ?? target?.deliveryContext;
+      return params.options.deliver === false ||
+        target?.deliver === false ||
+        !route?.channel ||
+        route.channel === INTERNAL_MESSAGE_CHANNEL
+        ? undefined
+        : route;
     },
     async deliver(payload, kind) {
       await params.prepareCurrent();
@@ -107,6 +109,7 @@ export function createSessionEventReplyDelivery(params: {
         const stale = resolveStaleCronDeliveryError({
           job,
           runStartedAt,
+          cfgWithAgentDefaults: getSessionEventRuntimeConfig(),
         });
         if (stale) {
           state.deliveryError = stale;

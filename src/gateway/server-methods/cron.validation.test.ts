@@ -1,7 +1,6 @@
 import { performance } from "node:perf_hooks";
 // Cron validation tests cover channel target validation against plugin
 // prefixes/aliases and runtime config for cron delivery destinations.
-import "./cron.validation.mocks.test-support.js";
 import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "../../../test/helpers/promise.js";
@@ -85,14 +84,72 @@ import type { GatewayClient } from "./types.js";
 const cronLogger = createNoopLogger();
 const { makeStorePath } = createCronStoreHarness({ prefix: "cron-gateway-validation-" });
 
-import { cronHandlers } from "./cron.js";
-const {
-  cronRunDetailsOverride,
-  cronRunRecordsOverride,
-  getRuntimeConfig,
-  resetCronValidationMocks,
+const getRuntimeConfig = vi.hoisted(() =>
+  vi.fn<() => OpenClawConfig>(() => ({}) as OpenClawConfig),
+);
+const cronRunRecordsOverride = vi.hoisted(() =>
+  vi.fn<
+    (
+      ...args: Parameters<
+        typeof import("../../cron/store/read-only.js").readCronRunHistoryCandidates
+      >
+    ) => Promise<CronRunRecord[]> | undefined
+  >(),
+);
+const cronRunDetailsOverride = vi.hoisted(() =>
+  vi.fn<() => Promise<CronRunRecord[]> | undefined>(),
+);
+const resolveCronDeliveryPreview = vi.hoisted(() =>
+  vi.fn(async () => ({ label: "not requested", detail: "not requested" })),
+);
+const resolveCronDeliveryPreviews = vi.hoisted(() =>
+  vi.fn(async ({ jobs }: { jobs: Array<{ id: string }> }) =>
+    Object.fromEntries(
+      jobs.map((job) => [job.id, { label: "not requested", detail: "not requested" }]),
+    ),
+  ),
+);
+
+vi.mock("../../cron/store/read-only.js", async () => {
+  const actual = await vi.importActual<typeof import("../../cron/store/read-only.js")>(
+    "../../cron/store/read-only.js",
+  );
+  return {
+    ...actual,
+    readCronRunHistoryCandidates: async (
+      ...args: Parameters<typeof actual.readCronRunHistoryCandidates>
+    ) => {
+      const records = cronRunRecordsOverride(...args);
+      return records ? { records: await records } : actual.readCronRunHistoryCandidates(...args);
+    },
+    readCronRunHistoryRecords: async (
+      ...args: Parameters<typeof actual.readCronRunHistoryRecords>
+    ) => {
+      const records = cronRunDetailsOverride() ?? cronRunRecordsOverride(args[0]);
+      return records
+        ? (await records).filter((record) => args[1].includes(record.id))
+        : actual.readCronRunHistoryRecords(...args);
+    },
+  };
+});
+
+vi.mock("../../config/config.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("../../config/config.js")>("../../config/config.js");
+  return {
+    ...actual,
+    getRuntimeConfig,
+  };
+});
+
+// mock-isolation: Validation fixtures do not read live session delivery metadata.
+vi.mock("../../cron/delivery-preview.js", () => ({
+  resolveCronDeliveryFailurePreview: async () => undefined,
   resolveCronDeliveryPreview,
-} = await import("./cron.validation.mocks.test-support.js");
+  resolveCronDeliveryPreviews,
+}));
+
+import { cronHandlers } from "./cron.js";
 
 function createCronContext(currentJobs?: CronJob | CronJob[]) {
   return createCronTestContext(currentJobs, getRuntimeConfig);
@@ -322,7 +379,22 @@ describe("cron method validation", () => {
     },
   );
   beforeEach(() => {
-    resetCronValidationMocks();
+    getRuntimeConfig.mockReset().mockReturnValue({} as OpenClawConfig);
+    cronRunRecordsOverride.mockReset();
+    cronRunDetailsOverride.mockReset();
+    resolveCronDeliveryPreview
+      .mockReset()
+      .mockResolvedValue({ label: "not requested", detail: "not requested" });
+    resolveCronDeliveryPreviews
+      .mockReset()
+      .mockImplementation(async ({ jobs }: { jobs: Array<{ id: string }> }) =>
+        Object.fromEntries(
+          jobs.map((job) => [job.id, { label: "not requested", detail: "not requested" }]),
+        ),
+      );
+    loadGatewaySessionEntry
+      .mockReset()
+      .mockImplementation((sessionKey: string) => ({ canonicalKey: sessionKey, entry: undefined }));
     setCronValidationTestRegistry();
   });
 
@@ -1715,7 +1787,7 @@ describe("cron method validation", () => {
         { kind: "agentTurn", message: "new", toolsAllow: [] },
       ]) {
         await expect(edit({ enabled: true, payload })).rejects.toThrow(
-          "only a Gateway owner or an operator can change its prompt or tools",
+          "open it on the Automations page and choose Edit",
         );
       }
       expect((await loadCronStore(storePath)).jobs[0]).toEqual(seeded);
@@ -2064,65 +2136,37 @@ describe("cron method validation", () => {
     );
     expect(accepted.context.cron.update).toHaveBeenCalled();
     expectCronSuccess(accepted.respond);
-
-    // Control: an embedded-runtime reference still needs its stored account.
-    const refused = await invokeCronUpdate(
-      { id: "cron-1", patch: cliModelPatch(`${embeddedModelRef}@missing-profile`) },
-      createCronJob(),
-    );
-    expect(refused.context.cron.update).not.toHaveBeenCalled();
-    expectResponseError(refused.respond, {
-      code: "INVALID_REQUEST",
-      messageIncludes: "is unavailable",
-    });
   });
 
-  it("keeps explicit native-account validation when automatic routing defaults to CLI", async () => {
-    const cfg = cliBackedModelConfig("auto");
-    cfg.auth = {
-      order: { anthropic: ["anthropic:cli"] },
-      profiles: {
-        "anthropic:cli": { provider: "claude-cli", mode: "oauth" },
-        "anthropic:missing-api": { provider: "anthropic", mode: "api_key" },
-      },
-    };
-    setRuntimeConfig(cfg);
-
-    const refused = await invokeCronUpdate(
-      { id: "cron-1", patch: cliModelPatch(`${cliBackedModelRef}@anthropic:missing-api`) },
-      createCronJob(),
-    );
-    expect(refused.context.committedUpdates).toEqual([]);
-    expectResponseError(refused.respond, {
-      code: "INVALID_REQUEST",
-      messageIncludes: "is unavailable",
-    });
-  });
-
-  // A bound job keeps its rejection: the store would otherwise clone its recorded
-  // account onto the CLI route while the same patch replaces the model.
-  it("keeps the stored account rejection when a bound job moves to a CLI-backed model", async () => {
-    setRuntimeConfig(cliBackedModelConfig());
-
-    const bound = await invokeCronUpdate(
-      { id: "cron-1", patch: cliModelPatch(`${cliBackedModelRef}@selected-profile`) },
-      Object.assign(createCronJob(), {
-        inferenceBinding: {
-          version: 1 as const,
-          provider: "anthropic",
-          profileId: "anthropic:stored-account",
-          authorizationId: "9f2b1c0d4e5a67890123456789abcdef0123456789abcdef0123456789abcdef",
-          authRequirement: "api-key" as const,
-          source: "user" as const,
-        },
-      }),
-    );
-    expect(bound.context.cron.update).not.toHaveBeenCalled();
-    expectResponseError(bound.respond, {
-      code: "INVALID_REQUEST",
-      messageIncludes: "is unavailable",
-    });
-  });
+  it.each([false, true])(
+    "keeps a model-only reminder account edit as a system event (pinned: %s)",
+    async (pinned) => {
+      const model = `anthropic/claude-opus-4-6${pinned ? "@selected-profile" : ""}`;
+      const { context, respond } = await invokeCronUpdate(
+        { id: "cron-1", patch: { payload: { kind: "agentTurn", model } } },
+        createCronJob({
+          sessionTarget: "main",
+          payload: { kind: "systemEvent", text: "remind me" },
+        }),
+      );
+      if (pinned) {
+        expect(context.cron.update).not.toHaveBeenCalled();
+        expectResponseError(respond, {
+          code: "INVALID_REQUEST",
+          messageIncludes: "A system event uses its main session’s model and account.",
+        });
+      } else {
+        expectCronSuccess(respond);
+        // The reminder keeps its definition; only an older recorded account is removed.
+        expect(context.cron.updateWithPrecondition).toHaveBeenCalledWith(
+          "cron-1",
+          {},
+          expect.any(Function),
+          expect.objectContaining({ inferenceBinding: null }),
+        );
+      }
+    },
+  );
 
   it("accepts provider-prefixed announce targets when delivery.channel uses a channel alias", async () => {
     setRuntimeConfig(msteamsConfig());

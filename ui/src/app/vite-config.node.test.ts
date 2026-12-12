@@ -396,16 +396,16 @@ it("omits sidecars below 24 KiB for deferred scripts but keeps them for startup 
   }
 });
 
-it("precompresses Wasm starting at 16 KiB only when the encoding saves bytes", async () => {
-  await expectEncodings("assets/small.wasm", "x".repeat(16 * 1024 - 1));
+it("precompresses Wasm starting at 18 KiB only when the encoding saves bytes", async () => {
+  await expectEncodings("assets/small.wasm", "x".repeat(18 * 1024 - 1));
   const incompressible = Buffer.concat(
-    Array.from({ length: 512 }, (_, index) => createHash("sha256").update(String(index)).digest()),
+    Array.from({ length: 576 }, (_, index) => createHash("sha256").update(String(index)).digest()),
   );
   await expectEncodings("assets/random.wasm", incompressible);
-  // These tails produce an exactly 16 KiB Brotli or gzip output, respectively.
-  incompressible.fill(0, 16 * 1024 - 19);
+  // These tails produce an exactly 18 KiB Brotli or gzip output, respectively.
+  incompressible.fill(0, incompressible.length - 17);
   await expectEncodings("assets/equal-br.wasm", incompressible);
-  incompressible.fill(0, 16 * 1024 - 62);
+  incompressible.fill(0, incompressible.length - 59);
   await expectEncodings("assets/equal-gzip.wasm", incompressible, ["br"]);
 });
 

@@ -19,9 +19,8 @@ import { commandReply, defineAuthorizedTextCommand } from "./command-gates.js";
 import type { CommandHandler } from "./commands-types.js";
 import { resolveCurrentTurnImages } from "./current-turn-images.js";
 import { resolveInboundConversationToolPolicy } from "./reply-tool-authority-inbound.js";
-import { resolveRuntimePolicySessionKey } from "./runtime-policy-session-key.js";
 
-const BTW_USAGE = "Usage: /btw [side question]";
+const BTW_USAGE = "Type your side question after /btw.";
 
 const log = createSubsystemLogger("auto-reply/commands-btw");
 
@@ -36,7 +35,7 @@ export const handleBtwCommand: CommandHandler = defineAuthorizedTextCommand(
     const targetSessionEntry = params.sessionStore?.[params.sessionKey] ?? params.sessionEntry;
 
     if (!targetSessionEntry?.sessionId) {
-      return commandReply("⚠️ /btw requires an active session with existing context.");
+      return commandReply("There’s no active session for this side question.");
     }
 
     const sessionAgentId = params.agentId;
@@ -59,7 +58,7 @@ export const handleBtwCommand: CommandHandler = defineAuthorizedTextCommand(
       )
     ) {
       return rejectQuestion(
-        "⚠️ /btw cannot enforce this conversation's tool policy. Ask in the main conversation or switch this session to the embedded runtime.",
+        "Side questions can’t follow this chat’s tool restrictions. Ask your question in the chat without /btw.",
       );
     }
 
@@ -122,12 +121,7 @@ export const handleBtwCommand: CommandHandler = defineAuthorizedTextCommand(
           sessionStore: params.sessionStore,
           sessionKey: params.sessionKey,
           allowGatewaySubagentBinding: true,
-          sandboxSessionKey: resolveRuntimePolicySessionKey({
-            agentId: sessionAgentId,
-            cfg: params.cfg,
-            ctx: params.ctx,
-            sessionKey: params.sessionKey,
-          }),
+          sandboxSessionKey: params.runtimePolicySessionKey,
           storePath: params.storePath,
           // BTW is intentionally a quick side question, so do not inherit slower
           // session-level think/reasoning settings from the main run.

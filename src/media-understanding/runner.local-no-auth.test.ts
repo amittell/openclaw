@@ -158,7 +158,6 @@ it("keeps the profile when pinning an implicit video default", async () => {
         google: {
           id: "google",
           capabilities: ["video"],
-          defaultModels: { video: "gemini-3-flash-preview" },
           describeVideo: async ({ apiKey }) => {
             keys.push(apiKey);
             return { text: "A blue frame." };

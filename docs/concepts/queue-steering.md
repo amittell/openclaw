@@ -8,7 +8,7 @@ read_when:
 title: "Steering queue"
 ---
 
-When a prompt arrives in the same conversation and the queue mode is `steer` (the default, no config needed), OpenClaw tries to send that prompt into the active runtime, including during tool execution. Collaborative steering is enabled by default; operators can disable it explicitly. OpenClaw and the native Codex app-server harness implement the delivery details differently.
+When a prompt arrives in the same conversation and the queue mode is `steer` (the default except for Slack DMs, which use `followup` unless configured otherwise), OpenClaw tries to send that prompt into the active runtime, including during tool execution. Collaborative steering is enabled by default; operators can disable it explicitly. OpenClaw and the native Codex app-server harness implement the delivery details differently.
 
 Discord guild channels and threads keep ordinary messages from different authenticated requesters as separate followup turns. Same-requester corrections can still steer, and explicit `/steer` or `/tell` retain their existing authorization and collaboration rules. This scheduling exception does not classify message topics: use `/followup` for an independent request from the same person.
 
@@ -45,8 +45,8 @@ tool is running because the model is still answering, the UI shows the steer as
 
 Interrupting a local `exec` or a `process` poll only stops the wait: the command
 keeps running as a background process, its exit still wakes the session, and the
-tool result tells the model how to poll or stop it. Node, durable, and explicitly
-backgrounded execution, and exec without the `process` tool, keep their normal boundary.
+tool result tells the model how to poll or stop it. Node execution and exec without
+the `process` tool keep their normal boundary.
 Code Mode aggregate tools and native or remote backends do not support tool-only
 interruption. A required Code Mode cell waiting solely on shell commands or
 `process` polls can yield its wait to a pending steer without stopping the commands.
@@ -94,7 +94,7 @@ also retain the literal input.
 
 The native Codex app-server harness exposes `turn/steer` instead of OpenClaw runtime's internal steering queue. OpenClaw batches queued prompts for the configured quiet window, then sends a single `turn/steer` request with all collected user input in arrival order. Codex's upstream turn scheduler owns its tool scheduling and drains pending input at model boundaries; OpenClaw does not add per-tool preemption to that runtime. A transcript commit confirms persistence, not that a later model request has read the input.
 
-A plugin-owned CLI runtime accepts steering when it offers an input sink through `registerMessageInjection` (see [CLI backend plugins](/plugins/cli-backend-plugins)). The local Claude backend accepts text and image input through its persistent stream-JSON process; images reach the model as native image blocks in the running turn. This applies to `messages.queue.mode: "steer"`, channel queue overrides, per-session `/queue steer`, and explicit `/steer` (`/tell`) regardless of the stored queue mode. Session settings take precedence over channel settings, which take precedence over the global mode; the default is `steer`.
+A plugin-owned CLI runtime accepts steering when it offers an input sink through `registerMessageInjection` (see [CLI backend plugins](/plugins/cli-backend-plugins)). The local Claude backend accepts text and image input through its persistent stream-JSON process; images reach the model as native image blocks in the running turn. This applies to `messages.queue.mode: "steer"`, channel queue overrides, per-session `/queue steer`, and explicit `/steer` (`/tell`) regardless of the stored queue mode. Session settings take precedence over channel settings, which take precedence over the global mode; the default is `steer` except for Slack DMs, which default to `followup`.
 
 OpenClaw waits for Claude's input lifecycle acknowledgement before recording acceptance and the user transcript. Native scheduling determines whether steered input joins the current answer or starts another native answer inside the same attached OpenClaw run; steering does not promise a single answer or interrupt a running tool. Before initial prompt submission, after finalization, on runtimes without input lifecycle support, or when native refuses unconsumed input, normal queue fallback remains available. Already-consumed input is not replayed. Input with incompatible permissions waits for a followup turn. Images also wait when the runtime does not support image steering or a `before_agent_run` hook needs to inspect the new input. Node/process alternatives do not gain steering from this plugin capability.
 
@@ -203,7 +203,7 @@ completion report to the parent.
 
 Configured permissions are resolved when each new execution is admitted and remain stable for that execution. Human messages waiting for admission use current policy. Already admitted native work retains its prepared policy while waiting to run. A new delegation resolves current destination policy for the original requester, or for an explicitly selected authenticated participant on a tool that supports `user`. Native delegation retains the original requester. A delegation may intentionally use a more capable agent; selecting a participant does not establish that person’s intent or approval. Cancellation and current-owner checks still apply, and accepted asynchronous work survives normal source-turn completion.
 
-This setting does not broaden cross-session authorization. Explicit `sessions_send(mode="steer")` keeps its requested operation: incompatible steering is refused with guidance to use `mode="followup"`, rather than silently queueing a different operation.
+Inter-session messages from `sessions_send` carry no authority: a message that joins an active run is labelled data under that run's owner. When a steering send cannot join the active run, it starts a separate turn under the sender's own authority and reports `targetDisposition: "queued"`.
 
 Automatic credential rotation and model fallback also retain the active turn.
 New input can steer that turn while the selected model remains unchanged, fallback

@@ -65,6 +65,14 @@ export const splitTrailingDirective = (
 };
 
 export function createStreamingDirectiveAccumulator(): StreamingDirectiveAccumulator {
+  return createStreamingDirectiveSnapshotAccumulator();
+}
+
+/** Retains the prepared source of cumulative commentary without replaying reply metadata. */
+export function createStreamingDirectiveSnapshotAccumulator(): StreamingDirectiveAccumulator & {
+  readonly sourceSettled: boolean;
+  consumeSnapshot(raw: string, options: ConsumeOptions & { append?: string }): string | null;
+} {
   let pendingTail = "";
   let pendingSeparator = "";
   let replyToId: string | undefined;
@@ -81,6 +89,7 @@ export function createStreamingDirectiveAccumulator(): StreamingDirectiveAccumul
   let insideFinalEnvelope = false;
   let sourceText = "";
   let sourceAppend: string | undefined;
+  let snapshot: { raw: string; identity: boolean; appendable: boolean; dirty: boolean } | undefined;
 
   const reset = () => {
     pendingTail = "";
@@ -99,6 +108,7 @@ export function createStreamingDirectiveAccumulator(): StreamingDirectiveAccumul
     insideFinalEnvelope = false;
     sourceText = "";
     sourceAppend = undefined;
+    snapshot = undefined;
   };
 
   const consume = (raw: string, options?: ConsumeOptions): ReplyDirectiveParseResult | null => {
@@ -263,7 +273,53 @@ export function createStreamingDirectiveAccumulator(): StreamingDirectiveAccumul
     get sourceAppend() {
       return sourceAppend;
     },
-    consume,
+    get sourceSettled() {
+      return protocolResolved && !probeEnvelope;
+    },
+    consumeSnapshot(raw, { final, append }) {
+      if (!final && snapshot?.appendable) {
+        const delta =
+          append !== undefined && raw.length === snapshot.raw.length + append.length
+            ? append
+            : raw.startsWith(snapshot.raw)
+              ? raw.slice(snapshot.raw.length)
+              : null;
+        if (delta !== null) {
+          // Only the message head can change prepared source. The caller does not
+          // consume reply metadata here, so defer parsing it until needed.
+          sourceText = snapshot.identity ? raw : sourceText + delta;
+          sourceAppend = undefined;
+          snapshot.raw = raw;
+          snapshot.dirty ||= Boolean(delta);
+          return delta;
+        }
+      }
+      reset();
+      consume(raw, { final });
+      sourceAppend = undefined;
+      snapshot = {
+        raw,
+        identity: sourceText === raw,
+        appendable:
+          !final && protocolResolved && !probeEnvelope && !raw.trimStart().startsWith("<"),
+        dirty: false,
+      };
+      return null;
+    },
+    consume(raw, options) {
+      const replayed = snapshot?.dirty === true;
+      if (snapshot?.dirty) {
+        const previous = snapshot.raw;
+        reset();
+        consume(previous);
+      }
+      snapshot = undefined;
+      const result = consume(raw, options);
+      if (replayed) {
+        sourceAppend = undefined;
+      }
+      return result;
+    },
     reset,
   };
 }

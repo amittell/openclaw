@@ -644,7 +644,7 @@ async function maybeWakeRequesterAfterAllChildrenSettledBound(
             return subagentRuns.runWithCompletionBatchAuthority(
               settledBatch,
               (authority, requesterCwd) =>
-                authority?.requesterOrigin
+                authority?.requesterOrigin || authority?.runtimePolicySessionKey
                   ? authority.runWithRequester(() => deliver(requesterCwd))
                   : deliver(requesterCwd),
             );

@@ -18,7 +18,9 @@ openclaw update status
 The next version is prepared beside the serving installation, not over it.
 Git installs build a detached worktree. For package installs under Node, npm
 installs the downloaded package into a private staging directory, preserving
-the dependencies bundled in the release.
+the dependencies bundled in the release. Before staging, the updater checks for
+npm beside the Node.js executable it will use. If that npm is missing, install
+it at the path shown and retry. An npm on your shell’s `PATH` does not replace it.
 For a Git release, local-change checks apply to the selected release worktree.
 Changes in its shared repository's original checkout stay untouched.
 An updater running from another worktree keeps the selected release as the
@@ -48,6 +50,12 @@ schema steps in place, then confirms readiness. It does not migrate a private
 state tree, run a Doctor chain, rebuild databases generically, or swap database
 files to publish the upgrade.
 
+An explicitly selected compatible release can have a lower version than the
+config's recorded writer. Only that launcher's selected trial may pass the
+writer-version startup check. After handoff, the target validates and writes
+the config through its normal writer, preserving the original for rollback.
+Ordinary older-binary startup and incompatible database schemas still refuse.
+
 On Linux, if the loaded Gateway unit’s `ExecStart` points directly to an installed
 release instead of the resident launcher, the update refuses before it builds or
 stages anything. Restore the launcher path shown in the error in the unit or its
@@ -65,6 +73,16 @@ independent preimage for the affected database. If the trial fails, the launcher
 restores the previous release and only the recorded raised-floor images;
 compatible databases stay in place. Writes made only to a raised-floor database
 during the failed trial are discarded when its image is restored.
+
+Startup does not copy databases for a new build ID, compatible data repairs,
+or config repairs. Config files keep their recovery images. The Gateway prunes
+obsolete images before migrating schemas or copying a new image. A same-schema
+startup with no new image can remove obsolete SQLite images after the Gateway's
+core runtime is ready. Pending trial images remain protected. If an optional data
+repair fails, earlier owners' committed changes stay in place and the next start
+plans the remaining work again. An owner whose output an older build cannot read
+must raise that store's reader floor.
+
 See [PostgreSQL update recovery](/gateway/postgresql#updates-and-schema-migrations)
 for server-backed storage requirements.
 
@@ -74,6 +92,8 @@ Before another update can proceed, restart the Gateway service with
 `openclaw gateway restart`. If you run the Gateway yourself, start it with
 `openclaw gateway run` instead, after stopping it if it is running. Either path
 settles the prepared release; waiting alone does not start a Gateway.
+When no Gateway service is installed, the update says the release is prepared
+but not active and names `openclaw gateway run`.
 Running `openclaw --container <name> gateway run` targets the container, not the
 host Gateway, so it leaves the host release pending even if the lookup fails.
 The first conversion keeps existing PATH shims working through forwarding
@@ -95,6 +115,12 @@ trial, and observed Gateway separately. An unavailable or remote Gateway is
 not treated as a verified local release. Saved update results are historical,
 not a current health check.
 
+An update requested in a chat can send one completion notice when the successor
+Gateway is ready. A run that finishes while the Gateway watches it can also send
+its completion notice. Startup does not send notices for older finished runs.
+If no route is available, the result remains in `openclaw update status` and the
+Control UI; no notice retry is added.
+
 If the CLI's update time limit ends while the Gateway is switching releases,
 the update continues without the CLI. Run `openclaw update status` to see the
 result; do not start another update just because the CLI stopped waiting.
@@ -104,6 +130,11 @@ the same pending record by request, without waiting for activation. The CLI's
 time limit is not stored in the run record, and exit code 0 alone does not
 prove that the update finished.
 
+When the CLI sends an update request to the Gateway, it waits for the
+acknowledgement within the same overall time limit, then follows that run.
+If the connection closes before the acknowledgement, the CLI does not start
+another update. Run `openclaw update status` to check the result.
+
 <a id="startup-tuning-blocks-updates" />
 
 **Update never finishes, or rolls back after 20 minutes:** on affected builds,
@@ -112,6 +143,8 @@ starting the prepared release. An inherited `NODE_COMPILE_CACHE` can also make
 a new Gateway lose the launcher's readiness connection. A healthy Gateway alone
 does not mean that the update completed.
 The same symptom and recovery also apply when updating to an older release.
+After two rollbacks of the same version, automatic updates stop trying it; a
+newer version or `openclaw update` tries again.
 
 Remove both variables from the Gateway service environment, including any
 drop-ins or service-manager environment. For the usual systemd user service, run
@@ -391,11 +424,17 @@ it (see [Rollback and recovery](/install/updating/rollback-and-recovery)).
 
 ## Local packaged-code overrides
 
-Prepared-release updates currently refuse `--reapply-local-overrides` instead of
-silently discarding trusted local `dist` edits or using a second activation path.
-Save your edits outside the installation, run `openclaw update` without the flag,
-then reapply the overrides by hand to the selected release. Keep the saved edits
-until you have verified the updated Gateway; automatic rollback restores the
+On the first forward switch from a global package to dev, pass
+`--reapply-local-overrides` to save trusted local `dist` edits in a recovery bundle
+and replay them on the built Git worktree before it is checked and selected.
+If an edit conflicts with the build, no edits are replayed. The update reports
+the recovery bundle and leaves your original package intact. A package without
+a content inventory can be saved but its edits cannot be safely replayed.
+
+Other prepared-release updates refuse the flag. Save your edits outside the
+installation, update without the flag, then reapply them by hand to the selected
+release. Keep the saved edits until you have verified the updated Gateway;
+automatic rollback restores the
 previous release, not manual edits made to the new one.
 
 ## Update implementation contract
@@ -410,6 +449,9 @@ keep these invariants. Implementation details and rationale are
   intentional schema, durability, retention, or permission changes, as required
   by `AGENTS.md`. Owners: `AGENTS.md`, `src/update/AGENTS.md`,
   `src/update/run.ts`, `src/update/store.ts`.
+  Desktop app publication uses the same preparation lock. A matching active app
+  trial resumes; a different active trial blocks publication. This path writes
+  no update ledger or update-result report, as before.
 - **Keep the updater small.** Prefer fixing the existing update path to adding
   a parallel branch that handles the same step.
 - **Prepare while the old Gateway serves.** Prepare the candidate separately
@@ -433,6 +475,13 @@ keep these invariants. Implementation details and rationale are
 - **Let the launcher settle trials.** Commit only when the selected target
   reports ready with its recorded build identity; exit 78 during a trial,
   two failed starts, or an exhausted trial budget triggers launcher rollback.
+  The rollback reason lists the last startup phase the launcher observed for each
+  candidate attempt, or `unknown` if it saw no matching phase. A candidate the
+  launcher stops before it is ready also names its failing readiness checks; the
+  recorded startup output lists every startup phase still open. When available,
+  it includes the child PID, elapsed time, and exit code or signal. Find these
+  details in the launcher log, `openclaw update status`, or `openclaw doctor`.
+  The app alert explains the rollback and how to retry instead.
   State preparation and startup share the twenty-minute ceiling, with at most
   ten minutes after state preparation. Owners: `src/update/launcher.ts`,
   `src/update/launcher.test.ts`.
@@ -473,6 +522,9 @@ keep these invariants. Implementation details and rationale are
   warnings, and must not delay or rewrite core success, send a second notice,
   or trigger core rollback. Reload receipts hash the same JSON form as the
   installed-index writer; a record changed by another operation is still refused.
+  A reload refused with `retryActivation` (a drain timeout before commit) is
+  sent once more with the same targets and hashes; a second refusal or an
+  uncertain result becomes the plugin warning.
   Owners: `src/update/gateway-trial.ts`,
   `src/gateway/stale-install.ts`, `src/update/plugins.test.ts`.
 - **Updates always work.** Treat operator state as input, record recoverable
@@ -726,8 +778,10 @@ rollback; successful checks defer migration to the fresh post-core updater.
 Managed-service inspection is best effort. If the service manager is unavailable,
 including Linux hosts without systemd, the update continues and records a warning.
 It leaves unverified service definitions unchanged and skips their automatic
-restart. Restart the Gateway you launched manually after the update, or use its
-actual supervisor. Doctor still checks for active state writers before migrations.
+restart. If an update rolls back and leaves your terminal Gateway stopped, retry
+the same update before starting it again with `openclaw gateway`. For a supervised
+Gateway, use its actual supervisor. Doctor still checks for active state writers
+before migrations.
 
 Git updates also check persisted Gateway ownership before replacing checkout or
 runtime files. When native service discovery misses a live or unverifiable owner,
@@ -1152,6 +1206,13 @@ shadows, and record a `plugin-operator-managed` warning in the outcome and updat
 history. Verify that copy against the updated OpenClaw version, or remove its
 path from `plugins.load.paths` to use the managed installation again. This does
 not grant the local copy trusted plugin privileges.
+An official plugin whose install record still points at `extensions/<id>` in an
+OpenClaw git checkout that the running install does not bundle (for example, after
+moving from a git install to npm) is replaced once no `plugins.load.paths` entry
+selects it: `openclaw update repair`, `openclaw doctor --fix`, and post-update
+convergence install the official package beside the old copy and leave the checkout
+untouched. If that install fails, the record keeps the checkout copy and Doctor warns
+with the `openclaw plugins install <package> --force` command to retry.
 An explicit package artifact (for example, a tarball path or URL) is validated
 and installed even when its version matches; matching versions do not prove
 that two artifacts contain the same code.
@@ -1932,7 +1993,13 @@ still applies to that operation.
 package installs and existing Git checkouts. Package
 installs reject the `--tag main` shorthand because the workspace checkout is
 not a self-contained package artifact. Use `openclaw update --channel dev` to
-switch to the supported checkout and build flow. Other explicit package specs
+switch to the supported checkout and build flow. On the first switch to a newer
+dev build, OpenClaw starts the Git worktree it already built as a trial. If that
+build fails to start after migrating state, the launcher restores the previous
+npm installation and only the data backed up for the trial. The first switch builds the
+current dev commit only. If that commit does not build, does not support release updates,
+or cannot read the package's databases, the switch refuses with the next command to run
+and the package stays installed. Other explicit package specs
 keep their package-manager behavior. Dev target inspection fetches only the selected
 upstream source, respecting the repository's ref mappings and exclusions. It does
 not download unrelated branches or change the repository's shallow boundary.
@@ -2015,7 +2082,7 @@ upgrade succeeds, subsequent updates check the new version before activation.
 
 ### From chat
 
-In the Control UI, expand **Update available** in the Inbox to check the latest
+In the Control UI, expand **Update available** in **Notifications** to check the latest
 Dev Git target. The card checks again before opening update confirmation. While
 checking, it hides the previous SHA and disables the update action. A failed
 check shows an error; retry the action to check again. Opening the card does not

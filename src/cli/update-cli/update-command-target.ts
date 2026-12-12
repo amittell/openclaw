@@ -25,6 +25,7 @@ import {
   resolveNpmLifecyclePolicyGate,
   type ResolvedGlobalInstallTarget,
 } from "../../infra/update-global.js";
+import { resolveServingNpmFrontend } from "../../infra/update-npm-frontend.js";
 import { createUpdatePreflightFailure } from "../../infra/update-preflight-details.js";
 import { isFailedUpdateStep, updateRunStepsFromResultStep } from "../../infra/update-run-step.js";
 import { describeUnsupportedGit } from "../../infra/update-runner-git-commands.js";
@@ -64,7 +65,6 @@ import { admitUpdatePackageRoot } from "./update-command-package-activation.js";
 import {
   inspectCheckoutLinkPackageSwitch,
   inspectNpmGlobalDestination,
-  resolvePreviewNpmFrontend,
 } from "./update-command-package-destination.js";
 import { UnreportedUpdateAdmissionOutcome, type RefuseUpdate } from "./update-command-result.js";
 import { recordUpdateCommandTarget, type prepareUpdateCommand } from "./update-command-run.js";
@@ -293,7 +293,7 @@ export async function resolveUpdateCommandTarget(
       }
       if (channel === "dev" && requestedChannel !== "dev" && !opts.sourceUpdate) {
         try {
-          devTarget = readDevUpdateTarget();
+          devTarget ??= readDevUpdateTarget();
         } catch (error) {
           await refuseUpdate("invalid-dev-target", formatErrorMessage(error));
           return undefined;
@@ -371,7 +371,11 @@ export async function resolveUpdateCommandTarget(
         recoveryState.triageTarget.nodeRunner = packageUpdateNodeRunner;
         installedPackageName = (await readPackageName(root)) ?? DEFAULT_PACKAGE_NAME;
         if (opts.dryRun && !malformedConfig && installKind === "package") {
-          previewFrontend = await resolvePreviewNpmFrontend(root, updateStepTimeoutMs);
+          previewFrontend = await resolveServingNpmFrontend(
+            root,
+            updateStepTimeoutMs,
+            runCommandWithTimeout,
+          );
         }
         const ownerRoot = previewFrontend ?? root;
         const manager = await (malformedConfig ? assertGlobalUpdateOwner : resolveGlobalManager)({
@@ -442,8 +446,7 @@ export async function resolveUpdateCommandTarget(
             }
           }
           if (switchToPackage && packageInstallTarget.packageRoot) {
-            // A switch from Git updates the package destination, which owns this update's
-            // lease and publication recovery; the installed target's continuation checks them.
+            // The retained dry-run route previews the package destination.
             if (
               packageInstallTarget.manager === "npm" &&
               managedServicePlan?.service &&
@@ -453,9 +456,6 @@ export async function resolveUpdateCommandTarget(
               managedServiceRoot ??= discoveredRoot;
             }
             root = packageInstallTarget.packageRoot;
-            if (!opts.dryRun) {
-              await admitUpdatePackageRoot(executor, root, managedServiceRoot, opts.run);
-            }
           }
           const npmLifecycleGate = resolveNpmLifecyclePolicyGate(packageInstallTarget);
           if (npmLifecycleGate.error) {

@@ -1,9 +1,16 @@
 import { DEFAULT_MISSING_TOOL_RESULT_TEXT } from "@openclaw/llm-core/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeTextToolResult } from "../../../../test/helpers/text-tool-result.js";
 import { measuredRequestPressure, type OpenAICompletionsOptions } from "../provider-options.js";
 import { FAILED_ASSISTANT_REPLAY_TEXT } from "../replay-turn-classification.js";
 import type { Context, Model, Tool } from "../types.js";
+import * as unicode from "../utils/sanitize-unicode.js";
+import {
+  prepareSystemPrompt,
+  SYSTEM_PROMPT_CACHE_BOUNDARY,
+  SYSTEM_PROMPT_RELOCATABLE_BOUNDARY,
+  SYSTEM_PROMPT_RELOCATABLE_BOUNDARY_END,
+} from "../utils/system-prompt-cache-boundary.js";
 import { resolveOpenAICompletionsCompat } from "./openai-completions-compat.js";
 import {
   buildOpenAICompletionsParams,
@@ -84,6 +91,35 @@ function expectBudget(
     field === "max_tokens" ? "max_completion_tokens" : "max_tokens",
   );
 }
+
+it("derives relocated instructions once for repeated requests using one prompt revision", () => {
+  const stable = "Stable system instructions 🦞";
+  const systemPrompt = `${stable}\ud800${SYSTEM_PROMPT_CACHE_BOUNDARY}Dynamic${SYSTEM_PROMPT_RELOCATABLE_BOUNDARY}Runtime${SYSTEM_PROMPT_RELOCATABLE_BOUNDARY_END}`;
+  const preparedSystemPrompt = prepareSystemPrompt(systemPrompt);
+  const sanitize = vi.spyOn(unicode, "sanitizeSurrogates");
+  try {
+    for (let step = 0; step < 10; step++) {
+      const body = buildOpenAICompletionsParams(
+        { ...proxy, contextWindow: 128_000, maxTokens: 512 },
+        {
+          systemPrompt,
+          preparedSystemPrompt,
+          messages: [{ role: "user", content: `Call ${step}`, timestamp: 1 }],
+        },
+        undefined,
+      );
+      expect(body.messages).toEqual([
+        { role: "system", content: `${stable}\nDynamic` },
+        { role: "user", content: `Call ${step}\n\nRuntime` },
+      ]);
+    }
+    expect(
+      sanitize.mock.calls.filter(([text]) => text === `${stable}\ud800\nDynamic`),
+    ).toHaveLength(1);
+  } finally {
+    sanitize.mockRestore();
+  }
+});
 
 describe("OpenAI completions output budgets", () => {
   it.each([
@@ -653,15 +689,30 @@ describe("OpenAI completions sampling and response format", () => {
     expect(request(nonReasoningNative, options)).toMatchObject(expected);
   });
 
-  it("infers JSON Schema support from model families and snapshot boundaries", () => {
+  it("gives every OpenAI model JSON Schema except legacy families and early snapshots", () => {
     const build = (id: string) =>
       buildOpenAICompletionsParams(makeCompletionsModel({ id, reasoning: false }), emptyContext(), {
         responseFormat: schema,
       });
-    for (const id of ["gpt-4o-audio-preview", "gpt-4o-2024-05-13"]) {
+    for (const id of [
+      "gpt-4o-audio-preview",
+      "gpt-4o-2024-05-13",
+      "gpt-4-turbo",
+      "gpt-3.5-turbo",
+      "ft:gpt-3.5-turbo-0125:acme:assistant:abc123",
+    ]) {
       expect(build(id)).not.toHaveProperty("response_format");
     }
-    for (const id of ["gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-mini-2024-07-18", "gpt-4.1", "o1"]) {
+    for (const id of [
+      "gpt-4o",
+      "gpt-4o-2024-08-06",
+      "gpt-4o-mini-2024-07-18",
+      "gpt-4.1",
+      "o1",
+      "gpt-6.2-sol",
+      "o5-mini",
+      "ft:gpt-4.1-2025-04-14:acme::abc123",
+    ]) {
       expect(build(id).response_format).toMatchObject({ type: "json_schema" });
     }
   });

@@ -158,8 +158,9 @@ export function createRequesterYieldCallback(params: {
         const exited = hasRunningExec() ? [] : listUncollectedExits();
         if (exited.length > 0) {
           const { collectFinishedProcess } = await import("./bash-tools.process.js");
+          const reader = { agentId: params.requesterAgentId, sessionKey: requesterSessionKey };
           return {
-            exitedExecs: exited.map((session) => collectFinishedProcess(session)),
+            exitedExecs: exited.map((session) => collectFinishedProcess(session, reader)),
           };
         }
         return {

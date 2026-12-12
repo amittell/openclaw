@@ -34,7 +34,9 @@ const facts = vi.hoisted(() => ({
   kind: "package" as "git" | "package",
   storedChannel: "stable",
 }));
-const release = vi.hoisted(() => vi.fn(async (_options: unknown) => {}));
+const release = vi.hoisted(() =>
+  vi.fn<typeof ReleaseCliModule.runReleaseUpdateCli>(async () => undefined),
+);
 const legacy = vi.hoisted(() => vi.fn(async () => {}));
 
 // Routing owns these decisions; external preparation and activation do no work in this fixture.
@@ -171,11 +173,7 @@ async function converted(relativeSlot = "openclaw") {
   await fs.symlink(selected, slot, "junction");
 }
 
-it.each([
-  [{ channel: "dev" }, "package", "openclaw"],
-  [{ tag: "main" }, "package", "openclaw"],
-  [{ channel: "stable" }, "git", "lib/node_modules/openclaw"],
-] as const)(
+it.each([[{ tag: "main" }, "package", "openclaw"]] as const)(
   "refuses a converted installation's mutating route %j (%s, %s)",
   async (opts, kind, slot) => {
     facts.kind = kind;
@@ -186,6 +184,53 @@ it.each([
     expect(release).not.toHaveBeenCalled();
   },
 );
+
+it.each(["stable", "beta"] as const)(
+  "switches Git to the %s package release without the in-place installer",
+  async (channel) => {
+    facts.kind = "git";
+    for (const resident of [false, true]) {
+      if (resident) {
+        await converted("lib/node_modules/openclaw");
+      }
+      await updateCommand({ ...options(), channel, tag: "./openclaw.tgz", restart: false });
+      expect(release).toHaveBeenLastCalledWith(
+        expect.objectContaining({ channel, tag: expect.any(String), restart: false }),
+      );
+      expect(legacy).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it("uses the first-switch preparer for requested or saved dev, but not for a one-run package tag", async () => {
+  facts.storedChannel = "dev";
+  const ref = "a".repeat(40);
+  vi.stubEnv("OPENCLAW_UPDATE_DEV_TARGET_REF", ref);
+  try {
+    const intent = expect.objectContaining({ devTarget: { mode: "detached", ref } });
+    await updateCommand({ ...options(), restart: false });
+    expect(release).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        channel: undefined,
+        storedChannel: "dev",
+        restart: false,
+        runningRoot: facts.root,
+        firstDevSwitch: intent,
+      }),
+    );
+    await updateCommand({ ...options(), tag: "1.2.3" });
+    expect(release).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tag: "1.2.3", firstDevSwitch: undefined }),
+    );
+    await updateCommand({ ...options(), tag: "1.2.3", channel: "dev" });
+    expect(release).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tag: undefined, channel: "dev", firstDevSwitch: intent }),
+    );
+    expect(legacy).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it.each(["package", "git"] as const)(
   "routes an unconverted node-only %s installation through its owner",

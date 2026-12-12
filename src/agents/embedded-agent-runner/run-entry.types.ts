@@ -79,6 +79,7 @@ export type EmbeddedAgentRunEntryParams<T extends EmbeddedAgentRunResult> = {
     agentDir?: string;
     sessionEntry?: SessionEntry;
     userLockedAuthProfileId?: string;
+    resolveConfiguredAuthProfileId?: (provider: string, model: string) => string | undefined;
     cyberAccessProgram?: CyberAccessProgram;
   } & ModelManifestNormalizationContext;
   identity: {

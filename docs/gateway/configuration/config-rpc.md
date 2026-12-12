@@ -29,9 +29,7 @@ subsystem references.
 
 The built-in `gateway` tool dispatches config reads directly through the Gateway
 that admitted the agent run, without opening a loopback WebSocket. Standalone
-local agents use the Gateway client with their configured connection. Owner turns
-can request the admin `config.get` projection; hosted dispatch still limits the
-request to the admitted operator’s scopes.
+local agents use the Gateway client with their configured connection. Both paths use the same config handlers and read scopes.
 
 <Note>
 Control-plane writes (`config.apply`, `config.patch`, `update.run`) are

@@ -21,6 +21,7 @@ import {
   shouldPreserveTransientCooldownProbeSlot,
   shouldUseTransientCooldownProbeSlot,
 } from "./failover-policy.js";
+import { MODEL_MEMORY_FAILURE_NOTICE } from "./failover/assistant-request-failure-copy.js";
 import { isLikelyContextOverflowError } from "./failover/classify.js";
 import type { FailoverReason } from "./failover/signal.js";
 import {
@@ -30,6 +31,10 @@ import {
 } from "./fallback-skip-cache.js";
 import { isAgentHarnessPreflightError, isMissingAgentHarnessError } from "./harness/errors.js";
 import { LiveSessionModelSwitchError } from "./live-model-switch-error.js";
+import {
+  resolveProviderEntryApiKeyProfileReference,
+  shouldPreferExplicitConfigApiKeyAuth,
+} from "./model-auth-provider-config.js";
 import {
   appendFailedCandidateAttempt,
   hasDifferentLiveSessionAuthProfileSelection,
@@ -169,6 +174,7 @@ async function runWithModelFallbackInternal<T>(
   const attempts: FallbackAttempt[] = [...(stickyFallback?.attempts ?? []), ...rateLimit.attempts];
   const profileIdsByCandidate = new Map<ModelFallbackCandidate, string[]>();
   let lastError: unknown;
+  let requestedModelMemoryNotice: typeof MODEL_MEMORY_FAILURE_NOTICE | undefined;
   let transcriptRejection:
     | { provider: string; model: string; error: TranscriptContinuationUnsupportedError }
     | undefined;
@@ -304,11 +310,19 @@ async function runWithModelFallbackInternal<T>(
             includePendingOAuthRefresh: true,
           }).eligible,
       );
-      let profileIds = authRuntime.resolveAuthProfileOrder({
-        ...authSelection,
-        forModel: candidate.model,
-        includePendingOAuthRefresh: true,
-      });
+      const usesExplicitApiKey =
+        !eligiblePin &&
+        shouldPreferExplicitConfigApiKeyAuth(params.cfg, candidate.provider) &&
+        !candidate.configuredFallbackProfileId &&
+        !params.resolveConfiguredAuthProfileId?.(candidate.provider, candidate.model) &&
+        resolveProviderEntryApiKeyProfileReference(authSelection).kind === "literal";
+      let profileIds = usesExplicitApiKey
+        ? []
+        : authRuntime.resolveAuthProfileOrder({
+            ...authSelection,
+            forModel: candidate.model,
+            includePendingOAuthRefresh: true,
+          });
       if (eligiblePin) {
         profileIds = [...new Set([eligiblePin, ...profileIds])];
       }
@@ -675,6 +689,18 @@ async function runWithModelFallbackInternal<T>(
       currentIndex: i,
       excludedProviders: tlsFailedProviders,
     });
+    // The attempt keeps its raw diagnostic (often just HTTP 500), not the assistant's error body.
+    if (
+      isPrimary &&
+      normalized instanceof FailoverError &&
+      normalized.reason === "route_unavailable" &&
+      normalized.provider === candidate.provider &&
+      normalized.model === candidate.model &&
+      !normalized.providerAuthoredUserMessage &&
+      normalized.userMessage === MODEL_MEMORY_FAILURE_NOTICE
+    ) {
+      requestedModelMemoryNotice = MODEL_MEMORY_FAILURE_NOTICE;
+    }
     lastError = normalized;
     await recordFailure(normalized, candidates[failedNextCandidateIndex]);
     if (failedNextCandidateIndex > i + 1) {
@@ -720,6 +746,7 @@ async function runWithModelFallbackInternal<T>(
     attempts,
     candidates,
     lastError,
+    requestedModelMemoryNotice,
     label: "models",
     formatAttempt: ({ provider, model, error, reason }) =>
       `${provider}/${model}: ${error}${reason ? ` (${reason})` : ""}`,

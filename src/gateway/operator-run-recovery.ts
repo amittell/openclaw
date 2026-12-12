@@ -2,6 +2,7 @@ import {
   createAdmittedRunOperatorAuthority,
   type AdmittedRunOperatorAuthority,
 } from "../agents/admitted-run-context.js";
+import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
   intersectOperatorScopes,
   operatorScopeSatisfied,
@@ -36,6 +37,8 @@ export type RestoredGatewayOperatorAuthority = {
   authenticatedUserProfile?: GatewayAuthenticatedUserProfile;
   release: () => void;
 };
+
+type RestoredOperatorAdmission = RestoredGatewayOperatorAuthority & { config: OpenClawConfig };
 
 type QueuedRecoveryParams = {
   source: unknown;
@@ -80,8 +83,38 @@ export async function restoreTalkConsultOperator(params: QueuedRecoveryParams) {
 }
 
 /** Scheduled automations start on the grant that creates them: operator.cron, or write. */
-export async function restoreScheduledAutomationOperator(params: QueuedRecoveryParams) {
-  return admitStart(params, "operator.cron", "run this automation");
+export async function restoreScheduledAutomationOperator(
+  params: QueuedRecoveryParams & {
+    /** Schedule forms can require write even when their payload runs in a sandbox. */
+    requiredStartScope?: "operator.write";
+    /** Set only by an operation that is about to execute on the Gateway host. */
+    executionHost?: "gateway";
+  },
+) {
+  const admitted = await admitStart(
+    params,
+    params.executionHost === "gateway"
+      ? "operator.write"
+      : (params.requiredStartScope ?? "operator.cron"),
+    "run this automation",
+    "operator.cron",
+  );
+  if (params.executionHost === "gateway" && admitted.authority.rolePolicy?.sandboxRequired) {
+    admitted.release();
+    throw new OperatorRefusalError("automation-host-sandbox-required", {
+      action: "run this automation",
+    });
+  }
+  return admitted;
+}
+
+/** First allocation needs the create grant; an uncertain committed allocation is reconciled. */
+export async function restoreWorkerProvisionOperator(
+  params: QueuedRecoveryParams & { committed: boolean },
+) {
+  return params.committed
+    ? admitQueuedSource(params)
+    : admitStart(params, "operator.write", "create this worker");
 }
 
 /** Admission only narrows scopes; a start also needs its grant. Channel senders need none. */
@@ -89,8 +122,9 @@ async function admitStart(
   params: QueuedRecoveryParams,
   grant: "operator.sessions.write" | "operator.talk" | "operator.cron" | "operator.write",
   action: string,
-): Promise<RestoredGatewayOperatorAuthority> {
-  const admitted = await admitQueuedSource(params, grant === "operator.cron" ? grant : undefined);
+  originStartGrant?: "operator.cron",
+): Promise<RestoredOperatorAdmission> {
+  const admitted = await admitQueuedSource(params, originStartGrant);
   const { channelRecoverySource, scopes } = admitted.authority;
   if (
     (!channelRecoverySource || grant === "operator.write") &&
@@ -110,7 +144,7 @@ async function admitStart(
 async function admitQueuedSource(
   params: QueuedRecoveryParams,
   originStartGrant = params.liveAuthority?.originStartGrant,
-): Promise<RestoredGatewayOperatorAuthority> {
+): Promise<RestoredOperatorAdmission> {
   params.assertCurrent();
   const captured = decodeQueuedOperatorRecoverySource(params.source);
   // Same-process work keeps its live facts; a saved channel owner is admitted again from config.
@@ -142,7 +176,7 @@ async function admitQueuedSource(
     prepared.identity?.release();
     throw error;
   }
-  const admitted = decideOperatorAdmission(facts, prepared);
+  const admitted = { ...decideOperatorAdmission(facts, prepared), config: prepared.config };
   const ceiling =
     facts.kind === "gateway"
       ? facts.snapshot.participationCeiling

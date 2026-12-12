@@ -66,6 +66,7 @@ struct ChatMessagePhotoAlbum {
 struct ChatMessagePhotoStack: View {
     @Environment(\.openClawChatGateway) private var gateway
     @Environment(\.openClawChatColumn) private var column
+    @Environment(\.imageComment) private var imageComment
     @State private var previews: [String: UIImage] = [:]
     @State private var failedPreviews: Set<String> = []
     @State private var retryGenerations: [String: Int] = [:]
@@ -196,6 +197,7 @@ struct ChatMessagePhotoStack: View {
             thumbnail: thumbnails[id],
             thumbnails: thumbnails,
             usesReducedThumbnails: true,
+            comment: self.imageComment,
             // Every page closes back into the cover: the cards behind it are partly hidden and
             // later pages have no card at all.
             zoomSourceID: id,

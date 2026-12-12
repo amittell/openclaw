@@ -56,6 +56,7 @@ vi.mock("./tools/gateway.js", () => ({
 }));
 
 let state: OpenClawTestState;
+let printfRealPath: string;
 let invokeCount: number;
 let rawPolicyReadable: boolean;
 let legacyPrepare: boolean;
@@ -64,6 +65,8 @@ let request: ExecuteNodeHostCommandParams & { workdir: string };
 let resolveDecision: (result: { decision: string }) => void;
 let decisionEntered: Deferred;
 beforeEach(async ({ onTestFinished }) => {
+  vi.stubEnv("BASH_ENV", undefined);
+  vi.stubEnv("ENV", undefined);
   const previousRegistry = captureActivePluginRegistrySnapshot();
   onTestFinished(() => {
     rollbackStagedPluginRegistry(previousRegistry);
@@ -78,6 +81,7 @@ beforeEach(async ({ onTestFinished }) => {
     "default",
   );
   state = await createOpenClawTestState({ label: "node-exec-policy" });
+  printfRealPath = await fs.realpath("/usr/bin/printf");
   await state.writeConfig({});
   await captureRuntimeConfigAsyncReader()();
   saveExecApprovals({ version: 1, defaults: { security: "full", ask: "off" } });
@@ -374,6 +378,23 @@ it("auto-reviews an absolute direct command through real node preparation and ex
     approvalReviews: [{ id: "guardian:node-no-subscriber", label: "Guardian", status: "approved" }],
   });
   expect(invokeCount).toBe(1);
+});
+
+it("lets a human make a reviewer-ineligible bare command durable", async () => {
+  resolveDecision({ decision: "allow-always" });
+  savePolicy({ security: "allowlist", ask: "on-miss" });
+  const autoReviewer = makeAutoReviewer();
+  const run = () =>
+    executeWithApproval({ command: "printf node-policy-proof", autoReview: true, autoReviewer });
+
+  expect((await run()).details).toMatchObject({ status: "completed" });
+  const approval = rpc.mock.calls.find(([method]) => method === "exec.approval.request")?.[2];
+  expect(approval?.unavailableDecisions).toBeUndefined();
+  rpc.mockClear();
+  expect((await run()).details).toMatchObject({ status: "completed" });
+  expect(calledRpc("exec.approval.request")).toBe(false);
+  expect(autoReviewer).not.toHaveBeenCalled();
+  expect(invokeCount).toBe(2);
 });
 
 it("honors a retained policy-owner deny when another agent is permissive", async () => {
@@ -848,7 +869,7 @@ it("refuses a cwd replaced by a symlink after approval preparation", async () =>
 it("uses prepared node policy without administrator access", async () => {
   rawPolicyReadable = false;
   resolveDecision({ decision: "deny" });
-  saveRules([{ pattern: "/usr/bin/printf", argPattern: "^node-policy-proof$" }], {
+  saveRules([{ pattern: printfRealPath, argPattern: "^node-policy-proof$" }], {
     security: "allowlist",
     ask: "on-miss",
     askFallback: "deny",
@@ -870,7 +891,7 @@ it.each(["empty", "always", "deny"] as const)(
   async (mode) => {
     rawPolicyReadable = false;
     resolveDecision({ decision: "deny" });
-    saveRules(mode === "empty" ? [] : [{ pattern: "/usr/bin/printf" }], {
+    saveRules(mode === "empty" ? [] : [{ pattern: printfRealPath }], {
       security: mode === "deny" ? "deny" : "allowlist",
       ask: mode === "always" ? "always" : "on-miss",
     });
@@ -888,7 +909,7 @@ it.each(["hit", "argv-miss", "cwd-miss"] as const)(
     resolveDecision({ decision: "deny" });
     saveRules([
       {
-        pattern: "/usr/bin/printf",
+        pattern: printfRealPath,
         source: "allow-always",
         argPattern: buildCwdBoundHashedArgPattern(
           ["/usr/bin/printf", "node-policy-proof"],
@@ -933,7 +954,7 @@ it.each(["exact-command", "patterns"] as const)(
               commandText,
               patterns: [
                 {
-                  pattern: "/usr/bin/printf",
+                  pattern: printfRealPath,
                   argPattern: buildCwdBoundHashedArgPattern(
                     ["/usr/bin/printf", "node-policy-proof"],
                     request.workdir,
@@ -960,7 +981,7 @@ it.each([true, false])("preserves snapshot-absent legacy policy access=%s", asyn
   legacyPrepare = true;
   rawPolicyReadable = readable;
   resolveDecision({ decision: "deny" });
-  saveRules([{ pattern: "/usr/bin/printf" }]);
+  saveRules([{ pattern: printfRealPath }]);
   const execution = execute({ security: "allowlist", ask: "on-miss" });
   if (readable) {
     expect((await execution).details.status).toBe("completed");
@@ -974,7 +995,7 @@ it.each([true, false])("preserves snapshot-absent legacy policy access=%s", asyn
 
 it("does not let prepared allowlist facts survive policy revocation", async () => {
   rawPolicyReadable = false;
-  saveRules([{ pattern: "/usr/bin/printf" }]);
+  saveRules([{ pattern: printfRealPath }]);
   afterPrepare = async () => {
     savePolicy({ security: "deny", ask: "off" });
   };

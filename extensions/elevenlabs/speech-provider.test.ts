@@ -62,7 +62,7 @@ describe("elevenlabs speech provider", () => {
   it.each([
     ["stability", "0", true, { overrides: { voiceSettings: { style: 0.25, stability: 0 } } }],
     ["similarity", "Infinity", true, { warnings: ["invalid similarityBoost value"] }],
-    ["speed", "2.01", true, { warnings: ["speed must be between 0.5 and 2"] }],
+    ["speed", "1.5", true, { overrides: { voiceSettings: { style: 0.25, speed: 1.2 } } }],
     ["speed", "invalid", false, {}],
   ] as const)(
     "preserves the %s=%s voice-setting directive",
@@ -142,9 +142,9 @@ describe("elevenlabs speech provider", () => {
         providerConfig: {
           apiKey: "xi-test",
           modelId: "eleven_multilingual_v2",
-          voiceSettings: { stability: -1, similarityBoost: 2, style: Number.NaN, speed: 3 },
+          voiceSettings: { stability: -1, similarityBoost: 2, style: Number.NaN, speed: 1.5 },
         },
-        providerOverrides: { modelId, voiceSettings: { speed: 0.1 } },
+        providerOverrides: { modelId, voiceSettings: { speed: 0.5 } },
       });
       const { body } = sentRequest();
       expect(body).toHaveProperty("model_id", expectedModel);
@@ -153,7 +153,7 @@ describe("elevenlabs speech provider", () => {
         similarity_boost: 0.75,
         style: 0,
         use_speaker_boost: true,
-        speed: 1,
+        speed: 0.7,
       });
     },
   );

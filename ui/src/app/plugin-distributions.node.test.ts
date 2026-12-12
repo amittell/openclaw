@@ -55,7 +55,6 @@ async function fixture() {
     ["chunk-1.js", "export const message = 'Deferred Workboard';"],
     ["index.css", ".workboard { color: green; }"],
     ["index.js", "export default { id: 'workboard', load: () => import('./chunk-1.js') };"],
-    // Keep two compressible scripts on opposite sides of the 24 KiB deferred floor.
     ["large.js", `export const message = "${"Large workboard asset ".repeat(1200)}";`],
     ["medium.js", `export const message = "${"Medium workboard asset ".repeat(800)}";`],
     ["small.css", ".workboard { color: green; }\n".repeat(8)],
@@ -282,20 +281,4 @@ it("builds bundled and root-excluded source Settings assets while preserving sib
     expect(await readText(pluginRoot, generation, name)).toBe(body);
   }
   expect(JSON.parse(await readText(pluginRoot, "package.json")).name).toBe("@openclaw/workboard");
-});
-
-it("leaves the Labs-owned Access island to the flag-gated Gateway catalog", async () => {
-  const { pluginRoot, generation } = await fixture();
-  await fs.writeFile(
-    path.join(pluginRoot, "openclaw.plugin.json"),
-    JSON.stringify({
-      id: "openclaw-id-access",
-      configSchema: { type: "object" },
-      controlUi: { entry: `${generation}/index.js`, styles: [`${generation}/index.css`] },
-    }),
-  );
-  await compile();
-  await expect(fs.stat(at("ui-output/assets/plugins/openclaw-id-access"))).rejects.toMatchObject({
-    code: "ENOENT",
-  });
 });

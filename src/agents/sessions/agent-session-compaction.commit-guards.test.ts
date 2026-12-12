@@ -1,17 +1,15 @@
 import type { Model } from "openclaw/plugin-sdk/llm";
 import { describe, expect, it } from "vitest";
-import { stripSummaryFloor } from "../../../packages/agent-core/src/harness/compaction/compaction-floor.js";
-import { agentSessionAutomaticCompaction } from "./agent-session-compaction.js";
 import {
   createAssistant,
   createAssistantResultStream,
-  createAutoCompactionSettings,
   createTestSession,
   registerAgentSessionLoopTestLifecycle,
   streamMocks,
   testModel,
 } from "./agent-session-loop-correctness.test-support.js";
 import type { AgentSessionEvent } from "./agent-session-types.js";
+import { checkpointText } from "./compaction/checkpoint.test-support.js";
 import { SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
 
@@ -39,41 +37,6 @@ function collectCompactionEnds(session: Awaited<ReturnType<typeof createTestSess
 }
 
 describe("AgentSession compaction commit guards", () => {
-  it("retries once when the summarizer stops at its output budget", async () => {
-    const sessionManager = seedSession();
-    let requests = 0;
-    streamMocks.streamSimple.mockImplementation((activeModel: Model) => {
-      const truncated = ++requests === 1;
-      return createAssistantResultStream(
-        createAssistant(
-          activeModel,
-          [{ type: "text", text: truncated ? "condensed hist" : "condensed history" }],
-          truncated ? "length" : "stop",
-        ),
-      );
-    });
-    const { session } = await createTestSession({
-      sessionManager,
-      settingsManager: createAutoCompactionSettings(),
-    });
-
-    const result = await session[agentSessionAutomaticCompaction]();
-
-    expect(requests).toBe(2);
-    // 9.2 threw on a skipped compaction, so reaching this line was itself proof of completion.
-    // 9.3 returns the settled outcome instead, so the guard asserts the completed arm here or
-    // it stops proving a summary was produced at all.
-    if (result.status !== "completed") {
-      throw new Error(`Expected a committed compaction, got ${result.status}`);
-    }
-    // Upstream 93e4800f6df appends the deterministic floor after every generated summary; the
-    // retried model output is the summary before it.
-    expect(stripSummaryFloor(result.result.summary)).toBe("condensed history");
-    expect(
-      sessionManager.getBranch().findLast((entry) => entry.type === "compaction"),
-    ).toMatchObject({ summary: result.result.summary });
-  });
-
   it("refuses to commit when the session leaf moves during summarization", async () => {
     const sessionManager = seedSession();
     let concurrentAppendId: string | undefined;
@@ -85,7 +48,7 @@ describe("AgentSession compaction commit guards", () => {
         timestamp: 4,
       });
       return createAssistantResultStream(
-        createAssistant(activeModel, [{ type: "text", text: "condensed history" }]),
+        createAssistant(activeModel, [{ type: "text", text: checkpointText() }]),
       );
     });
     const { session } = await createTestSession({

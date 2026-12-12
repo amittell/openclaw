@@ -4,7 +4,7 @@ Use `$one-password` before any credential operation, and `$release-private`
 when available for maintainer credential locators. Core package publishing is
 GitHub OIDC trusted publishing; never substitute `NPM_TOKEN` or plugin OTP
 commands. GitHub's `npm-release` environment must be approved by
-`@openclaw/openclaw-release-managers` once on the parent. Its attested approval
+`@openclaw/release-managers-openclaw` once on the parent. Its attested approval
 receipt lets npm and ClawHub children skip their human gates. npm trusted
 publishers use `npm-publish`, which admits only protected `release-publish/*`
 tags. Direct human npm recovery keeps a separate `npm-release` approval job.
@@ -432,7 +432,7 @@ the runner before you dispatch again.
 ## Docker mirror
 
 The Vercel Container Registry mirror is advisory and fails without failing the
-parent. 2026.9.6 hit a stale 500 MB layer cap. The updated cap is 2 GB.
+parent. The mirror's layer cap is 2 GB.
 After a failed mirror, dispatch `vercel-container-registry-publish.yml` from
 `main` with `version`, `include_browser`, and the `source_digests` block copied
 from the parent's mirror job log. Verify the `latest`, `main`, `slim`, and

@@ -16,7 +16,7 @@ import {
 } from "../../agent-run-terminal-outcome.js";
 import { runAgentHarnessSettledTurnFinalization } from "../../harness/selection.js";
 import { RejectedToolCallSettledTurnFinalizationError } from "../../harness/settled-turn-finalization-outcome.js";
-import type { AgentHarness } from "../../harness/types.js";
+import type { AgentHarnessImplementation } from "../../harness/types.js";
 import { observeReplyDelivery, resolveReplyExpectation } from "../../reply-completion.js";
 import { withSessionManagerWriteAssertion } from "../../sessions/session-manager-write-admission.js";
 import { resolveAgentTimeoutMs } from "../../timeout.js";
@@ -47,7 +47,7 @@ import {
   type EmbeddedRunTerminalState,
 } from "./terminal-outcome.js";
 import { prepareEmbeddedRunTerminal } from "./terminal-preparation.js";
-import type { EmbeddedRunAttemptParams } from "./types.js";
+import type { NativeAwareEmbeddedRunAttemptParams } from "./types.js";
 
 type TerminalPreparationInput = Parameters<typeof prepareEmbeddedRunTerminal>[0];
 type CreateAttemptControls = ReturnType<
@@ -69,7 +69,7 @@ type TerminalPreparationBase = Omit<
 >;
 
 type SettledTurnFinalizationOptions = {
-  harness: AgentHarness;
+  harness: AgentHarnessImplementation;
   modelApi: string | undefined;
   executionContract: string | undefined;
   hasTerminalToolPresentation: boolean;
@@ -189,10 +189,10 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
   terminalBase: TerminalPreparationBase;
   lastRunPromptUsage: TerminalPreparationInput["lastRunPromptUsage"];
   finalization: {
-    preparedAttempt: EmbeddedRunAttemptParams;
-    sessionTarget?: EmbeddedRunAttemptParams["sessionTarget"];
+    preparedAttempt: NativeAwareEmbeddedRunAttemptParams;
+    sessionTarget?: NativeAwareEmbeddedRunAttemptParams["sessionTarget"];
     sessionWriterFence?: SessionTranscriptWriterFence;
-    harness: AgentHarness;
+    harness: AgentHarnessImplementation;
     modelApi: string | undefined;
     executionContract: string | undefined;
     hasTerminalToolPresentation: boolean;
@@ -447,6 +447,7 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
         }
       : {}),
     attemptToolSummary: prepared.attemptToolSummary,
+    runToolSummary: prepared.runToolSummary,
     failureSignal: prepared.failureSignal,
     terminalToolFailure: prepared.terminalToolFailure,
   };
@@ -467,12 +468,13 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
   };
 }
 
-function resolveAnswerOnlyThinkLevel(level: ThinkLevel): ThinkLevel {
-  return ANSWER_ONLY_THINK_LEVELS.has(level) ? level : "low";
+// 12.10 leaves thinkLevel unset for native thinking without a requested level; that pass runs at "low" too.
+function resolveAnswerOnlyThinkLevel(level: ThinkLevel | undefined): ThinkLevel {
+  return level !== undefined && ANSWER_ONLY_THINK_LEVELS.has(level) ? level : "low";
 }
 
 function resolveSessionWriterDeliveryAuthority(
-  attempt: EmbeddedRunAttemptParams,
+  attempt: NativeAwareEmbeddedRunAttemptParams,
 ): ReplyPayloadMetadata["sessionWriterDeliveryAuthority"] {
   const target = attempt.sessionTarget;
   const sessionKey = target?.sessionKey ?? attempt.sessionKey;
@@ -495,9 +497,9 @@ function resolveSessionWriterDeliveryAuthority(
 }
 
 async function runPreparedSettledTurnFinalization(input: {
-  attempt: EmbeddedRunAttemptParams;
+  attempt: NativeAwareEmbeddedRunAttemptParams;
   settledAttempt: EmbeddedRunAttemptWithReceiptEvidence;
-  harness: AgentHarness;
+  harness: AgentHarnessImplementation;
   prompt: string;
   createAttemptControls: CreateAttemptControls;
   abortSignal: AbortSignal;
@@ -519,6 +521,7 @@ async function runPreparedSettledTurnFinalization(input: {
       admittedRunContext: input.attempt.admittedRunContext,
       agentId: input.attempt.agentId,
       sessionKey: input.attempt.sessionKey,
+      runtimePolicySessionKey: input.attempt.sandboxSessionKey,
     });
     const finalization = await withGatewayToolCallerIdentity(callerIdentity, () =>
       runAgentHarnessSettledTurnFinalization(

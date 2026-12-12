@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { extensionForMime, getFileExtension } from "@openclaw/media-core/mime";
+import {
+  detectMime,
+  extensionForMime,
+  FILE_TYPE_SNIFF_MAX_BYTES,
+  getFileExtension,
+  mimeTypeFromFilePath,
+} from "@openclaw/media-core/mime";
 import {
   asPositiveFiniteNumber,
   resolveIntegerOption,
@@ -63,6 +69,7 @@ import {
   DEFAULT_TIMEOUT_SECONDS,
   normalizeCacheKey,
   readCache,
+  readResponseBytes,
   readResponseText,
   resolveCacheTtlMs,
   resolveTimeoutSeconds,
@@ -172,6 +179,7 @@ const WebFetchOutputSchema = Type.Object(
 );
 
 type WebFetchConfig = NonNullable<NonNullable<OpenClawConfig["tools"]>["web"]>["fetch"];
+const loadMediaFetch = createLazyPromise(() => import("../../media/fetch.js"));
 const loadWebFetchRuntime = createLazyPromise(() => import("../../web-fetch/runtime.js"));
 const loadWebGuardedFetch = createLazyPromise(() => import("./web-guarded-fetch.js"));
 
@@ -504,7 +512,7 @@ export function createWebFetchTool(options?: {
   const cacheScope = options?.sandboxed
     ? sha256Hex(JSON.stringify([options.agentSessionKey ?? randomUUID(), options.sandboxRoot]))
     : options?.spillOwner
-      ? sha256Hex(JSON.stringify([options.spillOwner.agentId, options.spillOwner.sessionKey]))
+      ? sha256Hex(JSON.stringify([options.spillOwner.agentId, options.spillOwner.sessionId]))
       : undefined;
   const tool: AnyAgentTool = {
     label: "Web Fetch",
@@ -626,7 +634,7 @@ export function createWebFetchTool(options?: {
             try {
               rawPayload = await providerFallback.definition.execute(
                 { url: urlToFetch, extractMode, maxChars: fetchMaxChars },
-                { signal },
+                { signal, sourceMaxChars: Math.max(fetchMaxChars, WEB_FETCH_SPILL_MAX_CHARS) },
               );
             } catch (error) {
               // Cancellation wins over a provider failure arriving after the caller abandoned it.
@@ -723,10 +731,31 @@ export function createWebFetchTool(options?: {
             }
 
             const contentType = normalizeContentType(res.headers.get("content-type"));
-            const extension =
-              !contentType || contentType === "application/octet-stream"
-                ? getFileExtension(finalUrl)
-                : extensionForMime(contentType);
+            let extension = extensionForMime(contentType);
+            if (!contentType || contentType === "application/octet-stream") {
+              const disposition = res.headers.get("content-disposition");
+              const fileName = disposition
+                ? (await loadMediaFetch()).parseContentDispositionFileName(disposition)
+                : undefined;
+              const fileHint = [fileName, finalUrl, url].find((path) => getFileExtension(path));
+              extension = getFileExtension(fileHint);
+              if (!mimeTypeFromFilePath(fileHint)) {
+                const prefix = await readResponseBytes(res.clone(), {
+                  maxBytes: Math.min(maxResponseBytes, FILE_TYPE_SNIFF_MAX_BYTES),
+                });
+                throwIfFetchAborted(signal);
+                extension = extensionForMime(
+                  await detectMime({ buffer: Buffer.from(prefix.bytes) }),
+                );
+              }
+            } else if (extension === ".xls") {
+              // CSV exports share this MIME type. BIFF and OLE workbook headers contain
+              // non-whitespace controls, even if the download is named .csv.
+              const { text } = await readResponseText(res.clone(), { maxBytes: 512 });
+              if (!containsAsciiControlCharacter(text.replace(/[\t\r\n]/g, ""))) {
+                extension = undefined;
+              }
+            }
             if (extension && DOCUMENT_EXTENSIONS.has(extension)) {
               const payload = await fetchProviderPayload(url);
               if (payload) {

@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 describe("Zalouser durable ingress", () => {
-  it("finishes the durable append before dispatching", async () => {
+  it("finishes the durable append before dispatching", async ({ signal }) => {
     await withZalouserIngressTestQueue(async (queue) => {
       const { promise: appendGate, resolve: releaseAppend } = Promise.withResolvers<void>();
       const realEnqueue = queue.enqueue.bind(queue);
@@ -62,7 +62,12 @@ describe("Zalouser durable ingress", () => {
         enqueue,
       };
       const dispatch = adoptingDispatch();
-      const terminal = observeZalouserIngressVerdict(gatedQueue, "durable-first", "completed");
+      const terminal = observeZalouserIngressVerdict(
+        gatedQueue,
+        "durable-first",
+        "completed",
+        signal,
+      );
       const ingress = createIngress({
         queue: gatedQueue,
         dispatch,
@@ -82,11 +87,13 @@ describe("Zalouser durable ingress", () => {
     });
   });
 
-  it("recovers a pending event with a fresh drain and dispatches exactly once", async () => {
+  it("recovers a pending event with a fresh drain and dispatches exactly once", async ({
+    signal,
+  }) => {
     await withZalouserIngressTestQueue(async (queue) => {
       await enqueueStored(queue, "restart");
       const dispatch = adoptingDispatch();
-      const terminal = observeZalouserIngressVerdict(queue, "restart", "completed");
+      const terminal = observeZalouserIngressVerdict(queue, "restart", "completed", signal);
       const recovered = createIngress({
         queue,
         dispatch,
@@ -100,10 +107,10 @@ describe("Zalouser durable ingress", () => {
     });
   });
 
-  it("rejects a post-completion duplicate by platform msgId", async () => {
+  it("rejects a post-completion duplicate by platform msgId", async ({ signal }) => {
     await withZalouserIngressTestQueue(async (queue) => {
       const dispatch = adoptingDispatch();
-      const terminal = observeZalouserIngressVerdict(queue, "duplicate", "completed");
+      const terminal = observeZalouserIngressVerdict(queue, "duplicate", "completed", signal);
       const ingress = createIngress({
         queue,
         dispatch,
@@ -150,7 +157,9 @@ describe("Zalouser durable ingress", () => {
     });
   });
 
-  it("dispatches another conversation while a deferred delivery is still active", async () => {
+  it("dispatches another conversation while a deferred delivery is still active", async ({
+    signal,
+  }) => {
     await withZalouserIngressTestQueue(async (queue) => {
       let firstLifecycle: ZalouserIngressLifecycle | undefined;
       const { promise: firstGate, resolve: releaseFirst } = Promise.withResolvers<void>();
@@ -165,7 +174,12 @@ describe("Zalouser durable ingress", () => {
           await lifecycle.onAdopted();
         },
       );
-      const terminal = observeZalouserIngressVerdict(queue, "lane-independent", "completed");
+      const terminal = observeZalouserIngressVerdict(
+        queue,
+        "lane-independent",
+        "completed",
+        signal,
+      );
       const ingress = createIngress({
         queue,
         dispatch,
@@ -239,11 +253,11 @@ describe("Zalouser durable ingress", () => {
     });
   });
 
-  it("dead-letters malformed persisted envelopes without dispatch", async () => {
+  it("dead-letters malformed persisted envelopes without dispatch", async ({ signal }) => {
     await withZalouserIngressTestQueue(async (queue) => {
       await enqueueStored(queue, "malformed", "{");
       const dispatch = vi.fn();
-      const terminal = observeZalouserIngressVerdict(queue, "malformed", "failed");
+      const terminal = observeZalouserIngressVerdict(queue, "malformed", "failed", signal);
       const ingress = createIngress({
         queue,
         dispatch,
@@ -266,12 +280,12 @@ describe("Zalouser durable ingress", () => {
     });
   });
 
-  it("dead-letters authentication failures without retry", async () => {
+  it("dead-letters authentication failures without retry", async ({ signal }) => {
     await withZalouserIngressTestQueue(async (queue) => {
       const dispatch = vi.fn(async () => {
         throw Object.assign(new Error("expired session"), { code: 401 });
       });
-      const terminal = observeZalouserIngressVerdict(queue, "auth-failure", "failed");
+      const terminal = observeZalouserIngressVerdict(queue, "auth-failure", "failed", signal);
       const ingress = createIngress({
         queue,
         dispatch,

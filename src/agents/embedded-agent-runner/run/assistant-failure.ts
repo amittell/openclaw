@@ -1,3 +1,4 @@
+import { redactIdentifier } from "@openclaw/normalization-core/node-crypto";
 import { sanitizeForLog } from "../../../../packages/terminal-core/src/ansi.js";
 import type { ThinkLevel } from "../../../auto-reply/thinking.js";
 import { getAgentRunContext } from "../../../infra/agent-run-registry.js";
@@ -65,7 +66,7 @@ const MAX_EMPTY_ERROR_RETRIES = 3;
 
 type EmbeddedRunAssistantFailureOutcome = {
   action: "retry" | "proceed" | "silent-error-exhausted";
-  thinkLevel: ThinkLevel;
+  thinkLevel: ThinkLevel | undefined;
   authRetryPending: boolean;
   emptyErrorRetries: number;
   overloadProfileRotations: number;
@@ -101,10 +102,11 @@ export async function handleEmbeddedAssistantFailure(input: {
   runtime: Pick<
     ReturnType<PreparedRuntime["snapshot"]>,
     "thinkLevel" | "lastProfileId" | "pluginHarnessOwnsTransport"
-  >;
+  > &
+    Partial<Pick<ReturnType<PreparedRuntime["snapshot"]>, "thinking">>;
   providerOwner: PreparedProviderFailoverOwner | undefined;
   // Profile rotation resets thinking inside the runtime; read it after advancing.
-  getThinkLevel: () => ThinkLevel;
+  getThinkLevel: () => ThinkLevel | undefined;
   runtimeAuthRetry: boolean;
   failover: Pick<
     EmbeddedRunFailoverRetryController,
@@ -156,10 +158,13 @@ export async function handleEmbeddedAssistantFailure(input: {
   } = projectAgentRunAttemptTerminal(attempt.terminal);
   const terminalInterrupted = isEmbeddedRunTerminalInterrupted(terminalState.outcome);
   const { signalOwnedInterruption } = terminalState;
-  const fallbackThinking = pickFallbackThinkingLevel({
-    message: failedAssistant?.errorMessage,
-    attempted: preparedRuntime.attemptedThinking,
-  });
+  const fallbackThinking =
+    runtime.thinking?.kind === "native"
+      ? undefined
+      : pickFallbackThinkingLevel({
+          message: failedAssistant?.errorMessage,
+          attempted: preparedRuntime.attemptedThinking,
+        });
   const authFailure = isAuthAssistantError(failedAssistant);
   const rateLimitFailure = isRateLimitAssistantError(failedAssistant);
   const billingFailure = isBillingAssistantError(failedAssistant);
@@ -325,6 +330,7 @@ export async function handleEmbeddedAssistantFailure(input: {
     stage: "assistant",
     runId: runInput.runParams.runId,
     rawError: failedAssistant?.errorMessage?.trim(),
+    errorCode: failedAssistant?.errorCode,
     failoverReason: effectiveFailoverReason,
     profileFailureReason: assistantProfileFailureReason,
     provider: activeErrorContext.provider,
@@ -414,6 +420,9 @@ export async function handleEmbeddedAssistantFailure(input: {
       provider: activeErrorContext.provider,
       model: activeErrorContext.model,
       result: effectiveFailoverReason === "timeout" ? "timeout" : result,
+      ...(runInput.runParams.modelRun && runtime.lastProfileId
+        ? { authProfileIdHash: redactIdentifier(runtime.lastProfileId) }
+        : {}),
       ...(effectiveFailoverReason ? { reason: effectiveFailoverReason } : {}),
       stage: "assistant",
       ...(status !== undefined ? { status } : {}),
@@ -439,8 +448,11 @@ export async function handleEmbeddedAssistantFailure(input: {
       ...details,
       ...(errorCopy?.providerAuthored
         ? { userMessage: errorCopy.text, providerAuthoredUserMessage: true }
-        : // The reply surface would otherwise read the synthetic 503 as a provider error.
-          errorCopy && isRefusedProviderRoute(assistantFailoverReason, assistantSignal)
+        : // Keep curated model-load and local-daemon copy through fallback aggregation;
+          // neither should be replaced by the generic route_unavailable notice.
+          errorCopy &&
+            (errorCopy.modelLoadFailure ||
+              isRefusedProviderRoute(assistantFailoverReason, assistantSignal))
           ? { userMessage: errorCopy.text }
           : {}),
     });

@@ -517,9 +517,13 @@ function createRawOllamaStreamFn(
               endpoint?.headers,
             ),
           ) ?? {};
+        const endpointHasAuthorization =
+          endpoint?.headers &&
+          Object.keys(endpoint.headers).some((name) => name.toLowerCase() === "authorization");
         if (
           providerOwnsEndpoint &&
           options?.apiKey &&
+          !endpointHasAuthorization &&
           (!headers.Authorization || !isNonSecretApiKeyMarker(options.apiKey))
         ) {
           headers.Authorization = `Bearer ${options.apiKey}`;
@@ -552,6 +556,12 @@ function createRawOllamaStreamFn(
           request: {
             url: chatUrl,
             init: { method: "POST", headers },
+            capture: {
+              sensitiveRequestHeaderNames: Object.keys(headers).filter(
+                (name) =>
+                  name.toLowerCase() !== "content-type" || headers[name] !== "application/json",
+              ),
+            },
             policy: buildOllamaBaseUrlSsrFPolicy(chatUrl),
             ...(options?.signal ? { signal: options.signal } : {}),
             timeoutMs: requestTimeoutMs,
@@ -723,7 +733,7 @@ function createRawOllamaStreamFn(
               : accumulatedRawContent;
           };
 
-          for await (const chunk of parseNdjsonStream(reader)) {
+          for await (const chunk of parseNdjsonStream(reader, headers)) {
             wait.stop();
             throwIfOllamaStreamAborted(options?.signal);
             notifyLlmRequestActivity(options?.signal);

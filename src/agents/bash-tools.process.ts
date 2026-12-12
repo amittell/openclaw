@@ -10,7 +10,7 @@ import type { ManagedRunStdin } from "../process/supervisor/types.js";
 import { cancelBackgroundExecSession, isConfirmedRequestedStop } from "./bash-process-control.js";
 import { missingProcessMessage } from "./bash-process-id.js";
 import {
-  acknowledgeNotifyOnExit,
+  acknowledgeNotifyOnExitFrom,
   type ProcessSession,
   compareProcessSessionStartOrder,
   deleteSession,
@@ -206,7 +206,11 @@ function finishedSessionText(finished: ProcessSession): string {
   );
 }
 
-export function collectFinishedProcess(finished: ProcessSession, pollScope = currentPollScope()) {
+export function collectFinishedProcess(
+  finished: ProcessSession,
+  reader: Pick<ProcessToolDefaults, "agentId" | "sessionKey"> | undefined,
+  pollScope = currentPollScope(),
+) {
   resetPollRetrySuggestion(finished.id);
   const delivery = prepareSessionPoll(finished, pollScope);
   const { output: unreadOutput, outputDropped } = delivery;
@@ -230,7 +234,7 @@ export function collectFinishedProcess(finished: ProcessSession, pollScope = cur
     details: finishedSessionDetails(finished.id, finished),
     acknowledge: () => {
       delivery.acknowledge();
-      acknowledgeNotifyOnExit(finished);
+      acknowledgeNotifyOnExitFrom(finished, reader);
     },
   };
 }
@@ -239,8 +243,9 @@ function finishedPollResult(
   finished: ProcessSession,
   pollScope: object | undefined,
   pollCallId: string,
+  reader: ProcessToolDefaults | undefined,
 ): AgentToolResult<unknown> {
-  const { text, details, acknowledge } = collectFinishedProcess(finished, pollScope);
+  const { text, details, acknowledge } = collectFinishedProcess(finished, reader, pollScope);
   return markShellPollResult(
     attachInternalToolResultAcknowledgement(
       textResult(text, { ...details, output: text, aggregated: finished.aggregated }),
@@ -446,7 +451,7 @@ export function createProcessTool(
           if (!scopedSession) {
             if (scopedFinished) {
               assertCurrent();
-              return finishedPollResult(scopedFinished, pollScope, toolCallId);
+              return finishedPollResult(scopedFinished, pollScope, toolCallId, defaults);
             }
             resetPollRetrySuggestion(sessionId);
             return failText(missingProcessMessage(sessionId));
@@ -471,7 +476,7 @@ export function createProcessTool(
             // Retention admission survives clear/eviction on this exact object.
             // A process removed before exit was never retained; never read a successor.
             if (scopedSession.endedAt !== undefined && isInScope(scopedSession)) {
-              return finishedPollResult(scopedSession, pollScope, toolCallId);
+              return finishedPollResult(scopedSession, pollScope, toolCallId, defaults);
             }
             resetPollRetrySuggestion(sessionId);
             return failText(missingProcessMessage(sessionId));
@@ -526,9 +531,10 @@ export function createProcessTool(
           );
           const runtime = scopedSession ? describeRunningSession(scopedSession) : undefined;
           const ended = record.exited && record.endedAt !== undefined;
+          const emptyLog = scopedSession ? "(no output yet)" : "(no output recorded)";
           const text =
             renderExecDroppedOutputNote(record) +
-            (slice || (scopedSession ? "(no output yet)" : "(no output recorded)")) +
+            (totalLines > 0 ? slice : emptyLog) +
             defaultTailNote(totalLines, window.usingDefaultTail) +
             (ended ? `\n\n${finishedSessionText(record)}` : "");
           const output = runtime
@@ -552,9 +558,10 @@ export function createProcessTool(
             totalChars,
             truncated: record.truncated,
           });
-          // Reading an ended process delivers its result, so retire its completion like poll.
           return ended
-            ? attachInternalToolResultAcknowledgement(result, () => acknowledgeNotifyOnExit(record))
+            ? attachInternalToolResultAcknowledgement(result, () =>
+                acknowledgeNotifyOnExitFrom(record, defaults),
+              )
             : result;
         }
 
@@ -578,7 +585,7 @@ export function createProcessTool(
           const stdin = scopedSession.stdin;
           if (scopedSession.durable) {
             return failText(
-              "Durable processes have no interactive input; use a non-durable process for write/send-keys/submit/paste.",
+              "This background command runs under the host service manager and has no interactive input. To send write/send-keys/submit/paste, start it with pty: true.",
             );
           }
           if (!isWritableStdin(stdin)) {
@@ -602,7 +609,11 @@ export function createProcessTool(
             }
             const cursorKeyMode =
               scopedSession.cursorKeyMode === "unknown" ? undefined : scopedSession.cursorKeyMode;
-            const { data, warnings } = encodeKeySequence(request, cursorKeyMode);
+            const { data, warnings } = encodeKeySequence(
+              request,
+              cursorKeyMode,
+              stdin.terminalName,
+            );
             if (data.length === 0) {
               return failText("No key data provided.");
             }
@@ -615,9 +626,11 @@ export function createProcessTool(
           let payload = inputAction === "submit" ? "\r" : (params.data ?? "");
           if (inputAction === "paste") {
             const text = params.text ?? "";
-            // A shell can interpret newlines and other control characters as keystrokes.
+            // A terminal can interpret control characters as keystrokes; pipes carry data.
             const bracketed =
-              params.bracketed ?? (scopedSession.bracketedPasteEnabled || /\p{Cc}/u.test(text));
+              params.bracketed ??
+              (scopedSession.bracketedPasteEnabled !== undefined &&
+                (scopedSession.bracketedPasteEnabled || /\p{Cc}/u.test(text)));
             payload = encodePaste(text, bracketed);
             if (!payload) {
               return failText("No paste text provided.");

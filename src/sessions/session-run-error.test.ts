@@ -1,6 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { appendSessionTranscriptReport } from "../config/sessions/session-accessor.js";
 import { SessionTranscriptWriterClaimReboundError } from "../config/sessions/session-transcript-writer-claim-error.js";
+import {
+  SKILL_READ_CHANGED_MESSAGE,
+  SKILL_READ_UNAVAILABLE_MESSAGE,
+} from "../skills/skill-read-error.js";
 import { resolveSessionRunError } from "./session-run-error-format.js";
 import { recordGatewaySessionRunFailure } from "./session-run-error.js";
 
@@ -27,10 +31,23 @@ it.each([
     "No answer was returned. Ask again if you still need one.",
     "No answer was returned. Ask again if you still need one. Note: some tool actions may have already been executed — please verify before retrying.",
   ].map((notice) => [notice, notice, notice] as const),
+  ...[SKILL_READ_CHANGED_MESSAGE, SKILL_READ_UNAVAILABLE_MESSAGE].map(
+    (notice) => [`⚠️ ${notice}`, `⚠️ ${notice}`, `⚠️ ${notice}`] as const,
+  ),
   ...storageFailures.map(([error, , summary]) => {
     const content = `⚠️ ${summary} For details, open Settings → Logs in the OpenClaw app or run \`openclaw logs --follow\` in your terminal.`;
     return [error, expect.any(String), content] as const;
   }),
+  [
+    "Managed worktree binding changed.",
+    "Managed worktree binding changed.",
+    "OpenClaw could not start this run because the managed worktree binding changed. Check the session's worktree before retrying.",
+  ],
+  [
+    "managed worktree was removed: /synthetic/workspace-main",
+    expect.any(String),
+    "The managed worktree was removed before this run could start. Select an available worktree or create a new one.",
+  ],
   [
     Object.assign(new Error("EACCES: permission denied, scandir '/synthetic/workspace-main'"), {
       code: "EACCES",
@@ -56,10 +73,9 @@ it.each([
       // A missing answer shows its own sentence as the card title; real failures keep the
       // generic "Couldn't finish this reply" title.
       expect(report.selectReport(undefined)).toMatchObject({
-        details:
-          content === diagnostic
-            ? { summaryAsTitle: true }
-            : expect.not.objectContaining({ summaryAsTitle: true }),
+        details: content.startsWith("No answer was returned.")
+          ? { summaryAsTitle: true }
+          : expect.not.objectContaining({ summaryAsTitle: true }),
       });
       return { ok: true, value: undefined };
     });

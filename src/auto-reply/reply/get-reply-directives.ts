@@ -72,7 +72,6 @@ import {
   recordReplyPreRunRejection,
   resolveReplyOperationRunState,
 } from "./reply-operation-run-state.js";
-import { resolveRuntimePolicySessionKey } from "./runtime-policy-session-key.js";
 import type { TypingController } from "./typing.js";
 
 type AgentDefaults = NonNullable<OpenClawConfig["agents"]>["defaults"];
@@ -95,6 +94,7 @@ export async function resolveReplyDirectives(params: {
   sessionEntry: SessionEntry;
   sessionStore: Record<string, SessionEntry>;
   sessionKey: string;
+  runtimePolicySessionKey: string;
   storePath?: string;
   sessionScope: Parameters<typeof applyInlineDirectiveOverrides>[0]["sessionScope"];
   conversation: PreparedReplyConversation;
@@ -127,6 +127,7 @@ export async function resolveReplyDirectives(params: {
     sessionEntry,
     sessionStore,
     sessionKey,
+    runtimePolicySessionKey,
     storePath,
     conversation,
     isGroup,
@@ -546,14 +547,15 @@ export async function resolveReplyDirectives(params: {
   if (directives.hasElevatedDirective && (!elevatedEnabled || !elevatedAllowed)) {
     typing.cleanup();
     recordReplyPreRunRejection(resolveReplyOperationRunState(opts), "session-directive-rejected");
-    const policySessionKey = resolveRuntimePolicySessionKey({ agentId, cfg, ctx, sessionKey });
     const runtimeSandboxed = (
       await resolveSandboxRuntimeStatusAsync({
         cfg,
         agentId,
         sessionKey,
-        classificationSessionKey: policySessionKey,
-        ...(policySessionKey === sessionKey ? { preparedSessionEntry: targetSessionEntry } : {}),
+        classificationSessionKey: runtimePolicySessionKey,
+        ...(runtimePolicySessionKey === sessionKey
+          ? { preparedSessionEntry: targetSessionEntry }
+          : {}),
       })
     ).sandboxed;
     return {
@@ -711,7 +713,7 @@ export async function resolveReplyDirectives(params: {
         provider,
         modelId: model,
         agentId,
-        sessionKey: resolveRuntimePolicySessionKey({ agentId, cfg, ctx, sessionKey }),
+        sessionKey: runtimePolicySessionKey,
         sessionEntry: targetSessionEntry,
       })
     : undefined;

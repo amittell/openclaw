@@ -1,10 +1,83 @@
+import Observation
 import OpenClawKit
+import Synchronization
 import XCTest
 @testable import OpenClaw
 @testable import OpenClawChatUI
 
 @MainActor
 final class ChatHistoryProjectionTests: XCTestCase {
+    func testWorkReplyClassificationPreservesVisibleText() {
+        let cases: [([OpenClawChatMessageContent], Bool)] = [
+            ([.init(type: "text", text: " Answer ")], true),
+            ([.init(type: "text", text: " \t\u{00A0}"), .init(type: "thinking", thinking: "Private")], false),
+            ([.init(type: "text", text: "<think>Private</think>")], false),
+            ([.init(type: "text", text: "<think>Private</think><final>Answer</final>")], true),
+            ([.init(type: "text", text: "<think>Private"), .init(type: "text", text: "Still hidden</think>")], false),
+            ([.init(type: "text", text: "<think>Private</think>"), .init(type: "text", text: "Answer")], true),
+            ([.init(type: "text", text: "<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\nPrivate")], false),
+        ]
+        for (content, expected) in cases {
+            let message = OpenClawChatMessage(role: "assistant", content: content, timestamp: nil)
+            XCTAssertEqual(message.hasWorkReplyContent, expected)
+            XCTAssertEqual(message.hasWorkReplyContent, ChatMessageVisibleText.hasVisibleText(in: message))
+        }
+
+        let failed = OpenClawChatMessage(
+            role: "assistant",
+            content: [],
+            timestamp: nil,
+            stopReason: "error",
+            errorMessage: "Synthetic failure")
+        XCTAssertTrue(failed.hasWorkReplyContent)
+        XCTAssertEqual(ChatMessageVisibleText.visibleText(in: failed), "Synthetic failure")
+    }
+
+    func testHistoryReplayOnlyPublishesChangedNarration() {
+        let model = self.model()
+        defer { model.detachTransport() }
+        let runID = "replayed-run"
+        model.messages = [.init(
+            role: "assistant",
+            content: [.init(type: "text", text: "Saved")],
+            timestamp: 0,
+            transcriptRunID: runID,
+            phase: "commentary",
+            streamFallback: .init(source: "segment", itemId: "saved", runId: runID))]
+
+        func item(_ id: String, _ seq: Int, _ text: String) -> OpenClawAgentEventPayload {
+            .init(runId: runID, seq: seq, stream: "item", ts: seq, data: [
+                "kind": .init("preamble"), "itemId": .init(id), "phase": .init("end"), "progressText": .init(text),
+            ])
+        }
+        func replay(_ events: [OpenClawAgentEventPayload]) -> UInt64 {
+            let before = model.timelineRevision
+            model.applyInFlightRunSnapshot(.init(
+                sessionKey: "main",
+                sessionId: nil,
+                messages: [],
+                thinkingLevel: nil,
+                inFlightRun: .init(runId: runID, text: "", events: events)), for: model.beginHistoryRequest())
+            return model.timelineRevision - before
+        }
+
+        _ = replay([])
+        let first = item("live", 2, "First")
+        XCTAssertEqual(replay([first]), 1)
+        let rowIDs = model.transcriptMessages.map(\.id)
+        let narrationChanged = Mutex(false)
+        withObservationTracking { _ = model.narration } onChange: { narrationChanged.withLock { $0 = true } }
+        XCTAssertEqual(replay([item("saved", 7, "Older copy"), first, item("live", 1, "Stale")]), 0)
+        XCTAssertFalse(narrationChanged.withLock { $0 })
+        XCTAssertEqual(model.transcriptMessages.map(\.id), rowIDs)
+        XCTAssertEqual(model.transcriptMessages.map(\.rawText), ["Saved", "First"])
+
+        XCTAssertEqual(replay([item("live", 3, "")]), 1)
+        XCTAssertTrue(narrationChanged.withLock { $0 })
+        XCTAssertEqual(replay([first]), 0)
+        XCTAssertEqual(model.transcriptMessages.map(\.rawText), ["Saved"])
+    }
+
     private typealias Projection = ChatTranscriptPresentation
     private lazy var history = Projection.History()
 
@@ -100,6 +173,50 @@ final class ChatHistoryProjectionTests: XCTestCase {
         XCTAssertEqual(ChatMessageVisibleText.visibleText(in: answer), "The route is ready.")
         XCTAssertTrue(answer.hasWorkReplyContent)
         XCTAssertEqual(answer.workRunID, "route")
+    }
+
+    func testNestedToolStretchesStayGroupedWhenReplyTextStreams() async throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "nested-tool-stretches", withExtension: "json"))
+        let wire = try JSONDecoder().decode([AnyCodable].self, from: Data(contentsOf: url))
+        let model = self.model()
+        defer { model.detachTransport() }
+        await model.replaceMessages(OpenClawChatViewModel.decodeMessages(wire))
+        model.adoptRun(runId: "sample-run", bufferedText: "Writing the summary.")
+        XCTAssertEqual(model.streamingAssistantRunID, "sample-run")
+        XCTAssertFalse(model.toolActivities.contains { !$0.isComplete })
+
+        let transcript = self.checked(self.inputs(model))
+        let groups = transcript.rows.compactMap { row -> ChatTranscriptRow.CompletedWork? in
+            guard case let .completedWork(work) = row, work.isActivityRun else { return nil }
+            return work
+        }
+        let steps = groups.map { transcript.toolItems(in: $0.messages, live: model.toolActivities) }
+        XCTAssertEqual(steps.map { $0.map(\.id) }, [
+            [
+                "batch-a",
+                "command-a",
+                "file-1",
+                "file-2",
+                "file-3",
+                "file-4",
+                "chat-1",
+                "chat-2",
+                "chat-3",
+                "search-1",
+                "search-2",
+                "search-3",
+            ],
+            ["batch-b", "batch-c", "command-b"],
+            ["batch-d", "lookup-1", "lookup-2", "command-c"],
+        ])
+        XCTAssertEqual(steps.flatMap(\.self).filter(\.isError).map(\.id), ["batch-b"])
+        XCTAssertEqual(transcript.rows.map { row in
+            row.workMessage.map { ChatMessageVisibleText.visibleText(in: $0) } ?? "[activity]"
+        }, [
+            "Check the sample files.", "[activity]", "The file checks are finished. I’ll check the index.",
+            "[activity]", "The index is ready. I’ll review the two records.", "[activity]",
+            "The records are ready. I’ll write the summary.",
+        ])
     }
 
     func testLiveRunTransitionsReusePreparedHistoryUntilMessagesChange() {

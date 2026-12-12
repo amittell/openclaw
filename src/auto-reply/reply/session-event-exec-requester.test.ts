@@ -194,6 +194,8 @@ async function openCompletionTools(params: RunEmbeddedAgentParams) {
   });
   const toolRunContext = buildEmbeddedAttemptToolRunContext({
     ...params,
+    // An attempt never carries "auto": the run resolves it before dispatch.
+    fastMode: params.fastMode === "auto" ? undefined : params.fastMode,
     model:
       params.provider && params.model ? { provider: params.provider, id: params.model } : undefined,
   });

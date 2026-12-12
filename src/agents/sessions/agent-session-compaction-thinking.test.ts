@@ -1,7 +1,12 @@
+import { PersistentResponsesTurn } from "@openclaw/ai/internal/openai";
 import { expect, it } from "vitest";
-import type { Model } from "../../llm/types.js";
+import {
+  type ProviderPromptState,
+  wrapStreamFnWithProviderPromptState,
+} from "../embedded-agent-runner/provider-prompt-state.js";
 import { createAttemptCompactionThinkingResolver } from "../embedded-agent-runner/run/attempt-compaction-thinking.js";
 import { textStream } from "./agent-session-boundary.test-support.js";
+import { agentSessionAutomaticCompaction } from "./agent-session-compaction.js";
 import {
   createAssistant,
   createTestSession,
@@ -9,45 +14,34 @@ import {
   streamMocks,
   testModel,
 } from "./agent-session-loop-correctness.test-support.js";
-import type { AgentSessionEvent } from "./agent-session-types.js";
+import { checkpointText } from "./compaction/checkpoint.test-support.js";
 import { SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
 
 registerAgentSessionLoopTestLifecycle();
 
-function resolver(thinkingLevel?: "low" | "inherit" | "adaptive" | "ultra") {
-  const compaction = { thinkingLevel };
-  const config = thinkingLevel ? { agents: { defaults: { compaction } } } : undefined;
-  return createAttemptCompactionThinkingResolver({ config }, "main");
-}
-
 it.each([
-  [undefined, undefined, "low"],
-  [undefined, "off", "off"],
-  ["low", "off", "low"],
-  ["inherit", undefined, "high"],
-  ["adaptive", undefined, "medium"],
-  ["ultra", undefined, "high"],
+  [undefined, "low", undefined],
+  ["off", "off", new PersistentResponsesTurn()],
 ] as const)(
-  "applies compaction thinking %s with provider default %s as %s",
-  async (configured, providerDefault, expected) => {
+  "uses fixed compaction effort %s as %s without starting or borrowing a Persistent task",
+  async (providerDefault, expected, activeTurn) => {
     const model = {
       ...testModel,
       reasoning: true,
-      // Leave room for summary instructions and the transport completion reservation.
-      contextWindow: 16_384,
+      contextWindow: 4_096,
       maxTokens: 512,
       ...(providerDefault ? { compactionThinkingDefault: providerDefault } : {}),
     };
     const sessionManager = SessionManager.inMemory();
     for (const [index, turn] of ["old", "latest"].entries()) {
       const timestamp = index * 2 + 1;
-      sessionManager.appendMessage({
+      await sessionManager.appendMessageAsync({
         role: "user",
-        content: turn === "old" ? "Earlier project context. ".repeat(2_500) : `${turn} prompt`,
+        content: `${turn} prompt`,
         timestamp,
       });
-      sessionManager.appendMessage({
+      await sessionManager.appendMessageAsync({
         ...createAssistant(model, `${turn} answer`),
         timestamp: timestamp + 1,
       });
@@ -55,13 +49,7 @@ it.each([
     const reasoning: Array<string | undefined> = [];
     streamMocks.streamSimple.mockImplementation((activeModel, _context, options) => {
       reasoning.push(options?.reasoning);
-      const first = reasoning.length === 1;
-      return textStream(
-        activeModel,
-        first ? "reply" : "summary",
-        "stop",
-        first ? model.contextWindow - 196 : 30,
-      );
+      return textStream(activeModel, checkpointText(), "stop", 30);
     });
     const { session } = await createTestSession({
       model,
@@ -71,32 +59,28 @@ it.each([
         compaction: { enabled: true, reserveTokens: 1_024, keepRecentTokens: 1 },
         retry: { enabled: false },
       }),
-      resolveCompactionThinkingLevel: resolver(configured),
-    });
-    const ends: Array<Extract<AgentSessionEvent, { type: "compaction_end" }>> = [];
-    session.subscribe((event) => {
-      if (event.type === "compaction_end") {
-        ends.push(event);
-      }
+      resolveCompactionThinkingLevel: createAttemptCompactionThinkingResolver({}, "main"),
     });
 
-    await session.prompt("trigger threshold");
+    const state: ProviderPromptState = { persistentReasoning: activeTurn };
+    session.agent.streamFn = wrapStreamFnWithProviderPromptState({
+      streamFn: session.agent.streamFn,
+      state,
+      persistent: true,
+      effectiveContextTokenBudget: model.contextWindow,
+    });
+    const outcome = await session[agentSessionAutomaticCompaction]();
 
-    expect(ends, JSON.stringify(ends)).toMatchObject([
-      { reason: "threshold", outcome: { status: "completed" } },
-    ]);
-    expect(reasoning).toEqual(["high", expected, expected]);
+    expect(outcome.status).toBe("completed");
+    expect(reasoning).toEqual([expected]);
+    expect(streamMocks.streamSimple.mock.calls[0]?.[2]).not.toHaveProperty("persistentReasoning");
+    expect(state.persistentReasoning).toBe(activeTurn);
+
+    await session.prompt("Continue the task.");
+    expect(state.persistentReasoning).toBeInstanceOf(PersistentResponsesTurn);
+    expect(streamMocks.streamSimple.mock.calls[1]?.[2]).toHaveProperty(
+      "persistentReasoning",
+      state.persistentReasoning,
+    );
   },
 );
-
-it.each([
-  { provider: "anthropic", id: "claude-sonnet-4-6" },
-  {
-    provider: "claude-gateway",
-    id: "team-sonnet",
-    params: { canonicalModelId: "claude-sonnet-4-6" },
-  },
-])("runs adaptive summaries at high effort for $provider/$id", (model) => {
-  const candidate: Model = { ...testModel, ...model, api: "anthropic-messages", reasoning: true };
-  expect(resolver("adaptive")(candidate, "low")).toBe("high");
-});

@@ -8,6 +8,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Bot } from "grammy";
+import { buildChannelInboundEventContext } from "openclaw/plugin-sdk/channel-inbound";
 import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import { closeOpenClawStateDatabaseForTest } from "openclaw/plugin-sdk/plugin-state-test-runtime";
 import { closeOpenClawStateDatabaseAsync } from "openclaw/plugin-sdk/sqlite-runtime-testing";
@@ -129,6 +130,8 @@ function createPollingSession(
   params: Pick<SessionOptions, "abortSignal" | "ingress"> & Partial<SessionOptions>,
 ) {
   return new TelegramPollingSession({
+    // 12.10 (#212226) requires the host inbound-context builder.
+    buildContext: buildChannelInboundEventContext,
     token: "tok",
     config: {},
     accountId: "default",

@@ -55,6 +55,7 @@ import {
   type OllamaPluginConfig,
 } from "./src/discovery-shared.js";
 import { ollamaMediaUnderstandingProvider } from "./src/media-understanding-provider.js";
+import { formatOllamaModelPullHint } from "./src/model-errors.js";
 import {
   createLazyOllamaNodeHostCommands,
   createLazyOllamaNodeInferenceTool,
@@ -615,6 +616,25 @@ const createOllamaSharedProviderHooks = (api: OpenClawPluginApi) =>
       matchesOllamaContextOverflowError(errorMessage),
     classifyFailoverReason: ({ errorMessage }) =>
       errorMessage.trim() === OLLAMA_INCOMPLETE_STREAM_ERROR ? "server_error" : undefined,
+    formatUserFacingError: ({ provider, modelId, status, errorMessage }) => {
+      if (
+        status !== 404 ||
+        !modelId ||
+        !/model.*not found/i.test(errorMessage) ||
+        provider === OLLAMA_CLOUD_PROVIDER_ID ||
+        isHostedOllamaCloud(
+          readProviderBaseUrl(
+            resolveConfiguredOllamaProviderConfig({
+              config: api.config,
+              providerId: provider ?? OLLAMA_PROVIDER_ID,
+            }),
+          ),
+        )
+      ) {
+        return undefined;
+      }
+      return `Ollama model "${modelId}" was not found. ${formatOllamaModelPullHint(modelId)} Choose another model in the OpenClaw app instead.`;
+    },
   }) satisfies Partial<ProviderPlugin>;
 
 export default definePluginEntry({
@@ -698,10 +718,11 @@ export default definePluginEntry({
           entries: ctx.entries,
           resolveProviderApiKey: ctx.resolveProviderApiKey,
         }),
-      buildUnknownModelHint: () =>
-        "Ollama Cloud requires an API key. " +
-        'Set OLLAMA_API_KEY or run "openclaw onboard --auth-choice ollama-cloud". ' +
-        "See: https://docs.openclaw.ai/providers/ollama",
+      buildUnknownModelHint: ({ env }) =>
+        readConcreteOllamaApiKey(env.OLLAMA_API_KEY)
+          ? undefined
+          : "Ollama Cloud requires an API key. If needed, set OLLAMA_API_KEY (not ollama-local). " +
+            "Check IDs: `openclaw models list --refresh --provider ollama-cloud`.",
     });
     api.registerProvider({
       id: OLLAMA_PROVIDER_ID,
@@ -953,10 +974,23 @@ export default definePluginEntry({
           ? { ...preparedModel, thinkingLevelMap: configuredModel.thinkingLevelMap }
           : preparedModel;
       },
-      buildUnknownModelHint: () =>
-        "Ollama requires authentication to be registered as a provider. " +
-        'Set OLLAMA_API_KEY="ollama-local" (any value works) or run "openclaw configure". ' +
-        "See: https://docs.openclaw.ai/providers/ollama",
+      buildUnknownModelHint: ({ config, provider, env }) => {
+        const entry = resolveConfiguredOllamaProviderConfig({ config, providerId: provider });
+        const local = isLocalOllamaBaseUrl(readProviderBaseUrl(entry));
+        if (
+          local
+            ? env.OLLAMA_API_KEY?.trim() || shouldUseSyntheticOllamaAuth(entry)
+            : readConcreteOllamaApiKey(env.OLLAMA_API_KEY)
+        ) {
+          return undefined;
+        }
+        return (
+          "Check the model ID with `openclaw models list --refresh --provider ollama`. " +
+          (local
+            ? "If discovery is not configured, set OLLAMA_API_KEY=ollama-local for a keyless server."
+            : "If the server requires a key, check its configured credentials.")
+        );
+      },
     });
   },
 });

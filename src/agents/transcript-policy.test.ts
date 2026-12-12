@@ -91,6 +91,31 @@ describe("resolveTranscriptPolicy", () => {
     });
   }
 
+  it("opts only full-history transports into turn instruction references", () => {
+    for (const [provider, api] of [
+      ["custom-openai-proxy", "anthropic-messages"],
+      ["custom-openai-proxy", "bedrock-converse-stream"],
+      ["anthropic", "anthropic-messages"],
+      ["amazon-bedrock", "bedrock-converse-stream"],
+    ] as const) {
+      expect(resolve(provider, "model", api).supportsTurnInstructionReferences).toBe(true);
+    }
+    for (const provider of ["custom-openai-proxy", "env-sensitive"]) {
+      expect(
+        resolve(provider, "model", "openai-completions").supportsTurnInstructionReferences,
+      ).toBe(true);
+      for (const api of [
+        undefined,
+        "custom",
+        "openai-responses",
+        "openai-chatgpt-responses",
+        "azure-openai-responses",
+      ]) {
+        expect(resolve(provider, "model", api).supportsTurnInstructionReferences).toBe(false);
+      }
+    }
+  });
+
   it("resolves replay policy from each supplied environment", () => {
     for (const mode of ["strict", "loose", "null"]) {
       const policy = resolve("env-sensitive", "env-demo", undefined, {

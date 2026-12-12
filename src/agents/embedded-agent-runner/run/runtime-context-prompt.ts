@@ -1,4 +1,3 @@
-import { projectLegacyRuntimeContextMessage } from "@openclaw/ai/internal/shared";
 import { z } from "zod";
 import {
   setRuntimeContextDataRanges,
@@ -225,7 +224,7 @@ export function projectSystemUpdateMessage(message: AgentMessage): AgentMessage 
   if (kind === "runtime-context" && dataRanges?.length) {
     setRuntimeContextDataRanges(projected, dataRanges);
   }
-  return projectLegacyRuntimeContextMessage(projected);
+  return projected;
 }
 
 function buildContextCustomMessage(

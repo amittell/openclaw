@@ -41,23 +41,32 @@ export async function captureSlackSessionTargetGuard(
 // Reloaded turn contexts inherit the same Bolt app; each new monitor owns a new app.
 const runs = new WeakMap<SlackMonitorContext["app"], Map<string, Set<RegisteredSlackSessionRun>>>();
 
-function addressKey(address: SlackSessionAddress): string {
-  return JSON.stringify([address.eventScope?.teamId ?? "", address.channelId, address.threadTs]);
+function addressKey(
+  address: SlackSessionAddress,
+  kind: "publisher" | "request" = "publisher",
+): string {
+  return JSON.stringify([
+    address.eventScope?.teamId ?? "",
+    address.channelId,
+    address.threadTs,
+    kind,
+  ]);
 }
 
-/** Registers the exact publisher before status/output; the dispatch owner must release it. */
+/** The dispatch owner releases both publishers and inbound-only request anchors. */
 export function registerSlackSessionRun(
   ctx: SlackMonitorContext,
-  address: SlackSessionAddress,
+  address: SlackSessionAddress & { requestRootTs?: string },
   route: ResolvedAgentRoute,
   explicitlyAddressed = false,
 ): () => void {
-  if (!address.threadTs) {
+  const threadTs = address.threadTs ?? address.requestRootTs;
+  if (!threadTs) {
     return () => {};
   }
   const byAddress = runs.get(ctx.app) ?? new Map<string, Set<RegisteredSlackSessionRun>>();
   runs.set(ctx.app, byAddress);
-  const key = addressKey(address);
+  const key = addressKey({ ...address, threadTs }, address.threadTs ? "publisher" : "request");
   const targets = byAddress.get(key) ?? new Set<RegisteredSlackSessionRun>();
   byAddress.set(key, targets);
   const target = { route, explicitlyAddressed, isActive: () => targets.has(target) };
@@ -81,6 +90,16 @@ export function hasAddressedSlackSessionRun(
     }
   }
   return false;
+}
+
+export function getSlackThreadReplySessionKey(
+  ctx: SlackMonitorContext,
+  address: SlackSessionAddress,
+) {
+  const requests = runs.get(ctx.app)?.get(addressKey(address, "request"));
+  return requests
+    ? [...requests].at(-1)?.route.sessionKey
+    : getSlackSessionRuns(ctx, address).at(-1)?.route.sessionKey;
 }
 
 export function getSlackSessionRuns(ctx: SlackMonitorContext, address: SlackSessionAddress) {

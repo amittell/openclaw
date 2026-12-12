@@ -307,6 +307,7 @@ describe("refreshGatewayHealthSnapshot", () => {
               lastEventAt: time,
               lastMessageAt: time,
               lastRunActivityAt: time,
+              lastDirectDispatchAt: time,
             },
           },
         },

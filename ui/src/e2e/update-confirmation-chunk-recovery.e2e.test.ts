@@ -80,9 +80,9 @@ async function startReleaseSwitchProxy(upstream: URL) {
 
 async function clickUpdate(page: Page) {
   await page
-    .locator("#config-section-update")
-    .getByRole("button", { name: "Update Gateway…", exact: true })
-    .click({ timeout: 1_000 });
+    .locator(".updates-timeline")
+    .getByRole("button", { name: "Update and restart", exact: true })
+    .click();
 }
 
 suite.define(() => {
@@ -100,7 +100,7 @@ suite.define(() => {
           // While the previous release serves, each failure shows guidance and schedules a
           // guarded document reload, so read the message in the same poll that clicks.
           await page.goto(`${proxy.baseUrl}settings/updates`);
-          const alert = page.locator("#config-section-update").getByRole("alert");
+          const alert = page.locator(".updates-layout [role=alert]");
           let message = "";
           await expect
             .poll(

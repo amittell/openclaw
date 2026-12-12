@@ -51,6 +51,8 @@ function createHandleParams(
     sessionEntry,
     sessionStore: { [sessionKey]: sessionEntry },
     sessionKey,
+    // 12.10 requires the runtime policy session key on the core params.
+    runtimePolicySessionKey: sessionKey,
     elevatedEnabled: false,
     elevatedAllowed: false,
     defaultProvider: "anthropic",

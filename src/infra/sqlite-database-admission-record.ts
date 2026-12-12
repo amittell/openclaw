@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import fs, { type BigIntStats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import path from "node:path";
 import { setEnvironmentData, threadId } from "node:worker_threads";
+import { resolveGlobalSingleton } from "../shared/global-singleton.js";
 import type { SqliteCleanCloseSealRefusal } from "./sqlite-clean-close-seal.js";
 import {
   changedAdmissionEntries,
@@ -9,20 +10,19 @@ import {
 } from "./sqlite-database-admission-delta.js";
 import { SQLITE_DATABASE_ADMISSIONS_KEY } from "./sqlite-database-admission-key.js";
 import {
-  scopeRetention,
-  snapshotWriteScopes,
-  writeScopeBytes,
-  type ScopedWriteRevision,
-  type WriteScopeBuckets,
-} from "./sqlite-database-admission-write-scope-buckets.js";
-import {
   advanceSqliteDatabaseGeneration,
   readSqliteDatabaseGeneration,
   SqliteDatabaseGenerationSlot,
   SQLITE_DATABASE_GENERATION_LENGTH,
 } from "./sqlite-database-generation.js";
 import {
-  isSoleDatabaseFileDescriptor,
+  CLOSED_DESCRIPTOR,
+  EMPTY_DESCRIPTOR,
+  closeSqliteAdmissionDescriptors,
+  createSqliteAdmissionDescriptors,
+  readRacingDescriptor,
+  type SqliteAdmissionDescriptors,
+  readSqliteDatabaseAdmissionIdentity,
   readDatabaseIdentityBirthtime,
   normalizeDatabasePath,
   type DatabaseFileIdentity,
@@ -32,11 +32,8 @@ export {
   advanceSqliteDatabaseGeneration,
   readSqliteDatabaseGeneration,
   SqliteDatabaseGenerationSlot,
+  readSqliteDatabaseAdmissionIdentity,
 };
-
-export function readSqliteDatabaseAdmissionIdentity(file: BigIntStats): string {
-  return `${file.dev}:${file.ino}:${readDatabaseIdentityBirthtime(file)}`;
-}
 
 const decodedValue = Symbol.for("openclaw.sqliteDatabaseAdmission.decodedValue");
 
@@ -75,9 +72,19 @@ export type StagedAdmissionFact = AdmissionFactValue &
   Pick<AdmissionFact, "revision" | "schemaDependent"> & {
     ddlRevision: number;
   };
-export type { ScopedWriteRevision };
+export type ScopedWriteRevision = {
+  identity: string;
+  // Revision, retirement, and active effect pins share custody across admission snapshots.
+  state: Int32Array<SharedArrayBuffer>;
+};
 
 const MAX_WRITE_SCOPE_BYTES = 1024 * 1024;
+const scopeRetention = resolveGlobalSingleton(
+  Symbol.for("openclaw.sqliteDatabaseWriteScopeRetention"),
+  () => new WeakMap<Map<string, ScopedWriteRevision>, { bytes: number; retired: Set<string> }>(),
+);
+// Account for UTF-16 keys plus the UUID, shared cell, and map/snapshot entries.
+const writeScopeBytes = (key: string) => key.length * 2 + 256;
 
 /** Idle receipts cache freshness; active effect guards retain their exact shared cells. */
 export function retainSqliteDatabaseWriteScope(
@@ -129,10 +136,12 @@ export function pruneSqliteDatabaseWriteScopes(record: Admission): boolean {
 }
 
 export type Admission = {
+  descriptor: number;
+  // Workers started after a package swap can inherit a single-descriptor host's records.
+  racingDescriptor?: SqliteAdmissionDescriptors["racingDescriptor"];
   identity: string;
   physicalIdentity: DatabaseFileIdentity;
   location: string;
-  descriptor: number;
   descriptorOwner: number;
   generationId: string;
   generation: SharedArrayBuffer;
@@ -178,12 +187,19 @@ export function readSqliteDatabaseAdmissions(value: unknown): SqliteDatabaseAdmi
   return Array.isArray(value) ? (value as SqliteDatabaseAdmissions) : undefined;
 }
 
-export function isSqliteDatabaseAdmissionRetired(record: Pick<Admission, "generation">): boolean {
-  return readSqliteDatabaseGeneration(record, "retired") !== 0;
+export function isSqliteDatabaseAdmissionRetired(
+  record: Pick<Admission, "generation" | "racingDescriptor">,
+  generation = new Int32Array(record.generation),
+): boolean {
+  return (
+    Atomics.load(generation, SqliteDatabaseGenerationSlot.retired) !== 0 ||
+    (record.racingDescriptor !== undefined &&
+      Atomics.load(record.racingDescriptor, 0) < EMPTY_DESCRIPTOR)
+  );
 }
 
 export function isSqliteDatabaseAdmissionFactCurrent(
-  record: Pick<Admission, "generation">,
+  record: Pick<Admission, "generation" | "racingDescriptor">,
   fact: AdmissionFact,
 ): boolean {
   return (
@@ -255,11 +271,65 @@ export function revokeSqliteDatabaseAdmissionFacts(record: Admission | undefined
   advanceSqliteDatabaseGeneration(record, "factRevision");
 }
 
+// Bucket snapshots bound copy-on-write work without retaining a history of revisions.
+const EMPTY_WRITE_SCOPE_BUCKETS = Array.from(
+  { length: 128 },
+  () => new Map<string, ScopedWriteRevision>(),
+);
+type WriteScopeBuckets = typeof EMPTY_WRITE_SCOPE_BUCKETS;
 type PublishedAdmission = {
   metadata: Omit<Admission, "writeScopes">;
   writeScopes: WriteScopeBuckets;
   snapshot: AdmissionSnapshot;
 };
+
+function snapshotWriteScopes(
+  current: Admission["writeScopes"],
+  previous: WriteScopeBuckets = EMPTY_WRITE_SCOPE_BUCKETS,
+  keys?: readonly string[],
+): WriteScopeBuckets {
+  let buckets = previous;
+  const retention = scopeRetention.get(current);
+  const visit = (value: ScopedWriteRevision | undefined, key: string) => {
+    let hash = 0;
+    for (let index = 0; index < key.length; index++) {
+      hash = (hash * 31 + key.charCodeAt(index)) | 0;
+    }
+    const index = hash & (EMPTY_WRITE_SCOPE_BUCKETS.length - 1);
+    const retired = !value || Atomics.load(value.state, 1) !== 0;
+    if (retired) {
+      if (current.delete(key) && retention) {
+        retention.bytes -= writeScopeBytes(key);
+      }
+    }
+    if (retired ? !previous[index]!.has(key) : previous[index]!.get(key) === value) {
+      return;
+    }
+    if (buckets === previous) {
+      buckets = previous.slice();
+    }
+    if (buckets[index] === previous[index]) {
+      buckets[index] = new Map(previous[index]);
+    }
+    if (retired) {
+      buckets[index]!.delete(key);
+    } else {
+      buckets[index]!.set(key, value!);
+    }
+  };
+  if (keys) {
+    for (const key of keys) {
+      visit(current.get(key), key);
+    }
+  } else {
+    current.forEach(visit);
+  }
+  for (const key of retention?.retired ?? []) {
+    visit(current.get(key), key);
+  }
+  retention?.retired.clear();
+  return buckets;
+}
 
 export type SqliteDatabaseAdmissionCursor = {
   revision: number;
@@ -270,11 +340,10 @@ export function createSqliteDatabaseAdmissionCursor(): SqliteDatabaseAdmissionCu
   return { revision: -1, records: new WeakMap() };
 }
 
-export type SqliteDatabaseDescriptorCustody = Pick<Admission, "descriptor" | "facts"> & {
+export type SqliteDatabaseDescriptorCustody = SqliteAdmissionDescriptors & {
+  facts: Admission["facts"];
   file: BigIntStats;
   location: string;
-  /** Same-file descriptors acquired after native admission won custody; they retire with it. */
-  additionalDescriptors?: Set<number>;
 };
 
 export class SqliteDatabaseAdmissionRegistry {
@@ -394,21 +463,46 @@ export class SqliteDatabaseAdmissionRegistry {
     }
   }
 
-  /** Physical custody survives a cancelled caller without publishing native authority. */
-  retainDescriptorCustody(location: string, descriptor: number, opened: BigIntStats): void {
-    const identity = readSqliteDatabaseAdmissionIdentity(opened);
-    const existing = this.descriptors.get(identity);
-    if (!existing) {
-      this.descriptors.set(identity, { location, descriptor, file: opened, facts: new Map() });
-    } else if (existing.descriptor !== descriptor) {
-      // A synchronous native open can acquire custody while async fstat is pending.
-      // Keep both descriptors until joint retirement; closing either can drop POSIX locks.
-      (existing.additionalDescriptors ??= new Set()).add(descriptor);
+  getDescriptorCustody(identity: string): SqliteDatabaseDescriptorCustody | undefined {
+    const custody = this.descriptors.get(identity);
+    if (custody && readRacingDescriptor(custody) === CLOSED_DESCRIPTOR) {
+      this.descriptors.delete(identity);
+      return undefined;
     }
+    return custody;
+  }
+
+  /** Physical custody survives cancellation without publishing native authority. */
+  retainDescriptorCustody(
+    location: string,
+    descriptor: number,
+    opened: BigIntStats,
+  ): SqliteDatabaseDescriptorCustody {
+    const identity = readSqliteDatabaseAdmissionIdentity(opened);
+    const existing = this.getDescriptorCustody(identity);
+    if (existing) {
+      if (existing.descriptor !== descriptor) {
+        // Async preparation is serialized. Only the first synchronous lookup can race it.
+        const slot = existing.racingDescriptor;
+        const previous = Atomics.compareExchange(slot, 0, EMPTY_DESCRIPTOR, descriptor);
+        if (previous !== EMPTY_DESCRIPTOR && previous !== descriptor) {
+          throw new Error("SQLite cannot adopt another descriptor for this file");
+        }
+      }
+      return existing;
+    }
+    const custody = {
+      ...createSqliteAdmissionDescriptors(descriptor),
+      location,
+      file: opened,
+      facts: new Map<string, AdmissionFact>(),
+    };
+    this.descriptors.set(identity, custody);
+    return custody;
   }
 
   retainDescriptor(location: string, descriptor: number, opened: BigIntStats): Admission {
-    const retained = this.descriptors.get(readSqliteDatabaseAdmissionIdentity(opened));
+    const retained = this.retainDescriptorCustody(location, descriptor, opened);
     const record: Admission = {
       identity: readSqliteDatabaseAdmissionIdentity(opened),
       physicalIdentity: {
@@ -416,8 +510,9 @@ export class SqliteDatabaseAdmissionRegistry {
         birthtime: readDatabaseIdentityBirthtime(opened),
       },
       location,
-      descriptor,
+      descriptor: retained.descriptor,
       descriptorOwner: 0,
+      racingDescriptor: retained.racingDescriptor,
       generationId: randomUUID(),
       generation: new SharedArrayBuffer(
         Int32Array.BYTES_PER_ELEMENT * SQLITE_DATABASE_GENERATION_LENGTH,
@@ -427,20 +522,15 @@ export class SqliteDatabaseAdmissionRegistry {
       writeScopeRevision: 0,
       references: new Map(),
       facts: new Map(
-        [...(retained?.facts ?? [])]
+        [...retained.facts]
           .filter(([, fact]) => Atomics.load(new Int32Array(fact.current), 0) === 1)
           .map(([name, fact]) => [name, { ...fact, revision: 0 }]),
       ),
     };
     this.records.set(record.identity, record);
-    const custody =
-      retained?.descriptor === descriptor
-        ? retained
-        : { location, descriptor, file: opened, facts: new Map<string, AdmissionFact>() };
-    custody.location = location;
-    custody.file = opened;
-    custody.facts = new Map();
-    this.descriptors.set(record.identity, custody);
+    // The first descriptor and custody object remain canonical across generations.
+    retained.location = location;
+    retained.facts = new Map();
     this.observeLocation(location, record.identity);
     this.publish(record);
     return record;
@@ -449,23 +539,20 @@ export class SqliteDatabaseAdmissionRegistry {
   /** Only the joined lifecycle owner may release a retained descriptor. */
   retireDescriptor(identity: string, options: { requireSoleDescriptor?: boolean }): boolean {
     const record = this.records.get(identity);
-    const descriptor = this.descriptors.get(identity)?.descriptor ?? record?.descriptor;
-    const extras = this.descriptors.get(identity)?.additionalDescriptors;
-    if (descriptor === undefined) {
-      return false;
-    }
-    const file = fs.fstatSync(descriptor, { bigint: true });
+    const owner = this.descriptors.get(identity) ?? record;
     if (
-      file.nlink > 1n ||
-      (options.requireSoleDescriptor && !isSoleDatabaseFileDescriptor(descriptor, file, extras))
+      !owner?.racingDescriptor ||
+      !closeSqliteAdmissionDescriptors(
+        { descriptor: owner.descriptor, racingDescriptor: owner.racingDescriptor },
+        identity,
+        options,
+      )
     ) {
       return false;
     }
     if (record) {
       Atomics.store(new Int32Array(record.generation), SqliteDatabaseGenerationSlot.retired, 1);
     }
-    fs.closeSync(descriptor);
-    extras?.forEach(fs.closeSync);
     this.descriptors.delete(identity);
     this.forget(identity);
     this.publish();
@@ -477,14 +564,15 @@ export class SqliteDatabaseAdmissionRegistry {
     if (selected && !isBatch && this.records.get(selected.identity) !== selected) {
       return;
     }
-    // Another isolate can retire shared custody. Reclaim it at publication, not on every request.
+    // A logical row can retire before another isolate closes its shared custody.
+    // Reclaim closed physical owners even when no logical row remains to point to them.
+    for (const [identity, retained] of this.descriptors) {
+      if (Atomics.load(retained.racingDescriptor, 0) === CLOSED_DESCRIPTOR) {
+        this.descriptors.delete(identity);
+      }
+    }
     for (const current of this.records.values()) {
       if (isSqliteDatabaseAdmissionRetired(current)) {
-        if (readSqliteDatabaseGeneration(current, "retired") === 1) {
-          // A worker can retire the shared descriptor; its host still owns any extras.
-          this.descriptors.get(current.identity)?.additionalDescriptors?.forEach(fs.closeSync);
-          this.descriptors.delete(current.identity);
-        }
         this.forget(current.identity);
         continue;
       }

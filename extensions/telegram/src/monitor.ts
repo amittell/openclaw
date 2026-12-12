@@ -52,7 +52,7 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
     opts.proxyFetch ?? (account.config.proxy ? makeProxyFetch(account.config.proxy) : undefined);
 
   // SAFETY: Gateway startup supplies the full plugin channel runtime; the surface type is the minimal external view.
-  const pluginChannelRuntime = opts.channelRuntime as PluginRuntime["channel"] | undefined;
+  const pluginChannelRuntime = opts.channelRuntime as PluginRuntime["channel"];
 
   const pollingLease = opts.useWebhook
     ? undefined
@@ -108,7 +108,7 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
       ownerAgentId,
       config: cfg,
       runtime: opts.runtime,
-      buildContext: pluginChannelRuntime?.inbound.buildContext,
+      buildContext: pluginChannelRuntime.inbound.buildContext,
       // Pass the owning runtime's bound dispatcher through to the turn plan.
       dispatchReplyFromConfig: pluginChannelRuntime?.reply?.dispatchReplyFromConfig,
       abortSignal: opts.abortSignal,

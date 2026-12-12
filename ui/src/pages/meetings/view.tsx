@@ -149,6 +149,8 @@ function ReadBoundary(props: {
 }
 
 function MeetingRow(props: TranscriptsViewProps & { entry: TranscriptSessionSummary }) {
+  let row!: HTMLAnchorElement;
+  onSettled(() => props.onLibraryRow?.(props.entry.selector, row));
   const selection = () => ({ selector: props.entry.selector, find: null, tab: null });
   const participants = () => props.entry.participants.slice(0, 3).join(", ");
   const duration = () =>
@@ -160,6 +162,7 @@ function MeetingRow(props: TranscriptsViewProps & { entry: TranscriptSessionSumm
   return (
     <li>
       <a
+        ref={(element) => (row = element)}
         class={[
           "transcripts-list__entry",
           "meetings-row",
@@ -174,7 +177,9 @@ function MeetingRow(props: TranscriptsViewProps & { entry: TranscriptSessionSumm
           pathForRoute("meetings", props.basePath) +
           transcriptRouteSearch(props.search, selection())
         }
-        onClick={(event) => handleNavigationClick(event, () => props.onNavigate(selection()))}
+        onClick={(event) =>
+          handleNavigationClick(event, () => props.onNavigate(selection(), event.currentTarget))
+        }
       >
         <span class="meetings-row__title">
           {props.entry.title || props.entry.providerName || props.entry.providerId}
@@ -584,7 +589,7 @@ export function TranscriptsView(props: TranscriptsViewProps) {
   const phone = createPhoneLayout();
   const captureHref = () =>
     pathForRoute(captureTarget.routeId, props.basePath) + captureTarget.search + captureTarget.hash;
-  const refreshDisabled = () => !props.connected || !props.allowed || props.listLoading;
+  const canRefresh = () => props.connection === "connected" && props.allowed;
   const pageMenu = () => (
     <Menu
       id="meetings-page-menu"
@@ -608,7 +613,7 @@ export function TranscriptsView(props: TranscriptsViewProps) {
           id: "refresh",
           label: t("common.refresh"),
           icon: <Icon name="refresh" />,
-          disabled: refreshDisabled(),
+          disabled: !canRefresh() || props.listLoading,
         },
       ]}
       onSelect={(item) => {
@@ -641,14 +646,16 @@ export function TranscriptsView(props: TranscriptsViewProps) {
               <RefreshButton
                 label={t("common.refresh")}
                 busy={props.listLoading}
-                disabled={!props.connected || !props.allowed}
+                disabled={!canRefresh()}
                 onClick={() => props.onRefresh()}
               />
             </div>
           )
         }
       />
-      {!props.connected ? (
+      {props.connection === "connecting" ? (
+        <LoadingIndicator label={t("meetings.loadingMeetings")} />
+      ) : props.connection === "unavailable" ? (
         <div class="transcripts-notice" role="status">
           {t("transcripts.disconnected")}
         </div>

@@ -233,6 +233,7 @@ check_gateway_probes() { test -n "$gateway_pid"; test -f "$READY"; }
 stop_gateway() { :; }
 phase() { shift; "$@"; }
 registry_before="$NPM_CONFIG_REGISTRY"
+serving_candidate_identity=""
 normalize_baseline
 if [ "$STAGE" = install ]; then
   install_baseline
@@ -367,7 +368,10 @@ openclaw_e2e_wait_gateway_ready() {
   baseline_ready=1
 }
 run_update() {
-  test "$baseline_installed" = 1 && test "$baseline_ready" = 1 || exit 1
+  if [ "$baseline_installed" != 1 ] || [ "$baseline_ready" != 1 ]; then
+    echo "update reached before the published baseline was ready on port $EXPECTED_PORT" >&2
+    exit 1
+  fi
   test "$NPM_CONFIG_REGISTRY" = "$registry_before" || exit 1
   test "$npm_config_registry" = "$registry_before" || exit 1
   test "$BUN_CONFIG_REGISTRY" = "$registry_before" || exit 1

@@ -285,7 +285,6 @@ export function installContextEngineLoopHook(params: {
       lastSeenLength = null;
       lastAssembledView = null;
       lastSentView = null;
-      params.onCompactionRequest?.(false);
     }
 
     // Seed the loop fence from the attempt's pre-prompt message count when available.

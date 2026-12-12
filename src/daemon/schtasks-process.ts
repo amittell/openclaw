@@ -15,10 +15,7 @@ import { resolveSqliteInspectionSignal } from "../infra/sqlite-readonly-worker-c
 import { parseTcpPort, parseTcpPortFromArgs } from "../infra/tcp-port.js";
 import { getWindowsSystem32ExePath } from "../infra/windows-install-roots.js";
 import { readWindowsProcessArgsSync } from "../infra/windows-port-pids.js";
-import {
-  isWindowsProcessDefinitelyExited,
-  readWindowsProcessStartTimeSync,
-} from "../infra/windows-process-start.js";
+import { readWindowsProcessStartTimeSync } from "../infra/windows-process-start.js";
 import { ignoreNonCleanupCommandError } from "../process/exec-result.js";
 import { killProcessTree } from "../process/kill-tree.js";
 import { parseWindowsNativeCommandLine } from "../process/windows-command-line.js";
@@ -57,8 +54,6 @@ import { assertGatewayServiceUpdateCurrent } from "./service-update-authority.js
 import { WINDOWS_TASK_SUPERVISOR_FLAG } from "./windows-task-supervisor-contract.js";
 
 const WINDOWS_FORCED_PROCESS_EXIT_TIMEOUT_MS = 15_000;
-
-class ScheduledTaskStopRefusal extends Error {}
 
 export function resolveScheduledTaskCommandPort(
   env: GatewayServiceEnv,
@@ -146,6 +141,7 @@ async function resolveScheduledTaskGatewayOwnership(
   }
   const starts = new Map<number, number | null>();
   const signal = resolveSqliteInspectionSignal(getAsyncWorkSignal());
+  const changed = new Error("Gateway owner changed before terminating the captured process");
   const exited = new Error("Captured Gateway task process exited before termination");
   const matchesOwner = (current: NonNullable<typeof owner>, pid?: number) =>
     owner &&
@@ -169,17 +165,11 @@ async function resolveScheduledTaskGatewayOwnership(
     if (pid !== undefined && starts.has(pid)) {
       const capturedStart = starts.get(pid);
       const currentStart = readWindowsProcessStartTimeSync(pid, 5_000, ownerEnv);
-      if (
-        currentStart === null &&
-        (isWindowsProcessDefinitelyExited(pid) ||
-          probeWindowsTasklistProcessState(pid) === "missing")
-      ) {
+      if (currentStart === null && probeWindowsTasklistProcessState(pid) === "missing") {
         throw exited;
       }
       if (currentStart === null || currentStart !== capturedStart) {
-        throw new ScheduledTaskStopRefusal(
-          `Could not verify captured process identity (pid ${pid}).`,
-        );
+        throw changed;
       }
     }
   };
@@ -188,6 +178,7 @@ async function resolveScheduledTaskGatewayOwnership(
     pids,
     port,
     env: ownerEnv,
+    changed,
     exited,
     assertProcessCurrent,
     acquireTerminationExclusion() {
@@ -241,7 +232,7 @@ async function resolveScheduledTaskGatewayOwnership(
         return;
       }
       if (!current || !matchesOwner(current, pid)) {
-        throw new ScheduledTaskStopRefusal("Gateway owner changed: the lease no longer matches.");
+        throw changed;
       }
     },
   };
@@ -574,7 +565,7 @@ export async function terminateScheduledTaskGatewayListeners(
       }, stop.end);
       stop.onSettlement?.(fact);
       if (fact.status === "replaced") {
-        throw new ScheduledTaskStopRefusal("The Scheduled Task run changed during stop.");
+        throw ownership.changed;
       }
       if (fact.status === "unavailable") {
         if (!stop.restart || !ownership.pids.length) {
@@ -590,10 +581,10 @@ export async function terminateScheduledTaskGatewayListeners(
     return await (resources ? resources.run(terminate) : terminate());
   } catch (error) {
     errors.push(error);
-    if (!stop || !(error instanceof ScheduledTaskStopRefusal)) {
+    if (!stop || error !== ownership.changed) {
       throw error;
     }
-    stop.warn(`Gateway replacement or unverified process preserved during stop. ${error.message}`);
+    stop.warn("Gateway replacement or unverified process preserved during stop.");
     return null;
   } finally {
     // Failed drainage is terminal for native CLI control; retain exclusion until process exit.

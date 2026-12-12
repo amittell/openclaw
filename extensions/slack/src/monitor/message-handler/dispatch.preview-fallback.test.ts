@@ -18,7 +18,7 @@ import { buildSlackCompleteBlocksFallbackText } from "../../blocks-fallback.js";
 import { slackSetupPlugin } from "../../channel.setup.js";
 import type { SlackSendResult } from "../../send-results.js";
 import type * as SlackStreaming from "../../streaming.js";
-import { getSlackSessionRuns } from "../session-run-targets.js";
+import { getSlackSessionRuns, hasAddressedSlackSessionRun } from "../session-run-targets.js";
 import {
   checkpoint,
   nativeChunks,
@@ -1053,6 +1053,7 @@ it.each([false, true])(
   async (executed) => {
     const prepared: Parameters<typeof dispatchPreparedSlackMessage>[0] = createPreparedSlackMessage(
       {
+        ctxPayload: { ChatType: "channel", MentionSource: "explicit_bot" },
         turnAdoptionLifecycle: {
           admission: "exclusive",
           onAdopted: async () => {},
@@ -1067,6 +1068,7 @@ it.each([false, true])(
         expect(
           getSlackSessionRuns(prepared.ctx, address).map(({ route }) => route.sessionKey),
         ).toEqual([prepared.route.sessionKey]);
+        expect(hasAddressedSlackSessionRun(prepared.ctx, address)).toBe(true);
         capturedReplyOptions?.turnAdoptionLifecycle?.onDeferred?.();
       }),
     ];
@@ -1074,17 +1076,20 @@ it.each([false, true])(
     expect(getSlackSessionRuns(prepared.ctx, address).map(({ route }) => route.sessionKey)).toEqual(
       [prepared.route.sessionKey],
     );
+    expect(hasAddressedSlackSessionRun(prepared.ctx, address)).toBe(false);
     const endQueuedRun = executed
       ? capturedReplyOptions?.queuedDeliveryCorrelations?.[0]?.begin()
       : undefined;
     await capturedReplyOptions?.turnAdoptionLifecycle?.onSettled?.();
     expect(getSlackSessionRuns(prepared.ctx, address)).toHaveLength(executed ? 1 : 0);
+    expect(hasAddressedSlackSessionRun(prepared.ctx, address)).toBe(executed);
     expect(getSlackSessionRuns({ ...prepared.ctx }, address)).toHaveLength(executed ? 1 : 0);
     const restarted: Parameters<typeof dispatchPreparedSlackMessage>[0] =
       createPreparedSlackMessage();
     expect(getSlackSessionRuns(restarted.ctx, address)).toEqual([]);
     endQueuedRun?.();
     expect(getSlackSessionRuns(prepared.ctx, address)).toEqual([]);
+    expect(hasAddressedSlackSessionRun(prepared.ctx, address)).toBe(false);
   },
 );
 
@@ -1093,28 +1098,33 @@ it.each(["explicit_bot", "none"])(
   async (MentionSource) => {
     const { resolveSlackThreadMentionPolicy } = await import("./prepare-thread-mentions.js");
     const prepared: PreparedSlackMessage = createPreparedSlackMessage({
-      cfg: { channels: { slack: { implicitMentions: { threadParticipation: true } } } },
       ctxPayload: { ChatType: "channel", MentionSource },
+      eventScope: { teamId: "T1", client: {} },
     });
     const followUp = { ...prepared.message, ts: "171234.222", text: "one more detail" };
-    const mentionPolicy = (strict = false) =>
+    const mentionPolicy = (options?: { strict?: boolean; teamId?: string }) =>
       resolveSlackThreadMentionPolicy({
         ctx: prepared.ctx,
-        account: strict
+        account: options?.strict
           ? { ...prepared.account, config: { requireMentionInBotThreads: true } }
           : prepared.account,
-        message: strict ? { ...followUp, parent_user_id: prepared.ctx.botUserId } : followUp,
+        message: options?.strict
+          ? { ...followUp, parent_user_id: prepared.ctx.botUserId }
+          : followUp,
         conversation: { isRoom: true, isDirectMessage: false, channelConfig: null },
         thread: { isThreadReply: true, threadTs: THREAD_TS },
         wasMentioned: false,
+        teamId: options?.teamId ?? "T1",
         getThreadStarter: async () => null,
       });
     mockedReplyOptionEvents = [
       checkpoint(async () => {
+        expect(recordSlackThreadParticipationMock).not.toHaveBeenCalled();
         expect((await mentionPolicy()).implicitMentionKinds).toEqual(
           MentionSource === "explicit_bot" ? ["bot_thread_participant"] : [],
         );
-        expect(await mentionPolicy(true)).toMatchObject({
+        expect((await mentionPolicy({ teamId: "T2" })).implicitMentionKinds).toEqual([]);
+        expect(await mentionPolicy({ strict: true })).toMatchObject({
           requireMention: true,
           implicitMentionKinds: [],
         });
@@ -2352,11 +2362,20 @@ it.each(["update", "completion"])(
     });
 
     await dispatch();
-
-    expect(stopSlackStreamMock).not.toHaveBeenCalled();
-    expect(deliverRepliesMock).toHaveBeenCalledOnce();
-    expectDeliverReplyCall(0, FINAL_REPLY_TEXT);
-    expect(emitSlackMessageSentHooksMock).toHaveBeenCalledExactlyOnceWith(
+    if (phase === "update") {
+      // Slack ended the stream mid-turn: it is never stopped, and the card
+      // continues on a new stream that carries the final.
+      expect(startSlackStreamMock).toHaveBeenCalledTimes(2);
+      expect(stopSlackStreamMock).toHaveBeenCalledOnce();
+      expect(stopSlackStreamMock.mock.calls[0]?.[0]).not.toHaveProperty("session", session);
+      expect(deliverRepliesMock).not.toHaveBeenCalled();
+    } else {
+      expect(stopSlackStreamMock).not.toHaveBeenCalled();
+      expect(deliverRepliesMock).toHaveBeenCalledOnce();
+      expectDeliverReplyCall(0, FINAL_REPLY_TEXT);
+    }
+    expect(emitSlackMessageSentHooksMock).toHaveBeenNthCalledWith(
+      1,
       expect.objectContaining({
         content: "acknowledged narration",
         success: true,

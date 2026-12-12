@@ -678,7 +678,7 @@
           }
         },
         "reported": "Scribe 报告：{summary}",
-        "missingTools": "此智能体无法运行此记录器。所需工具不可用：{tools}。请选择已启用这些工具的智能体，或请管理员检查其工具策略。未启动任何操作。"
+        "missingTools": "此智能体无法运行此记录任务。所需工具不可用：{tools}。请选择已启用这些工具的智能体，或请管理员检查其工具策略。未启动任何任务。"
       },
       "scribeDialog": {
         "plugin": {
@@ -1740,7 +1740,7 @@
           }
         },
         "reported": "Scribe 回報：{summary}",
-        "missingTools": "此代理程式無法執行此 scribe。所需工具無法使用：{tools}。請選擇已啟用這些工具的代理程式，或請管理員檢查其工具政策。未啟動任何作業。"
+        "missingTools": "此代理無法執行這個記錄器。所需工具無法使用：{tools}。請選擇已啟用這些工具的代理，或請管理員檢查其工具政策。尚未啟動任何作業。"
       },
       "scribeDialog": {
         "plugin": {
@@ -4926,7 +4926,7 @@
           }
         },
         "reported": "Scribe informó: {summary}",
-        "missingTools": "Este agente no puede ejecutar este scribe. Las herramientas necesarias no están disponibles: {tools}. Elige un agente que tenga habilitadas estas herramientas o pide a un administrador que revise su política de herramientas. No se ha iniciado nada."
+        "missingTools": "Este agente no puede ejecutar este escriba. Las herramientas necesarias no están disponibles: {tools}. Elige un agente que tenga estas herramientas habilitadas o pide a un administrador que revise su política de herramientas. No se inició nada."
       },
       "scribeDialog": {
         "plugin": {
@@ -5988,7 +5988,7 @@
           }
         },
         "reported": "Scribeからの報告：{summary}",
-        "missingTools": "このエージェントでは、このスクライブを実行できません。必要なツールが利用できません: {tools}。これらのツールが有効になっているエージェントを選択するか、管理者にツールポリシーの確認を依頼してください。何も開始されていません。"
+        "missingTools": "このエージェントはこのスクライブを実行できません。必要なツールが利用できません: {tools}。これらのツールが有効になっているエージェントを選択するか、管理者にツールポリシーの確認を依頼してください。何も開始されていません。"
       },
       "scribeDialog": {
         "plugin": {
@@ -8112,7 +8112,7 @@
           }
         },
         "reported": "Scribe a indiqué : {summary}",
-        "missingTools": "Cet agent ne peut pas exécuter ce scribe. Les outils requis ne sont pas disponibles : {tools}. Choisissez un agent pour lequel ces outils sont activés ou demandez à un administrateur de vérifier sa politique d’utilisation des outils. Aucune exécution n’a été lancée."
+        "missingTools": "Cet agent ne peut pas exécuter ce scribe. Les outils requis ne sont pas disponibles : {tools}. Choisissez un agent pour lequel ces outils sont activés ou demandez à un administrateur de vérifier sa politique d’utilisation des outils. Rien n’a été lancé."
       },
       "scribeDialog": {
         "plugin": {
@@ -10236,7 +10236,7 @@
           }
         },
         "reported": "أفاد المدوّن: {summary}",
-        "missingTools": "لا يمكن لهذا الوكيل تشغيل هذا المدوّن. الأدوات المطلوبة غير متاحة: {tools}. اختر وكيلاً تكون هذه الأدوات مفعّلة لديه، أو اطلب من مسؤول مراجعة سياسة الأدوات الخاصة به. لم يبدأ أي إجراء."
+        "missingTools": "لا يمكن لهذا الوكيل تشغيل هذا المدوّن. الأدوات المطلوبة غير متاحة: {tools}. اختر وكيلاً تتوفر لديه هذه الأدوات مفعّلة، أو اطلب من المسؤول مراجعة سياسة الأدوات الخاصة به. لم يبدأ أي إجراء."
       },
       "scribeDialog": {
         "plugin": {
@@ -11298,7 +11298,7 @@
           }
         },
         "reported": "Scribe ha segnalato: {summary}",
-        "missingTools": "Questo agente non può eseguire questo scribe. Gli strumenti richiesti non sono disponibili: {tools}. Scegli un agente con questi strumenti abilitati oppure chiedi a un amministratore di verificare i criteri di utilizzo degli strumenti dell’agente. Non è stato avviato nulla."
+        "missingTools": "Questo agente non può eseguire questo scribe. Gli strumenti richiesti non sono disponibili: {tools}. Scegli un agente con questi strumenti abilitati oppure chiedi a un amministratore di verificarne i criteri di utilizzo degli strumenti. Non è stato avviato nulla."
       },
       "scribeDialog": {
         "plugin": {
@@ -12360,7 +12360,7 @@
           }
         },
         "reported": "Scribe bildirdi: {summary}",
-        "missingTools": "Bu ajan bu yazmanı çalıştıramaz. Gerekli araçlar kullanılamıyor: {tools}. Bu araçların etkin olduğu bir ajan seçin veya bir yöneticiden ajanın araç politikasını gözden geçirmesini isteyin. Hiçbir işlem başlatılmadı."
+        "missingTools": "Bu ajan, bu scribe'ı çalıştıramaz. Gerekli araçlar kullanılamıyor: {tools}. Bu araçların etkin olduğu bir ajan seçin veya bir yöneticiden ajanın araç politikasını incelemesini isteyin. Hiçbir işlem başlatılmadı."
       },
       "scribeDialog": {
         "plugin": {
@@ -13422,7 +13422,7 @@
           }
         },
         "reported": "Звіт писаря: {summary}",
-        "missingTools": "Цей агент не може запустити цей скрипт. Необхідні інструменти недоступні: {tools}. Виберіть агента, для якого ввімкнено ці інструменти, або попросіть адміністратора переглянути його політику використання інструментів. Нічого не було запущено."
+        "missingTools": "Цей агент не може запустити цього писаря. Необхідні інструменти недоступні: {tools}. Виберіть агента, у якого ввімкнено ці інструменти, або попросіть адміністратора переглянути його політику використання інструментів. Нічого не було запущено."
       },
       "scribeDialog": {
         "plugin": {
@@ -14484,7 +14484,7 @@
           }
         },
         "reported": "Scribe melaporkan: {summary}",
-        "missingTools": "Agen ini tidak dapat menjalankan scribe ini. Alat yang diperlukan tidak tersedia: {tools}. Pilih agen yang mengaktifkan alat-alat ini, atau minta administrator untuk meninjau kebijakan alatnya. Tidak ada proses yang dimulai."
+        "missingTools": "Agen ini tidak dapat menjalankan scribe ini. Alat yang diperlukan tidak tersedia: {tools}. Pilih agen dengan alat-alat ini diaktifkan, atau minta administrator meninjau kebijakan alatnya. Tidak ada proses yang dimulai."
       },
       "scribeDialog": {
         "plugin": {
@@ -15546,7 +15546,7 @@
           }
         },
         "reported": "Skryba zgłosił: {summary}",
-        "missingTools": "Ten agent nie może uruchomić tego skryby. Wymagane narzędzia są niedostępne: {tools}. Wybierz agenta z włączonymi tymi narzędziami lub poproś administratora o sprawdzenie zasad dostępu agenta do narzędzi. Nic nie zostało uruchomione."
+        "missingTools": "Ten agent nie może uruchomić tego skryby. Wymagane narzędzia są niedostępne: {tools}. Wybierz agenta z włączonymi wymaganymi narzędziami lub poproś administratora o sprawdzenie zasad dostępu tego agenta do narzędzi. Nic nie zostało uruchomione."
       },
       "scribeDialog": {
         "plugin": {
@@ -17670,7 +17670,7 @@
           }
         },
         "reported": "Scribe đã báo cáo: {summary}",
-        "missingTools": "Tác nhân này không thể chạy scribe này. Các công cụ bắt buộc hiện không khả dụng: {tools}. Hãy chọn một tác nhân đã bật các công cụ này hoặc nhờ quản trị viên xem xét chính sách công cụ của tác nhân. Chưa có thao tác nào được khởi chạy."
+        "missingTools": "Tác nhân này không thể chạy trình ghi chép này. Các công cụ bắt buộc hiện không khả dụng: {tools}. Hãy chọn một tác nhân đã bật các công cụ này hoặc yêu cầu quản trị viên xem xét chính sách công cụ của tác nhân. Chưa có tác vụ nào được khởi chạy."
       },
       "scribeDialog": {
         "plugin": {
@@ -18732,7 +18732,7 @@
           }
         },
         "reported": "Scribe meldde: {summary}",
-        "missingTools": "Deze agent kan deze scribe niet uitvoeren. Vereiste tools zijn niet beschikbaar: {tools}. Kies een agent waarvoor deze tools zijn ingeschakeld of vraag een beheerder om het toolbeleid van de agent te controleren. Er is niets gestart."
+        "missingTools": "Deze agent kan deze scribe niet uitvoeren. Vereiste tools zijn niet beschikbaar: {tools}. Kies een agent waarvoor deze tools zijn ingeschakeld, of vraag een beheerder het toolbeleid van de agent te controleren. Er is niets gestart."
       },
       "scribeDialog": {
         "plugin": {
@@ -19794,7 +19794,7 @@
           }
         },
         "reported": "گزارش Scribe: {summary}",
-        "missingTools": "این عامل نمی‌تواند این دستیار نگارش را اجرا کند. ابزارهای موردنیاز در دسترس نیستند: {tools}. عاملی را انتخاب کنید که این ابزارها برایش فعال باشند، یا از یک مدیر بخواهید سیاست ابزارهای آن را بررسی کند. هیچ کاری آغاز نشد."
+        "missingTools": "این عامل نمی‌تواند این کاتب را اجرا کند. ابزارهای موردنیاز در دسترس نیستند: {tools}. عاملی را انتخاب کنید که این ابزارها برایش فعال باشند، یا از مدیر بخواهید خط‌مشی ابزارهای آن را بررسی کند. هیچ کاری شروع نشده است."
       },
       "scribeDialog": {
         "plugin": {
@@ -20856,7 +20856,7 @@
           }
         },
         "reported": "Отчёт Scribe: {summary}",
-        "missingTools": "Этот агент не может запустить этот скрайб. Необходимые инструменты недоступны: {tools}. Выберите агента, у которого включены эти инструменты, или попросите администратора проверить его политику использования инструментов. Ничего не было запущено."
+        "missingTools": "Этот агент не может запустить этот скрайб. Необходимые инструменты недоступны: {tools}. Выберите агента, у которого включены эти инструменты, или попросите администратора проверить политику использования инструментов для этого агента. Ничего не было запущено."
       },
       "scribeDialog": {
         "plugin": {
@@ -21918,7 +21918,7 @@
           }
         },
         "reported": "Scribe rapporterade: {summary}",
-        "missingTools": "Den här agenten kan inte köra den här skribenten. Verktyg som krävs är inte tillgängliga: {tools}. Välj en agent där dessa verktyg är aktiverade, eller be en administratör granska agentens verktygspolicy. Inget startades."
+        "missingTools": "Den här agenten kan inte köra den här skribenten. Nödvändiga verktyg är inte tillgängliga: {tools}. Välj en agent som har dessa verktyg aktiverade, eller be en administratör att granska agentens verktygspolicy. Ingenting startades."
       },
       "scribeDialog": {
         "plugin": {
@@ -22980,7 +22980,7 @@
           }
         },
         "reported": "Scribe ha informat: {summary}",
-        "missingTools": "Aquest agent no pot executar aquest scribe. Les eines necessàries no estan disponibles: {tools}. Trieu un agent que tingui aquestes eines habilitades o demaneu a un administrador que revisi la política d'eines de l'agent. No s'ha iniciat res."
+        "missingTools": "Aquest agent no pot executar aquest escriba. Les eines necessàries no estan disponibles: {tools}. Trieu un agent que tingui aquestes eines habilitades o demaneu a un administrador que revisi la seva política d'eines. No s'ha iniciat res."
       },
       "scribeDialog": {
         "plugin": {

@@ -1,5 +1,5 @@
---- telegram-direct-codex-message-tool.md	sha256=bbe3c67ae688440e18af3e1cb0152222a0980ad0101342d17d6fe7738085cc8e
-+++ discord-group-codex-message-tool.md	sha256=0ff512710f2d5d8da09f2eda2fc730705402d19e2e5511d978961f0fe6a851b0
+--- telegram-direct-codex-message-tool.md	sha256=31efe943059e2da12a718984a375925e319eaaba5b00451c9b97dfe9646318be
++++ discord-group-codex-message-tool.md	sha256=fa6c0fcccc916328eca4202dd8c4e61470e8b8628a78927d691b41cecae24829
 @@ -1,1 +1,1 @@
 -# Telegram Direct Codex Message Tool Turn
 +# Discord Group Codex Message Tool Turn
@@ -34,30 +34,30 @@
 +    "chars": 972,
 +    "roughTokens": 243
 @@ -250,2 +250,2 @@
--    "chars": 108262,
--    "roughTokens": 27066
-+    "chars": 106466,
-+    "roughTokens": 26617
+-    "chars": 104892,
+-    "roughTokens": 26223
++    "chars": 103096,
++    "roughTokens": 25774
 @@ -258,2 +258,2 @@
--    "chars": 3400,
--    "roughTokens": 850
-+    "chars": 4501,
-+    "roughTokens": 1126
+-    "chars": 3436,
+-    "roughTokens": 859
++    "chars": 4537,
++    "roughTokens": 1135
 @@ -266,2 +266,2 @@
--    "chars": 11834,
--    "roughTokens": 2959
-+    "chars": 13304,
-+    "roughTokens": 3326
+-    "chars": 11889,
+-    "roughTokens": 2973
++    "chars": 13383,
++    "roughTokens": 3346
 @@ -270,2 +270,2 @@
--    "chars": 120098,
--    "roughTokens": 30025
-+    "chars": 119772,
-+    "roughTokens": 29943
+-    "chars": 116783,
+-    "roughTokens": 29196
++    "chars": 116481,
++    "roughTokens": 29121
 @@ -274,2 +274,2 @@
 -    "chars": 879,
 -    "roughTokens": 220
-+    "chars": 1249,
-+    "roughTokens": 313
++    "chars": 1273,
++    "roughTokens": 319
 @@ -382,4 +382,4 @@
 -  "channel": "telegram",
 -  "provider": "telegram",
@@ -81,7 +81,7 @@
 +[OpenClaw conversation info: sender={"id":"424242","name":"Pash","username":"pash"}]
 @@ -473,1 +475,1 @@
 -{"chat_id":"user:1000001","message_id":"tg-msg-0001","sender":{"id":"1000001","name":"Pash","username":"pash"}}
-+{"chat_id":"channel:987654321","message_id":"discord-msg-0001","conversation_label":"OpenClaw/#agent-sandbox","sender":{"id":"424242","name":"Pash","username":"pash"},"group_subject":"OpenClaw maintainers","group_channel":"#agent-sandbox","group_space":"OpenClaw","is_group_chat":true,"was_mentioned":true,"history_count":2}
++{"chat_id":"channel:987654321","message_id":"discord-msg-0001","conversation_label":"OpenClaw/#agent-sandbox","sender":{"id":"424242","name":"Pash","username":"pash"},"sender_time_zone":null,"group_subject":"OpenClaw maintainers","group_channel":"#agent-sandbox","group_space":"OpenClaw","is_group_chat":true,"was_mentioned":true,"history_count":2}
 @@ -476,1 +478,5 @@
 -Can you check whether the nightly build finished and tell me what happened?
 +Chat history since last reply: ⟦openclaw:ctx⟧

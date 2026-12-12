@@ -47,6 +47,11 @@ afterEach(() => {
 });
 
 describe("scoped MSAL 7 compatibility", () => {
+  it("resolves the scoped MSAL version from the Teams SDK", () => {
+    const teamsRequire = createRequire(require.resolve("@microsoft/teams.apps"));
+    expect(teamsRequire("@azure/msal-node/package.json")).toMatchObject({ version: "7.1.2" });
+  });
+
   it("acquires a Teams app token through the real SDK and MSAL", async () => {
     const requests: Array<{ url: string; body: string }> = [];
     vi.stubGlobal(

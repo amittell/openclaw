@@ -433,6 +433,7 @@ const readers: Readers & ThisType<ReaderContext> = {
       env: captureSessionTranscriptStorageEnvironment(input.env),
       sessionKeys: [...input.sessionKeys],
       continuation: input.continuation ? { ...input.continuation } : undefined,
+      ...(input.transcript ? { transcript: true as const } : {}),
     };
     return await this.runRequest(
       () => ({ kind: "session-row-facts", ...captured }),
@@ -488,7 +489,7 @@ const readers: Readers & ThisType<ReaderContext> = {
     (value) => value.entry,
   ),
   // The native reader validates the selected file. Replacement after that read is best effort.
-  async readEntries(scope, continuation, expectedIdentity, ifRevision) {
+  async readEntryPage(scope, continuation, expectedIdentity, ifRevision, signal) {
     const captured = expectedIdentity && { ...expectedIdentity };
     return this.runRequest(
       () => ({
@@ -500,6 +501,11 @@ const readers: Readers & ThisType<ReaderContext> = {
       }),
       JSON.stringify({ scope, continuation, expectedIdentity: captured, ifRevision }).length * 2,
       shareSummaryRowStrings,
+      signal,
+      undefined,
+      {
+        diagnosticOperation: scope.restartRecovery ? "restart-recovery" : "session-entry-list",
+      },
     );
   },
   readStoreProjection: reader(

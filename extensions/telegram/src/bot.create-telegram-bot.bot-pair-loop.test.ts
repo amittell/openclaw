@@ -1,5 +1,6 @@
 // Telegram tests cover the bot-pair loop guard wiring in the inbound pipeline: another bot's
 // group messages and channel posts are counted against the shared guard before dispatch.
+import { buildChannelInboundEventContext } from "openclaw/plugin-sdk/channel-inbound";
 import { resetPluginStateStoreForTests } from "openclaw/plugin-sdk/plugin-state-test-runtime";
 import { createOpenClawTestState, type OpenClawTestState } from "openclaw/plugin-sdk/test-state";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -31,7 +32,12 @@ async function registerHandlers(chatId: number, enabled: boolean) {
       },
     },
   });
-  await createTelegramBotCore({ token: "tok", botInfo: telegramBotInfoForTest });
+  // 12.10 (#212226) requires the host inbound-context builder.
+  await createTelegramBotCore({
+    buildContext: buildChannelInboundEventContext,
+    token: "tok",
+    botInfo: telegramBotInfoForTest,
+  });
 }
 
 async function sendGroupMessagesFromOtherBot(chatId: number) {

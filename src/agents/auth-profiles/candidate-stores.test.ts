@@ -186,8 +186,8 @@ it("dedupes configured, state-root, and registered custom database paths", async
       .stacks()
       .filter(
         ({ api, stack }) =>
-          /candidate-stores\.[jt]s/.test(stack) &&
-          !(api === "readFileSync" && /^[^\n]*[/\\]infra[/\\]host-memory\.[jt]s:/.test(stack)),
+          /candidate-stores\.[jt]s/u.test(stack) &&
+          !(api === "readFileSync" && /^[^\n]*[/\\]host-memory\.[jt]s:/u.test(stack)),
       ),
   ).toEqual([]);
 });

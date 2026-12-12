@@ -248,11 +248,11 @@ export function classifyFailoverClassificationFromHttpStatus(
     return toReasonClassification(classify402Message(message));
   }
   if (status === 429) {
-    // Only quota classifications refine HTTP 429. A generic provider fallback
-    // such as timeout must not erase its billing or rate-limit semantics.
     if (
       opts?.preserveProviderSignalClassification &&
-      (messageReason === "billing" || messageReason === "rate_limit")
+      (messageReason === "billing" ||
+        messageReason === "rate_limit" ||
+        messageReason === "route_unavailable")
     ) {
       return messageClassification;
     }
@@ -356,9 +356,10 @@ export function classifyFailoverClassificationFromHttpStatus(
   }
   return null;
 }
-// Only cross-provider structured codes classify in core; provider-native
+// Cross-provider and host-authored structured codes classify in core; provider-native
 // mappings belong to provider hooks.
 const FAILOVER_CODE_REASONS = new Map<string, FailoverReason>([
+  ["OPENAI_ACCESS_PROGRAM_UNAVAILABLE", "format"],
   ["UNKNOWN_PARAMETER", "format"],
   ["RESOURCE_EXHAUSTED", "rate_limit"],
   ["RATE_LIMIT", "rate_limit"],
@@ -453,7 +454,7 @@ export function isClaudeCliAuthError(raw: string, provider?: string): boolean {
   if (normalizeOptionalLowercaseString(provider) !== "claude-cli") {
     return false;
   }
-  return /\bnot logged in\b\s*·\s*please run \/login\b|\bfailed to authenticate:\s*(?:oauth session expired and could not be refreshed|this login reached its time limit and cannot be renewed)\b/i.test(
+  return /\bnot logged in\b\s*·\s*please run \/login\b|\bfailed to authenticate:\s*(?:oauth token revoked|oauth session expired and could not be refreshed|this login reached its time limit and cannot be renewed)\b/i.test(
     raw,
   );
 }

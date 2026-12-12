@@ -201,8 +201,7 @@ async function appendChildStatusToRequester(
     requesterSessionKey: first.requesterSessionKey,
     runIds: shown.map((child) => child.runId),
   });
-  // A running requester turn reads the entry on its next model call. An idle requester has
-  // nothing left to wake it, so the person gets one short line; the result stays in the entry.
+  // A running requester turn reads the entry on its next model call.
   // The physical session id scopes this to this parent; raw keys like "global" are shared.
   if (isSessionRunActive(current.sessionId)) {
     return;

@@ -222,7 +222,7 @@ globalThis.__OPENCLAW_TEST_UNDICI_RUNTIME_DEPS__ = { ...undici, fetch: globalThi
             models: {
               "openai/gpt-6.1-sol": {
                 agentRuntime: { id: "openclaw" },
-                params: { transport: "sse", responsesServerCompaction: false },
+                params: { transport: "sse" },
               },
             },
           },
@@ -480,7 +480,7 @@ suite.define(() => {
         expect.objectContaining({ credential: "configured", access: { cyber: "daybreak_blue" } }),
       ]);
       const trace = [];
-      const rejection = "not advertised for the current account";
+      const rejection = "Daybreak setting";
       for (const phase of ["before-admission", "during-preparation"] as const) {
         await configureKey("sk-synthetic-configured-fixture");
         const key = "agent:main:dispatch-" + phase;

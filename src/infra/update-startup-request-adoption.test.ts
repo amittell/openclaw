@@ -8,12 +8,10 @@ import {
 
 let { createTestGatewayScheduler } = await import("../test-utils/gateway-scheduler-clock.js");
 let { createOpenClawTestState } = await import("../test-utils/openclaw-test-state.js");
-let { createUpdateRun } = await import("./update-run-ledger.js");
 
 async function importUpdateFixtureModules() {
   ({ createTestGatewayScheduler } = await import("../test-utils/gateway-scheduler-clock.js"));
   ({ createOpenClawTestState } = await import("../test-utils/openclaw-test-state.js"));
-  ({ createUpdateRun } = await import("./update-run-ledger.js"));
 }
 
 const checkUpdateStatus = vi.hoisted(() =>
@@ -39,21 +37,17 @@ it.each(["complete", "attached-close", "before-ready-close"])(
     const { createGatewayUpdateLifecycle } = await import("./update-check-lifecycle.js");
     const { createDeferredGatewayUpdateCheck } =
       await import("../gateway/server-startup-update-check.js");
-    const { resolveGatewayUpdateAdmission } =
-      await import("../gateway/server-methods/update-admission.js");
+    const { updateRunHandler } = await import("../gateway/server-methods/update-run.js");
     const scheduler = createTestGatewayScheduler();
     const ready = createDeferred();
     const started = createDeferred<AbortSignal | undefined>();
     const probe = createDeferred<UpdateCheckResult>();
     const status: UpdateCheckResult = { root: null, installKind: "package", packageManager: "npm" };
-    const deferred = outcome === "before-ready-close";
-    const expectedProbes = deferred ? 2 : 1;
     checkUpdateStatus.mockReset().mockImplementation(({ signal }) => {
-      if (checkUpdateStatus.mock.calls.length === expectedProbes) {
-        started.resolve(signal);
-      }
+      started.resolve(signal);
       return probe.promise;
     });
+    const deferred = outcome === "before-ready-close";
     const lifecycle = createGatewayUpdateLifecycle(scheduler);
     const factory = vi.spyOn(updateScheduler, "createGatewayUpdateCheck");
     let owner: { stop(): Promise<void> } | undefined;
@@ -74,7 +68,7 @@ it.each(["complete", "attached-close", "before-ready-close"])(
     const requests: Promise<unknown>[] = [
       startup.getUpdateEffectiveChannel(),
       deferred
-        ? resolveGatewayUpdateAdmission(createUpdateRun({ trigger: "api" }).runId)
+        ? Promise.resolve(updateRunHandler({ params: {}, respond: vi.fn() } as never))
         : lifecycle.initialize(),
     ];
     try {
@@ -120,7 +114,7 @@ it.each(["complete", "attached-close", "before-ready-close"])(
           expect(factory).not.toHaveBeenCalled();
         }
       }
-      expect(checkUpdateStatus).toHaveBeenCalledTimes(expectedProbes);
+      expect(checkUpdateStatus).toHaveBeenCalledTimes(deferred ? 2 : 1);
     } finally {
       probe.resolve(status);
       await Promise.allSettled([...requests, owner?.stop()]);

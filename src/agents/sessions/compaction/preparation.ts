@@ -1,7 +1,5 @@
 import {
   prepareCompactionEntries,
-  prepareCompactionEntryFacts,
-  type CompactionFactPreparation,
   type CompactionMessageProjection,
   type PreparationConstraints,
 } from "../../../../packages/agent-core/src/harness/compaction/compaction-preparation.js";
@@ -14,27 +12,18 @@ import {
   buildSessionContext,
   countCompactionShadowedEntries,
   formatCompactionCheckpointHandle,
-  iterateSessionContextEntryFacts,
 } from "../../../../packages/agent-core/src/harness/session/session.js";
 import type { CompactionError, Result } from "../../../../packages/agent-core/src/harness/types.js";
 import type { AgentMessage } from "../../../../packages/agent-core/src/types.js";
-import {
-  SAFETY_MARGIN,
-  estimateCompactionHistoryTokens,
-  estimateCompactionHistoryTokensFromFacts,
-  type MessageTokenPressureFact,
-} from "../context-token-pressure.js";
+import { SAFETY_MARGIN, estimateCompactionHistoryTokens } from "../context-token-pressure.js";
 import { preflightManualCompactionPreparation } from "../manual-compaction-preflight.js";
 import type { SessionEntry } from "../session-manager-types.js";
 import type {
-  AgentCompactionFactPreparationOptions,
-  AgentCompactionPreparationEntryFact,
   AgentCompactionPreparationOptions,
   CompactionRequestBudget,
 } from "./preparation.types.js";
 import {
   assertCompactionRequestCanFitFromTokens,
-  createStandaloneCompactionRequestBudget,
   estimateCompactedRequestTokens,
   resolveCompactionRetentionBudgetFromTokens,
 } from "./request-budget.js";
@@ -59,9 +48,6 @@ export type AgentCompactionWorkPreparation =
       contextMessages: AgentMessage[];
       projectReplacement: ProjectCompactionReplacement;
     });
-export type AgentCompactionFactWorkPreparation =
-  | SkippedWork
-  | PreparedWork<CompactionFactPreparation>;
 
 type WorkSource<E, P> = {
   isPendingUser: (entry: E, idempotencyKey: string | undefined) => boolean;
@@ -84,102 +70,60 @@ export function prepareAgentCompactionWork(
   let contextMessages: AgentMessage[] = [];
   const checkpointEntryId = options.checkpointEntryId ?? options.itemId;
   const projectReplacement = createCompactionReplacementProjector(pathEntries, checkpointEntryId);
-  const work = prepareAgentCompactionSource(pathEntries, options, {
-    isPendingUser: (entry, key) =>
-      entry.type === "message" &&
-      entry.message.role === "user" &&
-      (options.pendingUserEntryId
-        ? entry.id === options.pendingUserEntryId
-        : "idempotencyKey" in entry.message && entry.message.idempotencyKey === key),
-    historyEstimator: (budget) => {
-      contextMessages = budget ? buildSessionContext(pathEntries).messages : [];
-      // The replacement swaps the active checkpoint line for one carrying its own id, and token
-      // pressure reads id characters. Pricing the current line with that id too means only the
-      // summary and retained tail decide whether the replacement reduced history.
-      let priced: AgentMessage[] | undefined;
-      return () =>
-        estimateCompactionHistoryTokens(
-          budget
-            ? (priced ??= buildSessionContext(pathEntries, {
-                formatCheckpointHandle: (handle) =>
-                  formatCompactionCheckpointHandle({ ...handle, entryId: checkpointEntryId }),
-              }).messages)
-            : contextMessages,
-          budget,
-        );
+  const work = prepareAgentCompactionSource(
+    pathEntries,
+    options.minimumTail
+      ? { ...options, settings: { ...options.settings, keepRecentTokens: 0 } }
+      : options,
+    {
+      isPendingUser: (entry, key) =>
+        entry.type === "message" &&
+        entry.message.role === "user" &&
+        (options.pendingUserEntryId
+          ? entry.id === options.pendingUserEntryId
+          : "idempotencyKey" in entry.message && entry.message.idempotencyKey === key),
+      historyEstimator: (budget) => {
+        contextMessages = budget ? buildSessionContext(pathEntries).messages : [];
+        // The replacement swaps the active checkpoint line for one carrying its own id, and token
+        // pressure reads id characters. Pricing the current line with that id too means only the
+        // summary and retained tail decide whether the replacement reduced history.
+        let priced: AgentMessage[] | undefined;
+        return () =>
+          estimateCompactionHistoryTokens(
+            budget
+              ? (priced ??= buildSessionContext(pathEntries, {
+                  formatCheckpointHandle: (handle) =>
+                    formatCompactionCheckpointHandle({ ...handle, entryId: checkpointEntryId }),
+                }).messages)
+              : contextMessages,
+            budget,
+          );
+      },
+      prepare: (settings, state, constraints, budget) =>
+        prepareCompactionEntries(
+          pathEntries,
+          settings,
+          state,
+          constraints
+            ? {
+                ...constraints,
+                budget:
+                  constraints.budget && budget
+                    ? {
+                        ...constraints.budget,
+                        estimateTokens: (message: AgentMessage) =>
+                          estimateCompactionHistoryTokens([message], budget),
+                      }
+                    : undefined,
+              }
+            : undefined,
+          onMessageProjection,
+        ),
+      emptyReplacementTokens: (preparation, budget) =>
+        estimateCompactedRequestTokens(projectReplacement(preparation, ""), budget),
     },
-    prepare: (settings, state, constraints, budget) =>
-      prepareCompactionEntries(
-        pathEntries,
-        settings,
-        state,
-        constraints
-          ? {
-              ...constraints,
-              budget:
-                constraints.budget && budget
-                  ? {
-                      ...constraints.budget,
-                      estimateTokens: (message: AgentMessage) =>
-                        estimateCompactionHistoryTokens([message], budget),
-                    }
-                  : undefined,
-            }
-          : undefined,
-        onMessageProjection,
-      ),
-    emptyReplacementTokens: (preparation, budget) =>
-      estimateCompactedRequestTokens(projectReplacement(preparation, ""), budget),
-  });
+  );
   return work.status === "prepared" ? { ...work, contextMessages, projectReplacement } : work;
-}
-
-/** Fact-only planning; payload estimates are requested at the same lazy points as the array owner. */
-export function prepareAgentCompactionWorkFromFacts(
-  entries: readonly AgentCompactionPreparationEntryFact[],
-  options: AgentCompactionFactPreparationOptions,
-  estimateEmptyReplacementTokens: (
-    preparation: CompactionFactPreparation,
-    budget: CompactionRequestBudget,
-  ) => number,
-  readTokenPressure: (
-    entry: AgentCompactionPreparationEntryFact,
-    context: "message" | "current" | "retained" | "reset-retained",
-  ) => MessageTokenPressureFact | undefined,
-): AgentCompactionFactWorkPreparation {
-  return prepareAgentCompactionSource(entries, options, {
-    isPendingUser: (entry, key) =>
-      entry.type === "message" &&
-      entry.role === "user" &&
-      (options.pendingUserEntryId
-        ? entry.id === options.pendingUserEntryId
-        : entry.idempotencyKey === key),
-    historyEstimator: (budget) => () => {
-      function* pressureFacts() {
-        for (const { entry, context } of iterateSessionContextEntryFacts(entries)) {
-          const fact = readTokenPressure(entry, context);
-          if (fact) {
-            yield fact;
-          }
-        }
-      }
-      return estimateCompactionHistoryTokensFromFacts(pressureFacts(), budget);
-    },
-    prepare: (settings, state, constraints, budget) =>
-      prepareCompactionEntryFacts(
-        entries,
-        settings,
-        state,
-        constraints,
-        constraints?.budget && budget
-          ? (entry) => {
-              const pressure = readTokenPressure(entry, "message");
-              return estimateCompactionHistoryTokensFromFacts(pressure ? [pressure] : [], budget);
-            }
-          : undefined,
-      ),
-    emptyReplacementTokens: estimateEmptyReplacementTokens,
-  });
 }
 
 function prepareAgentCompactionSource<
@@ -187,20 +131,10 @@ function prepareAgentCompactionSource<
   P extends Pick<CompactionPreparation, "firstKeptEntryId" | "tokensBefore" | "summaryTokenBudget">,
 >(
   pathEntries: readonly E[],
-  options: AgentCompactionPreparationOptions &
-    Pick<AgentCompactionFactPreparationOptions, "fixedTokenPressure">,
+  options: AgentCompactionPreparationOptions,
   source: WorkSource<E, P>,
 ): SkippedWork | PreparedWork<P> {
-  const requestBudget =
-    options.requestBudget ??
-    createStandaloneCompactionRequestBudget({
-      maxSummaryChars: options.settings.maxSummaryChars,
-      contextWindow: options.contextWindow ?? 0,
-      reserveTokens: options.settings.reserveTokens,
-      systemPrompt: options.systemPrompt,
-      tools: options.tools,
-      fixedTokenPressure: options.fixedTokenPressure,
-    });
+  const { requestBudget } = options;
   const pendingUserIdempotencyKey = requestBudget?.pendingTokens
     ? requestBudget.pendingUserIdempotencyKey
     : undefined;
@@ -214,11 +148,7 @@ function prepareAgentCompactionSource<
   const historyTokens = source.historyEstimator(requestBudget);
   assertCompactionRequestCanFitFromTokens(historyTokens, requestBudget, true);
   const retention = requestBudget
-    ? resolveCompactionRetentionBudgetFromTokens(
-        requestBudget,
-        historyTokens,
-        options.settings.maxSummaryChars,
-      )
+    ? resolveCompactionRetentionBudgetFromTokens(requestBudget, historyTokens)
     : undefined;
   const requestBoundaryEntryId = options.requestFromEntryId ?? pathEntries[pendingEntryIndex]?.id;
   let preparation: P | undefined;
@@ -226,7 +156,7 @@ function prepareAgentCompactionSource<
     options.mode === "manual" &&
     !options.requestState &&
     pendingEntryIndex < 0 &&
-    (!requestBudget || options.summaryOutputPolicy === "none")
+    !requestBudget
   ) {
     const preflight = preflightManualCompactionPreparation(
       options.settings,
@@ -287,13 +217,12 @@ function prepareAgentCompactionSource<
 /**
  * One projection owner for full history and the private retained-only consumer. The fork renders
  * a checkpoint line with the active boundary's id and shadow count, and token estimates read its
- * content, so callers pass the id the committed boundary will carry. A retained-only consumer
- * passes the count its full facts computed; full history is counted here.
+ * content, so callers pass the id the committed boundary will carry; the count is taken from the
+ * full branch here, as the committing append counts it.
  */
-export function createCompactionReplacementProjector(
+function createCompactionReplacementProjector(
   pathEntries: SessionEntry[],
   entryId: string,
-  shadowedEntryCount?: number,
 ): ProjectCompactionReplacement {
   return (result: Pick<CompactionResult, "firstKeptEntryId" | "tokensBefore">, summary: string) =>
     buildSessionContext([
@@ -305,9 +234,7 @@ export function createCompactionReplacementProjector(
         parentId: pathEntries.at(-1)?.id ?? null,
         timestamp: new Date().toISOString(),
         summary,
-        shadowedEntryCount:
-          shadowedEntryCount ??
-          countCompactionShadowedEntries(pathEntries, result.firstKeptEntryId),
+        shadowedEntryCount: countCompactionShadowedEntries(pathEntries, result.firstKeptEntryId),
       },
     ]).messages;
 }

@@ -1,10 +1,11 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import {
   createAssistant,
   createAssistantResultStream,
   testModel,
 } from "../sessions/agent-session-loop-correctness.test-support.js";
+import { checkpointText } from "../sessions/compaction/checkpoint.test-support.js";
 import type { createDelegateCompactionFixture } from "./compact.delegate.test-support.js";
 import { hookRunner } from "./compact.hooks.harness.js";
 
@@ -20,170 +21,6 @@ export function registerNativeCompactionPolicyTests(params: {
     requestBudgets: typeof import("../sessions/compaction/request-budget.js");
   };
 }) {
-  it.each(["summary", "floor", "timeout", "timeout-cancel"] as const)(
-    "uses the execution policy for native budgeted preparation without pending input (%s)",
-    async (route) => {
-      const { sessions, accessor, workspaceDir, accounting, delegate, requestBudgets } =
-        params.runtime();
-      const fixture = await params.createFixture();
-      const target = {
-        ...fixture.target,
-        sessionId: "native-policy",
-        sessionKey: "agent:main:native-policy",
-      };
-      await accessor.upsertSessionEntryCore(target, { sessionId: target.sessionId, updatedAt: 1 });
-      const manager = await sessions.SessionManager.openAsync(target, workspaceDir);
-      const ids: string[] = [];
-      for (let index = 0; index < 8; index++) {
-        const id = await manager.appendMessageAsync({
-          role: "user",
-          content: "x".repeat(800),
-          timestamp: index,
-        });
-        if (!id) {
-          throw new Error("Expected the persisted native compaction fixture message");
-        }
-        ids.push(id);
-      }
-      const config: OpenClawConfig = {
-        ...fixture.runtimeContext.config,
-        agents: {
-          ...fixture.runtimeContext.config.agents,
-          defaults: {
-            compaction: {
-              mode: "default",
-              keepRecentTokens: 1_000,
-              maxSummaryChars: 1_000,
-              postIndexSync: "off",
-            },
-          },
-        },
-      };
-      const runtimeContext = {
-        ...fixture.runtimeContext,
-        trigger: "budget" as const,
-        config,
-        summaryRefusal: route === "floor" ? "floor" : undefined,
-      };
-      if (route.startsWith("timeout")) {
-        fixture.stream.mockImplementationOnce((activeModel) =>
-          createAssistantResultStream({
-            ...createAssistant(activeModel, [], "error"),
-            errorMessage: "408 upstream request timed out",
-          }),
-        );
-      }
-      const requestBudget = {
-        contextWindow: 1_500,
-        reserveTokens: 100,
-        fixedTokens: 100,
-        pendingTokens: 0,
-      };
-      accounting.attachCompactionAccountingRecorder(runtimeContext, {
-        requestBudget,
-        recordCompaction: fixture.recordCompaction,
-      });
-      const native = await import("../../config/sessions/session-compaction-prepared.js");
-      const nativeRead = native.readPreparedSessionCompactionInWorker;
-      const read = vi.spyOn(native, "readPreparedSessionCompactionInWorker");
-      const safety = await import("./compaction-safety-timeout.js");
-      const withTimeout = safety.compactWithSafetyTimeout;
-      const attempt = new AbortController();
-      let attemptSignal: AbortSignal | undefined;
-      const timeout = vi.spyOn(safety, "compactWithSafetyTimeout");
-      if (route === "timeout-cancel") {
-        timeout.mockImplementation((compact, ms, options) =>
-          withTimeout(
-            (signal, reset) => {
-              attemptSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
-              return compact(attemptSignal, reset);
-            },
-            ms,
-            options,
-          ),
-        );
-        read.mockImplementation(async (readTarget, operation, signal) => {
-          if (
-            operation.kind === "plan" &&
-            operation.options.work.summaryOutputPolicy === "deterministic"
-          ) {
-            attempt.abort(new Error("cancel fallback planning"));
-            expect.soft(signal).toBe(attemptSignal);
-            expect.soft(signal?.aborted).toBe(true);
-            throw new Error("cancel fallback planning");
-          }
-          return nativeRead(readTarget, operation, signal);
-        });
-      }
-      try {
-        const result = await delegate({
-          sessionId: target.sessionId,
-          sessionKey: target.sessionKey,
-          sessionTarget: target,
-          runtimeContext,
-        });
-        if (route === "timeout-cancel") {
-          expect(result).toMatchObject({ ok: false, compacted: false });
-          expect(fixture.recordCompaction).not.toHaveBeenCalled();
-          expect(read.mock.calls.filter(([, request]) => request.kind === "plan")).toHaveLength(2);
-          return;
-        }
-        const planCall = read.mock.calls.findIndex(([, operation]) => operation.kind === "plan");
-        const operation = read.mock.calls[planCall]?.[1];
-        const plan = await read.mock.results[planCall]?.value;
-        expect.soft(operation).toMatchObject({
-          options: {
-            work: {
-              mode: "manual",
-              summaryOutputPolicy: route === "floor" ? "deterministic" : "retry-invalid-once",
-            },
-          },
-        });
-        if (plan?.status !== "prepared") {
-          throw new Error("Expected the native compaction plan");
-        }
-        // Upstream pins 618 = floor((1400 - 657) / 1.2) - 1. The carry's checkpoint line
-        // renders the random id this plan reserved for the boundary, and token pressure reads
-        // id characters, so the budget is priced from the plan's own replacement.
-        const { createCompactionReplacementProjector } =
-          await import("../sessions/compaction/preparation.js");
-        const { checkpoint, preparation } = plan.plan;
-        const replacement = createCompactionReplacementProjector(
-          manager.getBranch().filter((entry) => ids.slice(6).includes(entry.id)),
-          checkpoint.entryId,
-          checkpoint.shadowedEntryCount,
-        )(preparation, "");
-        const summaryTokenBudget =
-          Math.floor(
-            (1_400 - requestBudgets.estimateCompactedRequestTokens(replacement, requestBudget)) /
-              1.2,
-          ) - 1;
-        expect.soft(summaryTokenBudget).toBeLessThan(618);
-        expect.soft(plan).toMatchObject({
-          status: "prepared",
-          plan: {
-            requestTokenLimit: 1_400,
-            checkpoint: { shadowedEntryCount: 6 },
-            preparation: { firstKeptEntryId: ids[6], summaryTokenBudget },
-          },
-        });
-        expect(result, JSON.stringify(result)).toMatchObject({
-          ok: true,
-          compacted: true,
-          result: { firstKeptEntryId: ids[6] },
-        });
-        expect(fixture.stream).toHaveBeenCalledTimes(route === "floor" ? 0 : 1);
-        expect(fixture.recordCompaction).toHaveBeenCalledOnce();
-        if (route === "timeout") {
-          expect(read.mock.calls.filter(([, request]) => request.kind === "plan")).toHaveLength(2);
-        }
-      } finally {
-        read.mockRestore();
-        timeout.mockRestore();
-      }
-    },
-  );
-
   it("reports retained content estimates without substituting assistant usage accounting", async () => {
     const { sessions, workspaceDir, delegate } = params.runtime();
     const fixture = await params.createFixture();
@@ -233,11 +70,13 @@ export function registerNativeCompactionPolicyTests(params: {
       await manager.appendMessageAsync({ role: "user", content: "Continue", timestamp: 2 });
       fixture.stream.mockImplementation((activeModel) =>
         createAssistantResultStream(
-          createAssistant(activeModel, [{ type: "text", text: "s".repeat(4_000) }]),
+          createAssistant(activeModel, [
+            { type: "text", text: checkpointText({ Goal: "s".repeat(4_000) }) },
+          ]),
         ),
       );
       const requestBudget = {
-        contextWindow: 20_000,
+        contextWindow: 128_000,
         reserveTokens: 100,
         fixedTokens: 100,
         pendingTokens: 37,
@@ -249,7 +88,6 @@ export function registerNativeCompactionPolicyTests(params: {
         trigger: budgeted ? ("budget" as const) : ("manual" as const),
       };
       if (standalone) {
-        runtimeContext.config.agents!.defaults!.compaction!.maxSummaryChars = 20_000;
         await manager.appendCustomEntryAsync("openclaw.system-prompt", {
           tools: [
             {

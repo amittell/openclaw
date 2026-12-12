@@ -43,6 +43,14 @@ export type UpdateTarget =
       archivePath?: string;
     };
 
+/** Saved channels select a version; only an explicit request switches a Git install to npm. */
+export function resolveTargetKind(
+  installed: UpdateTarget["kind"],
+  requestedChannel?: UpdateChannel,
+): UpdateTarget["kind"] {
+  return requestedChannel === "stable" || requestedChannel === "beta" ? "package" : installed;
+}
+
 /** A replay may have the same contents as the serving build but a new commit timestamp. */
 export async function gitTargetIsCurrent(
   target: Extract<UpdateTarget, { kind: "git" }>,
@@ -93,11 +101,25 @@ export async function gitTargetSupportsReleaseUpdates(
   sha: string,
   timeoutMs: number,
 ): Promise<boolean> {
-  const result = await runCommandWithTimeout(
-    ["git", "-C", checkout, "cat-file", "-e", `${sha}:src/update/check-release.ts`],
-    { timeoutMs },
-  );
-  return result.code === 0;
+  const marker = "src/update/check-release.ts";
+  const deadline = Date.now() + timeoutMs;
+  const git = (args: string[]) =>
+    runCommandWithTimeout(["git", "-C", checkout, ...args], {
+      timeoutMs: Math.max(1, deadline - Date.now()),
+    });
+  const probe = await git(["cat-file", "-e", `${sha}:${marker}`]);
+  if (probe.termination === "exit") {
+    if (probe.code === 0) {
+      return true;
+    }
+    // A missing blob and an absent path both fail cat-file. Only an empty tree listing proves absence.
+    const tree = await git(["ls-tree", "--name-only", sha, "--", marker]);
+    if (tree.termination === "exit" && tree.code === 0 && !tree.stdout) {
+      return false;
+    }
+    throw new Error(tree.stderr || probe.stderr || "Git could not read the release-check file.");
+  }
+  throw new Error(probe.stderr || `Git lookup ended: ${probe.termination}`);
 }
 
 /** Resolve once; preparation and engine checks consume the same pinned target. */

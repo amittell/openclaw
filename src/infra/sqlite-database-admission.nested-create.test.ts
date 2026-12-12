@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import nativeFs from "node:fs";
+import nativeFs, { fstatSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,7 +18,10 @@ import type {
   AdmissionTaskInput,
   AdmissionTaskResult,
 } from "./sqlite-database-admission.task.test-support.js";
-import { holdCreatedFileCallback } from "./sqlite-worker-fixture.test-support.js";
+import {
+  holdCreatedFileCallback,
+  holdFileOpenCallback,
+} from "./sqlite-worker-fixture.test-support.js";
 import * as workerIdentity from "./sqlite-worker-identity.js";
 import * as operationAdmission from "./sqlite-worker-operation-admission.js";
 import * as nativeLifetime from "./worker-native-lifecycle.js";
@@ -35,27 +38,58 @@ function createPool() {
   );
 }
 
-it("attributes a synchronous SQLite path admission stall", () => {
-  const location = path.join(directories.make("sync-path-admission-"), "existing.sqlite");
-  new DatabaseSync(location).close();
-  let now = 0;
-  const monitor = createMainThreadStallMonitor(() => now);
-  const statSync = nativeFs.statSync;
-  const stat = vi.spyOn(nativeFs, "statSync").mockImplementation((...args) => {
-    if (args[0] === location) {
-      now += 300;
-    }
-    return statSync(...args);
-  });
+it("retains both descriptors when a synchronous lookup races database creation", async ({
+  signal,
+}) => {
+  const location = path.join(directories.make("nested-create-race-"), "created.sqlite");
+  using held = holdCreatedFileCallback(location);
+  const pool = createPool();
+  const result = pool.run({ path: location, nested: true, broker: true, writeProof: true }, {});
+  let pair: number[] = [];
   try {
-    databaseAdmission.readSqliteDatabaseCleanClose(location);
-    expect(monitor.drain().stalls).toEqual([
-      expect.objectContaining({ task: "sync-wait:sqlite-path-admission", taskMs: 300 }),
-    ]);
+    await withinTest(
+      awaitGateBeforeSettlement(held.entered, result, "Expected async creation"),
+      signal,
+    );
+    let now = 0;
+    const monitor = createMainThreadStallMonitor(() => now);
+    const statSync = nativeFs.statSync;
+    const stat = vi.spyOn(nativeFs, "statSync").mockImplementation((...args) => {
+      if (args[0] === location) {
+        now += 300;
+      }
+      return statSync(...args);
+    });
+    try {
+      databaseAdmission.readSqliteDatabaseCleanClose(location);
+      expect(monitor.drain().stalls).toEqual([
+        expect.objectContaining({ task: "sync-wait:sqlite-path-admission", taskMs: 300 }),
+      ]);
+    } finally {
+      stat.mockRestore();
+      monitor.stop();
+    }
+    const [snapshot] = databaseAdmission.captureSqliteDatabaseAdmissions(undefined, { location });
+    assert(snapshot && held.descriptor !== undefined);
+    pair = [snapshot.descriptor, held.descriptor];
+    expect(pair[0]).not.toBe(pair[1]);
+    held.release();
+    await withinTest(result, signal);
+    using database = new DatabaseSync(location, { readOnly: true });
+    expect(database.prepare("SELECT value FROM nested_creation_proof").get()).toEqual({
+      value: 42,
+    });
+    for (const fd of pair) {
+      expect(fstatSync(fd).isFile()).toBe(true);
+    }
   } finally {
-    stat.mockRestore();
-    monitor.stop();
+    held.release();
+    await Promise.allSettled([result]);
+    await pool.close();
     databaseAdmission.retireSqliteDatabaseAdmissionForPath(location);
+  }
+  for (const fd of pair) {
+    expect(() => fstatSync(fd)).toThrow(expect.objectContaining({ code: "EBADF" }));
   }
 });
 
@@ -213,11 +247,18 @@ it("refuses nested creation when its actual task relay retires during physical p
   }
 });
 
-it.for(["queued work", "pool close"] as const)(
-  "joins nested accepted creation after real worker exit before releasing %s",
-  async (mode, { signal }) => {
+it.for([
+  ["creation", "queued work"],
+  ["creation", "pool close"],
+  ["read", "pool close"],
+] as const)(
+  "joins nested accepted %s after real worker exit before releasing %s",
+  async ([operation, mode], { signal }) => {
     const databasePath = path.join(directories.make("nested-create-exit-"), "created.sqlite");
-    using creation = holdCreatedFileCallback(databasePath);
+    if (operation === "read") {
+      new DatabaseSync(databasePath).close();
+    }
+    using creation = holdFileOpenCallback(databasePath, operation === "read" ? "r" : "wx+");
     const createWorker = nativeLifetime.createRetainedNativeWorker;
     let worker: ReturnType<typeof createWorker> | undefined;
     using workerCapture = vi.spyOn(nativeLifetime, "createRetainedNativeWorker");

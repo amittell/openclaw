@@ -547,7 +547,7 @@ async function finishSettledUpdate(
       if (
         startup &&
         !deferPluginConvergence &&
-        // An adopted terminal finalizer still owns the CLI update; only a managed handoff owns restart.
+        // CLI admission also sets the run ID; only a managed handoff has a handoff ID.
         !params.controlPlaneUpdateSentinelMeta?.handoffId &&
         process.env.OPENCLAW_UPDATE_RUN_HANDOFF !== "1" &&
         !currentServiceStop()?.windowsTaskAutoStartRecovery &&

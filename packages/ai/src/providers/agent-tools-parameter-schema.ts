@@ -291,13 +291,14 @@ export function normalizeToolParameterSchema(
   if (prepared && wasToolSchemaTruncated(schema)) {
     reportToolSchemaTruncation(schema, options?.toolName);
   }
+  const isGeminiProvider =
+    normalizedProvider.includes("google") ||
+    normalizedProvider.includes("gemini") ||
+    /(?:^|[/:])gemini(?:$|[-/:.])/.test(normalizedModelId) ||
+    normalizedToolSchemaProfile === "gemini";
   const cleanForGemini =
     geminiToolSchema !== undefined ||
-    (!normalizedProvider.includes("anthropic") &&
-      (normalizedProvider.includes("google") ||
-        normalizedProvider.includes("gemini") ||
-        /(?:^|[/:])gemini(?:$|[-/:.])/.test(normalizedModelId) ||
-        normalizedToolSchemaProfile === "gemini"));
+    (isGeminiProvider && !normalizedProvider.includes("anthropic"));
   const isLlamacppGbnfProfile = normalizedToolSchemaProfile === "llamacpp";
   const preserveRefs =
     normalizedProvider === "openai" &&

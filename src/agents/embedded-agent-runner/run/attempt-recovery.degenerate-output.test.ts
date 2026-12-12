@@ -52,7 +52,7 @@ it("continues settled tool results once per model step without a transport retry
   expect(await fixture.recover()).toEqual({ action: "proceed" });
   expect(fixture.continueFromCurrentTranscript).toHaveBeenCalledOnce();
   fixture.contextRecoveryState
-    .beginAttempt(undefined, undefined)
+    .beginAttempt(undefined)
     .onContextAccountingEvent({ kind: "model", contextTokens: undefined, successful: true });
   expect(await fixture.recover()).toMatchObject({ action: "retry" });
   expect(fixture.continueFromCurrentTranscript).toHaveBeenCalledTimes(2);

@@ -153,15 +153,6 @@ if [[ "$scenario" == full ]]; then
       rm "$repo/$local_file"
     fi
   done
-  linked="$work/linked"
-  command git -C "$repo" worktree add -q --detach "$linked" "$original"
-  printf 'fixture-launcher\n' > "$linked/.openclaw-launcher"
-  result=0
-  (OPENCLAW_VERSION="$expected"; install_openclaw_from_git "$linked") > "$work/linked.log" 2>&1 || result=$?
-  [[ "$result" == 90 && "$(command git -C "$linked" rev-parse HEAD)" == "$expected" ]] || {
-    cat "$work/linked.log"
-    exit 1
-  }
 fi
 requested="$ref"
 [[ "$scenario" != missing ]] || requested=v404
@@ -198,4 +189,22 @@ case "$scenario" in
   authentication|ssh-auth|lightweight|annotated|full|retained|retained-annotated) [[ "$(cat "$work/probes")" == 1 ]] ;;
   missing) [[ "$(cat "$work/probes")" == 2 ]] ;;
 esac || exit 1
+if [[ "$scenario" == full ]]; then
+  linked="$work/linked"
+  command git -C "$repo" worktree add -q --detach "$linked" "$original"
+  printf '%s\n' "$work/launcher.mjs" > "$linked/.openclaw-launcher"
+  ensure_node() { :; }
+  ensure_pnpm() { :; }
+  should_prefer_offline_pnpm_install() { return 1; }
+  run_pnpm() {
+    [[ "$3" == install && "$4" == --frozen-lockfile ]] || exit 91
+    exit 73
+  }
+  set +e
+  (set -e; OPENCLAW_VERSION="$expected"; install_openclaw_from_git "$linked") > "$work/reinstall.log" 2>&1
+  result=$?
+  set -e
+  [[ "$result" == 73 ]] || { cat "$work/reinstall.log"; exit 1; }
+  [[ "$(command git -C "$linked" rev-parse HEAD)" == "$expected" ]] || exit 1
+fi
 printf 'PASS: %s %s\n' "$(basename "$installer")" "$scenario"

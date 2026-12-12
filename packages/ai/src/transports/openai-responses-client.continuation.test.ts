@@ -234,7 +234,6 @@ describe("native OpenAI Responses SSE continuation", () => {
             createOpenAIFastModeWrapper(
               createOpenAIResponsesContextManagementWrapper(
                 createOpenAIResponsesTransportStreamFn(),
-                { responsesServerCompaction: false },
               ),
             ),
             "low",
@@ -333,6 +332,144 @@ describe("native OpenAI Responses SSE continuation", () => {
           },
         ],
       });
+    },
+  );
+
+  it.each([true, false])("links settled Persistent turns only when stored: %s", async (stored) => {
+    const requestModel = { ...astra, id: "gpt-6.3-astra", reasoning: true };
+    const first = completedEvent("resp_done", "finished");
+    sseState.outcomes.push(
+      sdkEvents({ ...first, response: { ...first.response, store: stored } }),
+      sdkUncitedCompletion("resp_next", "next"),
+    );
+    const messages: Context["messages"] = [userMessage("start", 1)];
+    const turn = async () => {
+      const stream = wrapStreamFnWithProviderPromptState({
+        streamFn: createOpenAIResponsesTransportStreamFn(),
+        state: {},
+        persistent: true,
+        effectiveContextTokenBudget: 272_000,
+      });
+      const options = {
+        apiKey: "synthetic-key",
+        sessionId: "session-1",
+        [PROVIDER_STATE_SCOPE]: claimConversationProviderState("session-1"),
+        onPayload: (payload: unknown) =>
+          payload && typeof payload === "object" ? { ...payload, store: true } : payload,
+      };
+      return (await stream(requestModel, { messages, tools: [] }, options)).result();
+    };
+    const answer = await turn();
+    expect(answer.stopReason).toBe("stop");
+    messages.push(answer, userMessage("next", 2));
+    expect((await turn()).stopReason).toBe("stop");
+    if (stored) {
+      expect(sseState.requests[1]?.previous_response_id).toBe("resp_done");
+      expect(sseState.requests[1]?.input).toHaveLength(1);
+    } else {
+      expect(sseState.requests[1]).not.toHaveProperty("previous_response_id");
+      expect(sseState.requests[1]?.input).toHaveLength(3);
+    }
+  });
+
+  it.each([
+    { store: false, stored: false },
+    { store: true, stored: true },
+    { store: true, stored: false },
+    { store: true, stored: true, maxTokens: 1024 },
+  ])(
+    "checks Persistent tool continuation after Fast Auto expires: %o",
+    async ({ store, stored, maxTokens }) => {
+      const requestModel = { ...astra, id: "gpt-6.3-astra", reasoning: true };
+      const call = { ...wireCall("lookup", "lookup"), status: "completed" };
+      const timing = [
+        {
+          type: "reasoning_deadline",
+          id: "rd_1",
+          deadline: "2026-12-12T12:00:00Z",
+          reason: "activated",
+        },
+        { type: "current_time_reminder", id: "ctr_1", current_time: "2026-12-11T12:00:00Z" },
+        { type: "clock_call", id: "cc_1", call_id: "time" },
+        { type: "clock_call_output", id: "cco_1", call_id: "time", output: "2026-12-11T12:00:01Z" },
+      ];
+      sseState.outcomes.push(
+        sdkEvents(
+          ...timing.flatMap((item, index) => [
+            outputItem("added", item, index),
+            outputItem("done", item, index),
+          ]),
+          outputItem("added", { ...call, arguments: "" }, timing.length),
+          outputItem("done", call, timing.length),
+          completedResponse("resp_lookup", [...timing, call], { store: stored }),
+        ),
+        sdkUncitedCompletion("resp_answer", "finished"),
+      );
+      const messages: Context["messages"] = [userMessage("look up the result", 1)];
+      const stream = wrapStreamFnWithProviderPromptState({
+        streamFn: createOpenAIResponsesTransportStreamFn(),
+        state: {},
+        persistent: true,
+        effectiveContextTokenBudget: 272_000,
+      });
+      const send = async (overrides: { serviceTier?: "priority"; maxTokens?: number }) => {
+        const options = {
+          ...overrides,
+          apiKey: "synthetic-key",
+          transport: "sse",
+          reasoningEffort: "high",
+          topP: 0.6,
+          temperature: 0.3,
+          onPayload: (payload: unknown) => {
+            return payload && typeof payload === "object" ? { ...payload, store } : payload;
+          },
+        } satisfies OpenAIResponsesOptions;
+        return (
+          await stream(requestModel, { messages, tools: [functionTool("lookup")] }, options)
+        ).result();
+      };
+      const first = await send({ serviceTier: "priority" });
+      expect(first.errorMessage).toBeUndefined();
+      expect(first.stopReason).toBe("toolUse");
+      expect(sseState.requests[0]).toHaveProperty("service_tier", "priority");
+      const tool = first.content.find((item) => item.type === "toolCall");
+      if (!tool) {
+        throw new Error(first.errorMessage ?? "Expected a lookup call");
+      }
+      messages.push(first, {
+        role: "toolResult",
+        toolCallId: tool.id,
+        toolName: tool.name,
+        content: [{ type: "text", text: "42" }],
+        isError: false,
+        timestamp: 2,
+      });
+      const second = await send({ maxTokens });
+      if (maxTokens) {
+        expect(second.errorMessage).toContain("Persistent lost the response chain");
+        expect(sseState.requests).toHaveLength(1);
+        return;
+      }
+      expect(second.errorMessage).toBeUndefined();
+      expect(second.stopReason).toBe("stop");
+      expect(sseState.requests).toHaveLength(2);
+      expect(sseState.requests[1]).not.toHaveProperty("service_tier");
+      for (const request of sseState.requests) {
+        expect(request.reasoning).toEqual({ experimental: { persistent: { deadline: "24h" } } });
+        expect(request.tools).toContainEqual({ type: "clock" });
+        expect(request.store).toBe(store);
+        expect(request).not.toHaveProperty("temperature");
+        expect(request).not.toHaveProperty("top_p");
+      }
+      const followup = sseState.requests[1];
+      const result = { type: "function_call_output", call_id: "call_lookup", output: "42" };
+      if (stored) {
+        expect(followup).toMatchObject({ previous_response_id: "resp_lookup", input: [result] });
+      } else {
+        expect(followup).not.toHaveProperty("previous_response_id");
+        expect(sseState.requests[0]?.include).toContain("reasoning.encrypted_content");
+        expect(followup?.input).toMatchObject([expect.anything(), ...timing, call, result]);
+      }
     },
   );
 
@@ -550,57 +687,50 @@ describe("native OpenAI Responses SSE continuation", () => {
     expect(sseState.requests.at(-1)).not.toHaveProperty("previous_response_id");
   });
 
-  it.each([
-    "model",
-    "mode",
-    "server compaction",
-    "compacted history",
-    "edited history",
-    "request settings",
-  ])("resets durable effort controls after %s changes", async (change) => {
-    sseState.outcomes.push(
-      sdkCompletion("resp_1", "first answer"),
-      sdkCompletion("resp_2", "second answer"),
-      sdkCompletion("resp_3", "third answer"),
-    );
-    const onPayload = (payload: Record<string, unknown>) => ({ ...payload, store: false });
-    let messages: Context["messages"] = [userMessage("first question", 1)];
-    const first = await run({ messages }, { onPayload }, astra);
-    messages.push(first, userMessage("second question", 2));
-    const second = await run({ messages }, { onPayload, reasoningEffort: "high" }, astra);
-    messages.push(second, userMessage("third question", 3));
-    expect(sseState.requests[1]?.input).toContainEqual({
-      type: "configuration_update",
-      reasoning: { effort: "high" },
-    });
-    cleanupSessionResources();
-    if (change === "compacted history") {
-      messages = [userMessage("compacted summary", 0), ...messages.slice(3)];
-    } else if (change === "edited history") {
-      messages[0] = userMessage("edited question", 1);
-    }
-    const serialized = JSON.stringify(messages);
-    const third = await run(
-      { messages: JSON.parse(serialized) },
-      {
-        reasoningEffort: "medium",
-        onPayload: (payload) => ({
-          ...onPayload(payload),
-          ...(change === "mode" ? { reasoning: { effort: "medium", mode: "pro" } } : {}),
-          ...(change === "server compaction"
-            ? { context_management: [{ type: "compaction", compact_threshold: 1000 }] }
-            : {}),
-          ...(change === "request settings" ? { max_output_tokens: 512 } : {}),
-        }),
-      },
-      change === "model" ? model : astra,
-    );
-    expect(third.stopReason).toBe("stop");
-    expect(sseState.requests[2]).toMatchObject({ reasoning: { effort: "medium" } });
-    expect(sseState.requests[2]?.input).not.toContainEqual(
-      expect.objectContaining({ type: "configuration_update" }),
-    );
-  });
+  it.each(["model", "mode", "compacted history", "edited history", "request settings"])(
+    "resets durable effort controls after %s changes",
+    async (change) => {
+      sseState.outcomes.push(
+        sdkCompletion("resp_1", "first answer"),
+        sdkCompletion("resp_2", "second answer"),
+        sdkCompletion("resp_3", "third answer"),
+      );
+      const onPayload = (payload: Record<string, unknown>) => ({ ...payload, store: false });
+      let messages: Context["messages"] = [userMessage("first question", 1)];
+      const first = await run({ messages }, { onPayload }, astra);
+      messages.push(first, userMessage("second question", 2));
+      const second = await run({ messages }, { onPayload, reasoningEffort: "high" }, astra);
+      messages.push(second, userMessage("third question", 3));
+      expect(sseState.requests[1]?.input).toContainEqual({
+        type: "configuration_update",
+        reasoning: { effort: "high" },
+      });
+      cleanupSessionResources();
+      if (change === "compacted history") {
+        messages = [userMessage("compacted summary", 0), ...messages.slice(3)];
+      } else if (change === "edited history") {
+        messages[0] = userMessage("edited question", 1);
+      }
+      const serialized = JSON.stringify(messages);
+      const third = await run(
+        { messages: JSON.parse(serialized) },
+        {
+          reasoningEffort: "medium",
+          onPayload: (payload) => ({
+            ...onPayload(payload),
+            ...(change === "mode" ? { reasoning: { effort: "medium", mode: "pro" } } : {}),
+            ...(change === "request settings" ? { max_output_tokens: 512 } : {}),
+          }),
+        },
+        change === "model" ? model : astra,
+      );
+      expect(third.stopReason).toBe("stop");
+      expect(sseState.requests[2]).toMatchObject({ reasoning: { effort: "medium" } });
+      expect(sseState.requests[2]?.input).not.toContainEqual(
+        expect.objectContaining({ type: "configuration_update" }),
+      );
+    },
+  );
 
   it("executes an Astra tool before SSE completes and returns its result once", async () => {
     const toolStarted = createDeferred();
@@ -835,72 +965,6 @@ describe("native OpenAI Responses SSE continuation", () => {
       expect(sseState.requests[3]?.input).toHaveLength(1);
     },
   );
-
-  it("records the effective full-history compaction recovery request", async () => {
-    sseState.outcomes.push(
-      sdkCompletion("resp_1", "first answer"),
-      Object.assign(new Error("invalid encrypted content"), {
-        code: "invalid_encrypted_content",
-      }),
-      sdkCompletion("resp_2", "second answer"),
-      sdkCompletion("resp_3", "third answer"),
-    );
-    const stateful = (payload: Record<string, unknown>) => ({ ...payload, store: true });
-    const withCompaction = (payload: Record<string, unknown>) => ({
-      ...payload,
-      store: true,
-      input: [
-        ...((payload.input as unknown[]) ?? []),
-        { type: "compaction", encrypted_content: "opaque" },
-      ],
-    });
-    const firstUser = userMessage("first question", 1);
-    const first = await run({ messages: [firstUser], tools: [] }, { onPayload: stateful });
-    const secondContext = {
-      messages: [firstUser, first, userMessage("second question", 2)],
-      tools: [],
-    };
-    const second = await run(secondContext, { onPayload: withCompaction });
-    await run(
-      {
-        messages: [...secondContext.messages, second, userMessage("third question", 3)],
-        tools: [],
-      },
-      { onPayload: stateful },
-    );
-
-    expect(sseState.requests).toHaveLength(4);
-    expect(sseState.requests[1]).toMatchObject({
-      store: false,
-      input: [
-        { role: "user", content: [{ type: "input_text", text: "first question" }] },
-        { role: "assistant", content: [{ type: "output_text", text: "first answer" }] },
-        { role: "user", content: [{ type: "input_text", text: "second question" }] },
-        { type: "compaction", encrypted_content: "opaque" },
-      ],
-    });
-    expect(sseState.requests[1]).not.toHaveProperty("previous_response_id");
-    expect(sseState.requests[2]).not.toHaveProperty("previous_response_id");
-    expect(sseState.requests[2]).toMatchObject({
-      store: false,
-      input: [
-        { role: "user", content: [{ type: "input_text", text: "first question" }] },
-        { role: "assistant", content: [{ type: "output_text", text: "first answer" }] },
-        { role: "user", content: [{ type: "input_text", text: "second question" }] },
-      ],
-    });
-    expect(JSON.stringify(sseState.requests[2]?.input)).not.toContain('"compaction"');
-    // The unstored recovery cannot advance the stored prefix past the first response.
-    expect(sseState.requests[3]).toMatchObject({
-      store: true,
-      previous_response_id: "resp_1",
-      input: [
-        { role: "user", content: [{ type: "input_text", text: "second question" }] },
-        { role: "assistant", content: [{ type: "output_text", text: "second answer" }] },
-        { role: "user", content: [{ type: "input_text", text: "third question" }] },
-      ],
-    });
-  });
 
   it.each([
     "continuation error without previous_response_id",

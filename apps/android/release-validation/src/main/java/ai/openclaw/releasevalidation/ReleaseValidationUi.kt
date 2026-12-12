@@ -472,8 +472,6 @@ internal class ReleaseValidationUi(
     }
 
     fun currentPager(): AccessibilityNodeInfo? {
-      // Refreshing individual Compose nodes can leave their parent/children cached at
-      // different layout generations. Observe each transition from one fresh tree.
       if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
       return automation.rootInActiveWindow?.let(::outerPager)
     }

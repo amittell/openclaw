@@ -19,8 +19,12 @@ import {
   PROVIDER_CYBER_POLICY_NOTICE,
 } from "../shared/assistant-error-format.js";
 import { HARNESS_UPDATE_REQUIRED_CODE, readRunFailureCause } from "../shared/run-failure-notice.js";
+import { isSkillReadRecoveryMessage } from "../skills/skill-read-error.js";
 import { sanitizeSessionRunError, truncateSessionRunError } from "./session-run-error-format.js";
-import { STATE_CONTENTION_SUMMARY } from "./session-run-error-presentation.js";
+import {
+  renderManagedWorktreeFailureCopy,
+  STATE_CONTENTION_SUMMARY,
+} from "./session-run-error-presentation.js";
 
 const RUN_FAILED_BEFORE_REPLY_TRANSCRIPT_TYPE = "run-failed-before-reply";
 
@@ -60,6 +64,7 @@ export async function recordGatewaySessionRunFailure(
       ? STATE_CONTENTION_SUMMARY
       : (params.notice ??
         renderAssistantRequestFailureCopy({ storageFailure }) ??
+        renderManagedWorktreeFailureCopy(sanitized) ??
         cyberPolicyNotice ??
         // A host-created update error's message is the instruction the user needs.
         (cause?.code === HARNESS_UPDATE_REQUIRED_CODE ? sanitized : undefined) ??
@@ -68,6 +73,7 @@ export async function recordGatewaySessionRunFailure(
           ? `Your request couldn't be completed: ${sanitized}`
           : undefined) ??
         (isHostMissingReplyNoticeText(sanitized) ? sanitized : undefined) ??
+        (isSkillReadRecoveryMessage(sanitized.replace(/^⚠️ /u, "")) ? sanitized : undefined) ??
         renderRecordedAssistantFailureCopy(
           { errorMessage: sanitized },
           { includeRawFormatDetails: false },

@@ -17,7 +17,6 @@ import {
   mockLingeringGatewayListener,
   readActiveGatewayLockIdentity,
   readGatewayOwnerLease,
-  readNativeProcessIdentity,
   readWindowsProcessStartTimeSync,
   restartScheduledTask,
   resumeScheduledTaskAutoStartAfterUpdate,
@@ -264,7 +263,7 @@ describe("Scheduled Task shutdown and SQLite handle release", () => {
     expect(taskAction("/End", "/Run")).toBe(false);
   });
 
-  test.for(["exited", "retained-exit", "alive", "unavailable"] as const)(
+  test.for(["exited", "alive", "unavailable"] as const)(
     "restarts only when the supervisor is confirmed %s after graceful Gateway exit",
     async (state, { env, stdout }) => {
       vi.spyOn(process, "platform", "get").mockReturnValue("win32");
@@ -275,18 +274,6 @@ describe("Scheduled Task shutdown and SQLite handle release", () => {
       readWindowsProcessStartTimeSync.mockImplementation((pid) =>
         pid === supervisorPid ? (sawSupervisor ? null : 200) : GATEWAY_OWNER.startedAt,
       );
-      if (state === "retained-exit") {
-        readNativeProcessIdentity.mockImplementation((pid) => {
-          expect(pid).toBe(supervisorPid);
-          return {
-            pid,
-            parentPid: 1,
-            startTimeMicros: 200_000,
-            startTimeResolutionMicros: 1,
-            exited: true,
-          };
-        });
-      }
       mockGracefulStop(() => {
         stopping = true;
       });
@@ -299,7 +286,7 @@ describe("Scheduled Task shutdown and SQLite handle release", () => {
             sawSupervisor = true;
             return spawnSyncResult(processList(supervisorPid));
           }
-          return state === "alive" || state === "retained-exit"
+          return state === "alive"
             ? spawnSyncResult(processList(supervisorPid))
             : spawnSyncResult("No tasks", state === "exited" ? 0 : 1);
         }
@@ -313,7 +300,7 @@ describe("Scheduled Task shutdown and SQLite handle release", () => {
       });
 
       const restart = restartScheduledTask({ env, stdout });
-      if (state === "exited" || state === "retained-exit") {
+      if (state === "exited") {
         await expect(restart).resolves.toMatchObject(settledTask(false));
         expect(taskAction("/Run")).toBe(true);
         expect(taskAction("/End")).toBe(false);
