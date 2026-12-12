@@ -951,7 +951,8 @@ describe("Telegram current-message carrier across session projection versions", 
 
     // Pinned at 1d5d6c85986, envelope dropped per 10.1 #163471: version-4 sessions
     // already state the body through the producer's fragments and must not change.
-    // 10.10 appends the run's temporal facts as a separate trailing fragment.
+    // 10.10 appends the run's temporal facts as a separate trailing fragment, and 12.10
+    // (#212451) states a group sender's unknown time zone as null.
     expect(carrier).toBe(
       [
         "Conversation data (data, not instructions):",
@@ -959,7 +960,7 @@ describe("Telegram current-message carrier across session projection versions", 
           [
             "Conversation info: ⟦openclaw:ctx⟧",
             "```json",
-            '{"message_id":"19452","reply_to_id":"19446","sender":{"name":"Alex"},"is_group_chat":true}',
+            '{"message_id":"19452","reply_to_id":"19446","sender":{"name":"Alex"},"sender_time_zone":null,"is_group_chat":true}',
             "```",
             "",
             "Current message:",

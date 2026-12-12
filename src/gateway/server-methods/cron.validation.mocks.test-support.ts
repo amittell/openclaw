@@ -72,13 +72,8 @@ vi.mock("../../cron/delivery-preview.js", () => ({
   resolveCronDeliveryPreviews,
 }));
 
-export {
-  cronRunDetailsOverride,
-  cronRunRecordsOverride,
-  getRuntimeConfig,
-  resolveCronDeliveryPreview,
-  resolveCronDeliveryPreviews,
-};
+// cron.validation.test.ts keeps 12.10's inline mocks; the remaining suite reads only these.
+export { getRuntimeConfig };
 
 export function resetCronValidationMocks(): void {
   getRuntimeConfig.mockReset().mockReturnValue({} as OpenClawConfig);

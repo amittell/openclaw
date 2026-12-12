@@ -100,7 +100,7 @@ type Row = {
   startTo?: string;
   revoke?: "sender" | "guild";
   commandOwner?: true;
-  outcome: "ran" | "absent";
+  outcome: "ran" | "refused";
 };
 const rows: Row[] = [
   { label: "requester's own DM", start: "exec", requester: REQUESTER, outcome: "ran" },
@@ -117,16 +117,16 @@ const rows: Row[] = [
     start: "exec",
     requester: REQUESTER,
     startTo: "telegram:-100200",
-    outcome: "absent",
+    outcome: "refused",
   },
-  { label: "a different sender", start: "capture", requester: GUEST, outcome: "absent" },
-  { label: "no captured sender", start: "capture", outcome: "absent" },
+  { label: "a different sender", start: "capture", requester: GUEST, outcome: "refused" },
+  { label: "no captured sender", start: "capture", outcome: "refused" },
   {
     label: "requester's entry revoked before completion",
     start: "capture",
     requester: REQUESTER,
     revoke: "sender",
-    outcome: "absent",
+    outcome: "refused",
   },
   {
     label: "Discord guild channel",
@@ -141,7 +141,7 @@ const rows: Row[] = [
     requester: REQUESTER,
     on: "guild",
     revoke: "guild",
-    outcome: "absent",
+    outcome: "refused",
   },
 ];
 
@@ -306,7 +306,11 @@ it.for(rows)(
                     ),
                   })
                   .then(
-                    () => "ran",
+                    // 12.10 (#212963) gates a per-turn denial at call time with a refusal result.
+                    (result) =>
+                      (result.details as { gated?: unknown } | undefined)?.gated === true
+                        ? "refused"
+                        : "ran",
                     (error: unknown) => (error instanceof Error ? error.message : String(error)),
                   )
               : Promise.resolve("absent")
@@ -391,7 +395,8 @@ it.for(rows)(
         const restoredDm = row.start === "exec" && row.outcome === "ran";
         const { read, ...observed } = seen;
         expect({ ...observed, ...(restoredDm ? { read } : {}), ran }).toEqual({
-          offered: row.outcome === "ran",
+          // 12.10 (#212963) lists one tool set per session; the requester's policy decides the call.
+          offered: true,
           ...(restoredDm ? { read: false } : {}),
           outcome: row.outcome,
           owner: row.commandOwner === true,
