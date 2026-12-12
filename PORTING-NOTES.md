@@ -6998,3 +6998,221 @@ carry and on bare 12.8. So there are no carry-caused test failures.
   which the fork's sender policy feeds), `background-process.md` and a vitest path list.
 - The 12.7 deploy notes apply: mac-mini's Doctor ran 1,244 s and wrote an ~8.2 GB capture to
   `~/.openclaw.update-captures`, so its kit's space gate must budget for that again.
+
+## 12.10: the carry moves to the v2026.12.10 tag (2026-12-12)
+
+Upstream v2026.12.10 (`0f68edcaed4a`, tag object `8b0a63448692`, both matching `git ls-remote`) is GitHub's latest
+stable release, published 2026-12-12T03:48:37Z. It descends from v2026.12.9 (`1ffc7c24dd1d`, tag object
+`a7cfd28082cf`, published 2026-12-11T21:59:42Z) by 12 commits. `v2026.12.12-beta.1` is a prerelease and was not
+considered. The task: prepare the 12.8 -> 12.10 carry on the M4, locally only (no push, no deploy, nothing on
+mac-mini or rh-bot), while Alex was away. The base is the 12.8 carry `9f5bacb28147`, which both bots run.
+
+12.9/12.10 is a new release line, not a patch on 12.8. The merge base of v2026.12.8 and v2026.12.10 is main's
+`beac8db9aee` (2026-12-02, #210475), where the 12.6 line was cut. Since then 12.10 has 2,764 commits that 12.8
+lacks, 12.8 has 1,040 release-line commits that 12.10 lacks, and 11,938 files changed on the 12.10 side.
+
+**Census: what 12.10 already ships.** The carry's 211 non-merge commits committed by Alex
+(`v2026.12.10..9f5bacb28147`) against the 2,764 commits in `v2026.12.8..v2026.12.10`:
+
+- PR numbers in commit messages: none of Alex's 124 upstream PRs (the 12-12 list: 28 merged, 19 open, 77 closed) is
+  named in 12.10's commits. 15 of the carry's 197 PR numbers appear. Four are landings of carried picks (below).
+  The other 11 are upstream PRs the carry only names, in its tag-merge messages and adaptation commits (#213382,
+  #215108 ...), plus #199585, which 12.10's `091101aab67` cites in its body. Positive control: #218626, named in
+  12.10's `7a6c1fe563b0`, is found.
+- `-x` sources: the carry has 56 distinct pick sources. 47 are ancestors of 12.10 (43 of 12.8). The four new ones
+  are #212410 `59f0226cd1c9` (the carry's `0eecdd8353c1`), #214657 `a283b7463977` (`7c3fa1dcc785`), #212113
+  `f726bcc95823` (`00bc422a75bc`) and #211443 `fdf666d03d19` (`67d8bb38e101`). `4237e403797c` (#198452's pick) is
+  still not in this object database. Positive control: a 12.10 `-x` source matches through the same comparison.
+- `git patch-id --stable`: 4 of the 211 match one of 12.10's 2,763, the same four picks. Positive control: 12.10's
+  head commit's recomputed patch-id is found.
+
+So **12.10 ships the four parity picks** (#211443, #212113, #212410 and #214657), and no upstream PR of Alex's
+landed in it. Their files now take 12.10's own later versions. The completion-tracking port `251e43ce8035` stays:
+`f7a00468618b` is not an ancestor of 12.10, and 12.10's `agent-run-user-turn.ts` still enrolls a handoff only when
+`subagentCompletions?.length` is non-zero.
+
+**The merge** (`921528874014`, first parent the 12.8 carry `9f5bacb28147`, second the tag; merge base
+`beac8db9aee`). `GIT_EDITOR=true git merge --no-ff -m ... v2026.12.10` reported 906 conflicts (866 content, 21
+modify/delete, 19 add/add), as `git merge-tree` predicted. Almost all of them are 12.6-12.8 release-line content
+meeting 12.9-line content in files the fork never touched. The fork's own delta was replayed instead, by the method
+of the 8.1 -> 9.2 carry:
+
+- `git merge-tree --write-tree --merge-base v2026.12.8 v2026.12.10 9f5bacb28147` applies only the fork's delta
+  (12.8 -> carry, 635 files) to 12.10. Its tree `5691299460d3` was loaded into the merge with `git read-tree --reset
+  -u`, leaving 63 conflicts (51 content, 12 modify/delete). Outside the fork's delta that tree equals 12.10 exactly,
+  and 11 fork-delta files already equal 12.10 (the four picks' files).
+- The 63 were resolved in three lanes: the compaction write side (22 files), the history read side and SQLite (9),
+  and the rest (32). Each was read in diff3 form against 12.8 as the base.
+
+| Resolution                                                                | Files                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 12.10's version: the fork delta was an upstream pick 12.10 ships, or moot | `tmp-openclaw-dir.ts` (#212410), `media-generate-tool-actions-shared.ts` and `docs/tools/image-generation.md` (#211443), the `bash-tools.exec-runtime.ts` hunk (#212113, now its own `\x1bc` branch); `sqlite-database-admission-record.ts`, `sqlite-worker-identity.ts` and the `-descriptor.ts` hunk: the fork's `6efc89aff75` is 12.10's #204788 (`477f5955ed6`); `cron.validation.test.ts`: the fork's only delta was the line-cap mock extraction, and 12.10 removed line-count limits (#210294); `session-compaction-prepared.types.ts`/`.worker.ts` (12.10 keeps only the preflight operation); `compact.native-policy.test-support.ts`, `agent-session-compaction-headroom.test.ts`, `session-manager-hydration-stream.test.ts` (the fork's changes sat in cases 12.10 deleted)                                                                                                                                                                                                                 |
+| Both sides                                                                | `config/knip.config.ts`, `ci-proof-test-inventory.mts`, `plugin-sdk-surface-report.mts` (3974 and 2287), `test/setup.ts`, `config-reload.ts` (12.10's candidate-manifest read between the fork's `observe`/`observeSnapshot`), `tool-policy.ts` and `cron-tool-creator-cap.ts` (owner-only stubs dropped before 12.10's `toolPolicyNames`), `lancedb-store.ts`, `oauth.ts`, `assistant-failure.ts`, `attempt-bundle-tools.ts`, `incomplete-turn-recovery.ts`, `run-attempt-dispatch.ts` (the session temperature on 12.10's native-thinking arm), `settled-turn-finalization.ts`, `agent-runner-execution.ts`, `session-event-context.ts` (#190472's requester restore, then 12.10's creator sandbox), `run-prompt-executor.ts` (fallback attribution kept; 12.10's #212403 removed the inference lease), `chat-send-reply-finalization.ts`, `plugins/tools.ts` (the owner-only gate on 12.10's operation-restricted tool), `attempt-prompt-context.test.ts`, `attempt-session-runtime-prepare.test.ts` |
+| Compaction (#213437 rewrote it: 688 files, +7,675/-55,188)                | Hand-merged: `agent-session-compaction.ts`, `compaction/preparation.ts`, `session-compaction-persistence.ts`, `session-manager-provenance-compaction.test.ts`, `session-accessor.sqlite-bounded-context.test.ts`. Kept: the checkpoint id generated before planning (the id every budget prices, the line renders and `compactionId` reads), `shadowedEntryCount` and the `[compaction checkpoint <id>: shadows N earlier entries]` line, the history estimator's pricing under the replacement's id, and the leaf-moved guard. Deleted with 12.10: `compaction-safeguard{,-quality}.ts` and its quality-feedback test, `compaction-summary-refusal.ts`, `prepared-compaction-{plan,plan.types,plan.test,session}.ts`, `run.overflow-context-recovery.test.ts`, `agent-session-summary-limit.test.ts`, `compaction-provenance.test.ts`, `session-compaction-render.postgres.test.ts`                                                                                                                    |
+| History read side (`compactionId` spans)                                  | `chat-history-page-cursor.ts`, `chat-history-page-kernel.ts`, `chat-history-handler.ts`, `chat-history-session-read.ts`, `session-history-types.ts`, `sessions-history-tool.test.ts`: the fork's span read on 12.10's single-chunk kernel. The span read needs only the entry `id`, `firstKeptEntryId` and the visible-history boundary, all unchanged in 12.10. `health.ts`: the fork's runtime-config omission plus 12.10's `tlsRenewalValidFrom`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Regenerated                                                               | `docs/.generated/config-baseline.*` (`config:docs:gen`) and the three Codex prompt snapshots (`prompt:snapshots:gen`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+
+Fix-ups in the merge commit, found by tsgo and by the lanes' cross-file scans:
+
+- `extensions/telegram/src/topic-conversation.ts`: 12.10's #211601 adds the same `formatTelegramDeliveryTarget` body
+  the fork carried for #190572, so the fork's copy is dropped (TS2323 at the merge).
+- `src/agents/harness/support.ts`: the fork's `agentHarnessEnforcesConversationToolPolicy` takes 12.10's
+  `AgentHarnessImplementation` (TS2304).
+- `settled-turn-finalization.ts`: 12.10 leaves `thinkLevel` unset for native thinking without a requested level. The
+  answer-only pass resolves that to `"low"`, as it did for any level outside `minimal`/`low` (TS2345).
+- `plugins/tools.ts`: the glob-pattern import the fork's change left unused (TS6192).
+- Tests: two fork Telegram tests pass 12.10's now-required `buildContext` (#212226). `directive-handling.temperature`
+  and `session-event-exec-requester` follow 12.10's `runtimePolicySessionKey` and attempt `fastMode` types.
+- Fork tests of the removed safeguard are deleted (`compaction-safeguard.degrade-fallback`,
+  `.quality-feedback-and-budget`, `agent-session-compaction.safeguard-budget` and its vitest path entry). The
+  commit-guards test keeps its leaf-moved case on 12.10's checkpoint text and drops the floor case.
+- The fork's Anthropic long-context overflow case is rewritten against 12.10's
+  `run/overflow-context-recovery.test.ts`: 6 of 6, and 1 of 6 fails with `isAnthropicLongContextUsageError`
+  disabled (control).
+- `src/infra/sqlite-database-admission-write-scope-buckets.ts` had no importer left and is removed, with its
+  `wrapper-components.txt` entry.
+- `packages/gateway-protocol/src/compiled/protocol.generated/predicates.js` is regenerated (`gateway:validators:gen`).
+  It was stale at the 12.8 carry too: `gateway:validators:check` failed on the merge and passes on bare 12.10, and
+  the compiled `chat.history` check had no `compactionId` (0 hits; 2 now). So the Gateway's validator refused a
+  `compactionId` read on the deployed carry, a pre-existing fork defect.
+- The pre-commit hook's oxfmt pass (7,528 files) reordered imports in two files.
+
+The merge differs from 12.10 in 598 files. With the three commits after it (below), the head before this record
+differs in 604 (+41,574/-4,033), against the 12.8 carry's 635 over 12.8 (+40,588/-2,229).
+
+**After the merge commit:** `059ce882d66a` is `git cherry-pick -x b4f3784701bd`, #214571 "stop dropping Claude CLI
+answers after a mid-turn note". 12.8 ships it as release-line backport `10899dd20704` (same patch-id
+`fe81408ed1ce`); 12.10 lacks it (its source is not an ancestor, and all 5 files forward-apply). It applied
+cleanly, to the tree `merge-tree` predicted. Its test passes 51 of 51 and fails 6 of 51 with the four production
+files reverted.
+
+**Fork behaviour not carried.** #213437 removed what it acted on:
+
+- #138415 (Alex's merged PR: corrective feedback names whole missing identifiers) and #195028 (a long session's own
+  decisions survive when recent tool output overflows the summary): 12.10 deleted the safeguard's quality audit and
+  never cuts a summary. It keeps identifiers through its "Exact identifiers" checkpoint section.
+- `6bd6aadc32b` (a settled floor committed onto the attempt's own record): 12.10 records no compaction attempts and
+  commits no floors.
+
+**Residue.**
+
+- The 12.6 residue table's 63 rows (`c126/residue-classified.md`), re-checked against 12.10 and this head: 7 of the
+  8 LOST rows are now in 12.10, each named there and reverse-applying, or present as 12.10's later version of
+  #212410, #211443 or #212113. The eighth, `f7a00468618b`, is still carried by `251e43ce8035`.
+- New this time, because the line changes: the 1,040 commits of the 12.6-12.8 release line against 12.10 and this
+  head (`c1210/linegap.py`, session scratch). 921 are covered (655 by `-x` source ancestry, 228 by a `-x`
+  source a 12.10 commit also cherry-picked, 38 by patch-id), 8 reverse-apply to 12.10, and 2 are named in 12.10 and
+  do not forward-apply. 75 neither forward- nor reverse-apply: release notes, version bumps, tests and release-line
+  adaptations. 34 forward-apply at least in part. Their product fixes: #214571 (picked above; at this head it
+  reverse-applies, 5 of 5 files), the Windows-only `22445fb3377c` (schtasks; not on the macOS bots), and release-line
+  adaptations whose main-line form 12.10 has (#214560 as `9e83e8337e9`, the updater budget as `f92e568d570`,
+  #217047 as `3a641e544e3`). The rest are release notes, version bumps, test fixes, and reverts of backports that
+  12.10 carries natively (#217023, #216892, #213055). Control: 655 `-x` sources resolve as ancestors of 12.10.
+- `extensions/telegram/src/approval-handler.runtime.ts` (#210920, `isLoopbackHost`) is byte-identical to the 12.8
+  carry, and 12.10 did not change it. `agent-run-user-turn.ts` differs from the 12.8 carry only by 12.10's own
+  changes; the port's predicate call is still there.
+
+**Fork markers** (the deploy kit's list: 45 fixed strings, 2 regexes): 38 in source, all 38 in the dist's runtime
+files. The 12.8 carry had 39. The one gone is `createUnrecordedScheduledAccountRefusal`, which bare 12.8 also had (5
+files each): 12.10's #212403 deleted it upstream. The 34 fork-only markers all keep their 12.8 file counts. Four are
+also in bare 12.10 (`TELEGRAM_CLIENT_TIMEOUT_BACKSTOP_SECONDS`, `no records remain to import`,
+`isConfiguredKeyAuthSource`, `TELEGRAM_SKIPPED_UPDATE_SUFFIX`), against five at 12.8. Controls: upstream
+`readChatHistoryAnchorPage` is found in source and dist, and a nonsense string in neither.
+
+**Database schema.** `openclaw-schema-versions.ts`: agent 45 -> 47, state 42 unchanged. v46 and v47 are PostgreSQL
+search steps (`openclaw-agent-postgres-migrations.ts`). A SQLite agent store gets a header bump to 47 that records
+reader floor 45 (`agentReaderFloor`, #211653), and the 12.8 carry's startup check accepts `(minReader ?? version) <=
+45`. So by the code, a rollback to the 12.8 carry still opens upgraded stores; this was not exercised.
+
+**After the first test runs:** `480d892ec8b3` pins two fork tests to 12.10 contracts and trims the cron validation
+mocks module's exports. `cf7d22f55bef` pins 12.10's new sender-bit test to the fork's owner-assignment rule. Both
+are described under the tests below.
+
+**Qualification** on the M4 Pro (Node 26.12.1, pnpm 12.15.0, `TMPDIR=/Volumes/m4-store/alex/agent-scratch/t68r`,
+`OPENCLAW_VITEST_RUNTIME=node`), in the branch worktree
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1210`, 12:20-13:47Z. Bare 12.10 ran in a control
+worktree of the tag, `c68acf-t1210`, with its own `pnpm install --frozen-lockfile`. The guards that take a base got
+`refs/c68acf/v2026.12.10`, which equals `0f68edcaed4a`.
+
+| Check                                          | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tsgo, eight lanes                              | At `480d892ec8b3` (and `tsgo:core`, `tsgo:core:test` again at `cf7d22f55bef`): `tsgo:core`, `tsgo:extensions`, `tsgo:extensions:test`, `tsgo:test:root`, `tsgo:core:test` (`CI=1`), `tsgo:ui`, `tsgo:scripts` and `tsgo:extensions:all`, 0 errors each. The merge-time errors are the fix-ups above. Positive control: a TS2322 appended to `cron-tool-creator-cap.ts` was reported by `tsgo:core`, which read 0 again once the line was removed                                                                                                                                                                                                                                                                                                         |
+| `pnpm build`                                   | rc 0 in 134 s at `059ce882d66a`; `build-info` names version 2026.12.10 and that commit (`480d892ec8b3` changes only test files)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Fork markers                                   | Above: 38 in source, all 38 in the dist's runtime files                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `check:changed --base refs/c68acf/v2026.12.10` | At `480d892ec8b3`: 40 lanes, 39 ok, 1 failed, in 425 s, with 0 ENOENT lines. The failure is the dead-export scan: 20 entries, all among the 12.8 qualification's 22 (the other two went with the deleted safeguard module and the trimmed mocks exports). The same scan on bare 12.10 reports 0, so these are the carry's own exports, as at 12.7 and 12.8. The first run, at `059ce882d66a`, had 3 more, all from the cron mocks module                                                                                                                                                                                                                                                                                                                 |
+| `check:assertion-safety --base 0f68edcaed4a`   | rc 0 (2,317 files)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `gateway:validators:check`                     | rc 0 after the regeneration above; bare 12.10 rc 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| e2e config                                     | `bash-tools.process.e2e` 12 of 12, `embedded-agent-runner.transport-refresh.e2e` 10 of 10                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Path lists                                     | Entries in `ci-proof-test-inventory.mts`, `wrapper-components.txt`, `knip.config.ts` and the vitest path lists that name a missing file: 238 on the carry, the same 238 on bare 12.10                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Merge scans                                    | No conflict markers. 55 lines appear more often than in either parent: 45 are the resolutions' own new lines and the regenerated files, the rest exact sums of two independent additions. No test title the fork's 201 changed test files add is also added by 12.10 in another file (12.10 adds 2,701). 13 fork-added modules have no production importer, all `*.test-support` modules, as at the 12.8 carry                                                                                                                                                                                                                                                                                                                                           |
+| Tests                                          | 1,775 files in two phases, the union of five sets. Focused (273): tests of the 63 conflicted files and every both-sides file. Marker (69): tests beside the non-test files holding a fork marker. Related (526): the fork's changed test files and siblings of its changed source. Lanes (37): the tests the resolver lanes named. Tagnear (1,329): test files 12.10 changed in a directory where the fork changed source. Phase A (the first four, 562 files) at `059ce882d66a`: 49 shards at 2 projects x 4 workers, 1,188 s; 559 files passed, 2 failed, 1 skipped; 8,275 tests passed, 6 failed, 2 skipped. Phase B (the other 1,213) at `480d892ec8b3`: 47 shards, 2,638 s; 2 files failed and 8 skipped; 21,546 tests passed, 7 failed, 92 skipped |
+| Config validate, copies of both live configs   | Both configs FAIL under 12.10 as they stand: `agents.defaults.compaction` holds keys #213437 retired (mac-mini `mode`, `thinkingLevel`, `midTurnPrecheck`; rh-bot `mode`, `thinkingLevel`, `identifierPolicy`). Under the 12.8 carry's CLI both are valid, 0 issues (mac-mini 6 warnings, rh-bot 5, all for the bots' local plugin load paths). 12.10's Doctor transform (`legacy-config-migrations.runtime.retired.ts`) makes one change to each copy, removing those three keys; neither config uses `$include`. The migrated copies are valid with 0 issues and the same warnings under both the 12.10 and the 12.8 carry CLI. The copies were 0600 files on the M4 and were deleted afterwards                                                       |
+
+Phase A failed two fork test files, both pinned to 12.8 contracts that 12.10 changed:
+
+- `attempt-prompt-context` (1 of 753 in its shard): 12.10 (#212451) adds `"sender_time_zone":null` to a group
+  sender's conversation info, inside the version-4 carrier the test pins byte for byte.
+- `session-event-exec-requester` (5 cases): 12.10 (#212963) lists one tool set per session. A completion the
+  requester's policy denies now sees `exec`, and calling it returns a gated refusal result. In all five cases the
+  command still did not run.
+
+Both are pinned to 12.10 in `480d892ec8b3`; with the three test-support exports, 4 files and 194 tests pass.
+
+Phase B failed two files:
+
+- `agent-create.integration` (5 of 25): inherited. Run alone, bare 12.10 fails the same 5 of 25 with the same
+  `FsSafeError: private Darwin creation requires native descriptor ACL inspection` (`helper-unavailable` on this
+  host), and the carry has no delta in the files involved.
+- `run.in-session-sender-bit` (2 of 4), new in 12.10: it passes 4 of 4 on bare 12.10. Its non-owner scheduled runs
+  assign an owner to another person's session, which upstream #154239 allows and the fork's tree rule
+  (`sessions-owner-assignment.ts`) refuses. From the in-session `session:<key>` run and the child run the target is
+  outside the tree. The in-session `main` row still assigns. `cf7d22f55bef` pins the two rows to the refusal: 4 of
+  4, and 2 of 4 fail with the fork check bypassed (control).
+
+**Not done:**
+
+- The full `pnpm test` suite. The PostgreSQL tests skip without a PostgreSQL connection.
+- No live proof on a bot. Nothing exercised a compaction on a real long-lived session under 12.10, a `compactionId`
+  read through the Gateway, or an exec completion's sender policy on Telegram.
+- Config validation and the Doctor transform ran on the M4, so the plugin config behind each bot's local plugin load
+  path (mac-mini `brain-first-gate`, rh-bot `camofox-browser`) was preserved uninspected. The deploy kit's on-host
+  validation covers it. A rollback to the 12.8 carry with upgraded databases was read from the code, not run.
+- No push, no deploy, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy:**
+
+- **Config rewrite.** 12.10 refuses both bots' configs until Doctor (or Gateway start, since neither uses
+  `$include`) removes the retired compaction keys. The kit's on-host validation has to run after that migration,
+  not before. The removal is one-way: the 12.8 carry accepts the migrated config, but a rollback does not restore the
+  keys unless `openclaw.json` is restored from the kit's backup.
+- **Compaction changes on every long-lived session (#213437).** Compaction now runs on the session's own model and
+  writes one nine-section checkpoint; the first compaction after the upgrade rewrites an old summary once. The fork's
+  #138415 identifier feedback (Alex's merged PR), #195028 and the settled-floor fix have nothing left to act on and
+  are gone. The fork's checkpoint line, shadow count and `compactionId` span reads are kept.
+- **`sessions_history` output hint.** With the fork's two span fields, 12.10's 795-character output hint passes the
+  800-character cap, so the tool now gets no compact output hint at all; the test pins that. Options: keep the
+  fields as they are (the current state); drop `shadowedCount` and `returnedCount`, which repeat `totalMessages`
+  and the message count on a span read; or raise the cap.
+- **12.9 behaviour the bots will see**, from the commits:
+  - #212963 lists one tool set per session and refuses per-turn denials at call time. The PR measures a Telegram
+    group guest's first request at 5,285 more tokens. The fork's owner-only stubs and sender policy still decide
+    the call.
+  - #212403 deletes 12.8's stored-account refusal (`createUnrecordedScheduledAccountRefusal`): automations pick
+    credentials the way a chat turn does, so a job 12.8 refused can now run.
+  - #214772 makes `sessions_send` return without waiting by default (`timeoutSeconds: 0`).
+  - #214604 adds idle compaction, off by default (`agents.defaults.compaction.idle`).
+  - Telegram: cron-triggered sends no longer fail on an inherited reply target (`9eacd50a92a`). Command owners can
+    be account-qualified (#210600, `account:telegram:<account>:<id>`); existing entries still apply to every
+    account, and exec approval approvers resolve through the same owner resolver.
+  - Automations: a source-less scheduled run's system calls are capped by its requester's role (#213914), and saving
+    a script job refuses a script that would fail every run (#213966).
+- **Database.** Agent schema 45 -> 47 and state 42 are above; by the code a rollback opens the upgraded stores.
+- The three 12.6 open decisions stand: #190472's variant, the answer-only pass on length stops, and #170110's log
+  level. 12.10 changed `session-event-context.ts` around #190472's requester restore (above).
+- The 12.7 and 12.8 deploy notes apply: mac-mini's Doctor writes an ~8 GB capture to `~/.openclaw.update-captures`,
+  so its kit's space gate must budget for it.
+- Follow-up, not a blocker: the fork's tree rule refuses those scheduled runs with "spawned-session ownership lookup
+  failed; ask the operator to inspect OpenClaw logs", because its lineage read (`sessions.describe`) needs operator
+  authority the runs lack. The refusal is right for an out-of-tree target; the message misleads.
+- The #214571 pick keeps a 12.8 behaviour the bots have today; drop `059ce882d66a` if the bots never use the Claude
+  CLI runtime and a smaller fork matters more.
