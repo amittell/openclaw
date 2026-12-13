@@ -7216,3 +7216,54 @@ Phase B failed two files:
   authority the runs lack. The refusal is right for an out-of-tree target; the message misleads.
 - The #214571 pick keeps a 12.8 behaviour the bots have today; drop `059ce882d66a` if the bots never use the Claude
   CLI runtime and a smaller fork matters more.
+
+### #219081 pick (2026-12-13)
+
+Both bots run this carry at `b29c56a64f37`, and their 12.10 Gateways flood Node's `File descriptor N closed but not
+opened in unmanaged mode` warning (as reported to this session: about 36k lines in 6.5 h on mac-mini, about 1,200/min
+on rh-bot after a restart; 12.8 did not, on the same Node 26.12.1). The task: carry the fix onto the 12.10 carry on the
+M4, with no push and no deploy.
+
+- The pick: `09707a01c28f`, "port(v2026.12.10): carry upstream #219081 at 6b414566dc11", from upstream main's squash
+  merge `6b414566dc11` of #219081 "fix: keep archived transcript reads from flooding logs" (merged
+  2026-12-12T08:43:39Z, single parent `4cc0ef6cbbef`).
+  - `git cherry-pick -x`, committed as Alex with the upstream message kept in the body. The source is not an ancestor
+    of v2026.12.10.
+  - Its two production files (`session-accessor.sqlite-archive-selection.ts`, `node-sqlite.ts`) are byte-identical
+    in its parent and the carry, and the pick's tree has the source's versions of both.
+  - One conflict, in `sqlite-database-admission.retention.test.ts`: upstream inserts its new test above "reuses a live
+    generation when the descriptor owner retains it again", which is main's #215953 and not in 12.10. The new test is
+    kept byte for byte; the other is not carried.
+- Why 12.10 and not 12.8, read from the code: 12.10's #217538 (`3d1e5b5d8a6`, "release disk space after archived
+  session scans") added `retireSqliteDatabaseAdmissionForPath` to the archive worker's navigation-scratch cleanup;
+  v2026.12.8 and the 12.8 carry have no such call. The scratch was opened through shared SQLite admission, which holds
+  an admission descriptor in the host, and the worker's retirement closed that host descriptor. The pick opens the
+  scratch with `openPrivateNodeSqliteDatabase` (the same native runtime and path handling, no admission) and closes it
+  before removing the directory, so there is nothing to retire. The 12.8 behaviour was not run.
+- Reproduction on the built dist (Node 26.12.1): the PR's harness rebuilt on the dist's own chunks, the host relay
+  from `sqlite-worker-operation-admission-*.mjs` and the worker side from the `infra/shared-worker-host-*` relay and
+  archive-selection chunks, 5 cold Workers x 3 scratch selections each.
+  - The dist built at `480d892ec8b3` (production files identical to `b29c56a64f37`): 15 warnings, one per selection.
+  - The dist built at `09707a01c28f`: 0. All 15 selections returned their row in both runs.
+- Tests (2 projects x 4 workers, `OPENCLAW_VITEST_RUNTIME=node`):
+  - Control: with the two production files set back to `b29c56a64f37`, the new test fails on its stderr assertion
+    ("File descriptor 30 closed but not opened in unmanaged mode"); the other 27 of 28 in the file pass.
+  - With the pick: 16 files, 260 passed, 1 skipped, 0 failed, in 131 s. They are the 4
+    `sqlite-database-admission*` files, `node-sqlite` and `node-sqlite.worker`, the 6
+    `session-accessor.sqlite-archive*` files, `session-history-read.imports`, `session-cost-usage-worker-refresh`
+    (#217538's test), `server.sessions.archive-lifecycle` and `session-transcript-readers`.
+- `tsgo:core` and `tsgo:extensions`: 0 errors each. `pnpm build`: rc 0 in 131 s; `build-info` names `09707a01c28f`.
+- `check:changed --base b29c56a64f37`: 35 lanes, 34 ok, 1 failed, in 449 s, with 0 ENOENT lines. The failure is the
+  dead-export scan: the same 20 entries as the 12.10 qualification, none from the pick. `typecheck core tests` and the
+  SQLite worker ratchet pass.
+- Fork markers: 38 in source, all 38 in the dist's runtime files; every marker's source count equals `b29c56a64f37`'s.
+- Deploy: no schema or config change. The pick's diff is those three files; `openclaw-schema-versions.ts` and every
+  migration and Doctor path are unchanged, and the scratch is a temporary file removed after each selection. A deploy
+  is a restart onto the new tree.
+- Not established:
+  - That this is the bots' only source of the warning. With the pick, three existing tests of persistent databases
+    retired from a worker still print it (run one file at a time): "retains sibling facts across worker exit" (both
+    rows) in the retention file, and "scopes admission replies to one database, shares them across isolates" in
+    `sqlite-database-admission.worker`. #219081 keeps admission for persistent databases, so those paths are
+    unchanged. Count the warning on each bot after the restart.
+  - Live proof on a bot. Nothing was pushed or deployed.
