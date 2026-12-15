@@ -365,7 +365,9 @@ Agents get four tools from the active memory plugin:
   normalizing line endings, Unicode NFC, and surrounding whitespace, but stores
   semantically similar memories with different text).
 - `memory_forget`: delete by `memoryId`, or by `query` (auto-deletes a single
-  match above 90% score, otherwise lists candidate IDs to disambiguate).
+  match above 90% score, otherwise lists candidate IDs to disambiguate). A
+  query match that `memory_refresh` rewrote after the search is kept and
+  reported as `changed`.
 - `memory_refresh`: preview similar memories, or atomically replace one by
   `memoryId` (two-phase replace with rollback and an audit log).
 
@@ -431,7 +433,8 @@ Search-only mode (omit `memoryId`):
 Replace mode (`memoryId` provided):
 
 - Takes a per-id mutex so concurrent `memory_refresh` and `memory_forget`
-  calls on the same id serialize instead of racing.
+  calls on the same id serialize instead of racing. A `memory_forget` by query
+  takes it too.
 - Re-checks that the entry still exists inside the lock, then deletes the old
   row and inserts the new one. The new row gets a fresh id; the old id is
   reported as `details.old_id` and the new id as `details.new_id`.

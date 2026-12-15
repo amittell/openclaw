@@ -47,7 +47,11 @@ import {
   prepareAutoCaptureMessages,
   projectMemorySearchResult,
 } from "./memory-policy.js";
-import { registerMemoryRefreshTool, withMemoryLock } from "./memory-refresh.js";
+import {
+  forgetSearchedMemory,
+  registerMemoryRefreshTool,
+  withMemoryLock,
+} from "./memory-refresh.js";
 import {
   createEmbeddingHealthTracker,
   createLanceDbMemoryProviderRuntime,
@@ -111,6 +115,11 @@ type AutoCaptureSession = {
 function memoryDeleteFailureResult(id: string) {
   const error = `Memory ${id} was not deleted because it was not found.`;
   return textResult(error, { action: "not_found", status: "error", error, id });
+}
+
+function memoryChangedResult(id: string) {
+  const error = `Memory ${id} was not deleted because it changed after the search. Search again to see its current text.`;
+  return textResult(error, { action: "changed", status: "error", error, id });
 }
 
 function memoryStoreTooLongResult(maxChars: number) {
@@ -467,8 +476,13 @@ export default definePluginEntry({
 
           const singleResult = results.length === 1 ? results[0] : undefined;
           if (singleResult && singleResult.score > 0.9) {
-            const deleted = await db.delete(agentId, singleResult.entry.id, { visibilityScope });
-            if (!deleted) {
+            const outcome = await forgetSearchedMemory(db, agentId, singleResult.entry, {
+              visibilityScope,
+            });
+            if (outcome === "changed") {
+              return memoryChangedResult(singleResult.entry.id);
+            }
+            if (outcome === "not_found") {
               return memoryDeleteFailureResult(singleResult.entry.id);
             }
             const text = formatRecalledMemoryForModel(singleResult.entry.text, recallMaxChars);

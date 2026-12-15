@@ -6,7 +6,7 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import { Type } from "typebox";
 import type { MemoryConfig } from "./config.js";
 import type { Embeddings } from "./embeddings.js";
-import { memoryVisibilityScopeForCaller } from "./lancedb-schema.js";
+import { memoryVisibilityScopeForCaller, type MemoryVisibilityScope } from "./lancedb-schema.js";
 import type { MemoryDB, MemoryEntry } from "./lancedb-store.js";
 import { MEMORY_CATEGORIES } from "./memory-policy-data.js";
 import { cleanMemorySearchResults } from "./memory-policy.js";
@@ -102,6 +102,28 @@ export function withMemoryLock<T>(id: string, fn: () => Promise<T>): Promise<T> 
     if (memoryLocks.get(id) === next) {
       memoryLocks.delete(id);
     }
+  });
+}
+
+/**
+ * memory_forget's query path ranks a row by its text, then deletes it by id. A replace can
+ * keep the id and change the text in between, so this deletes only the version it ranked.
+ */
+export function forgetSearchedMemory(
+  db: MemoryDB,
+  agentId: string,
+  searched: Pick<MemoryEntry, "id" | "text" | "createdAt">,
+  scope: { visibilityScope: MemoryVisibilityScope },
+): Promise<"deleted" | "not_found" | "changed"> {
+  return withMemoryLock(searched.id, async () => {
+    const current = await db.getById(agentId, searched.id, scope);
+    if (!current) {
+      return "not_found";
+    }
+    if (current.text !== searched.text || current.createdAt !== searched.createdAt) {
+      return "changed";
+    }
+    return (await db.delete(agentId, searched.id, scope)) ? "deleted" : "not_found";
   });
 }
 

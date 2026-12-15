@@ -1996,12 +1996,15 @@ describe("memory plugin e2e", () => {
       .mockResolvedValueOnce({ numDeletedRows: 0, version: 1 })
       .mockResolvedValueOnce({ numDeletedRows: 0, version: 2 })
       .mockResolvedValueOnce({ numDeletedRows: 1, version: 3 });
+    const createdAt = Date.now();
     const toArray = vi.fn(async () => [
-      memoryRow(legacyText, { id: memoryId, createdAt: Date.now(), _distance: 0.01 }),
+      memoryRow(legacyText, { id: memoryId, createdAt, _distance: 0.01 }),
     ]);
+    // The query path rereads the ranked row by id before it deletes.
+    const query = vi.fn(() => ({ where: vi.fn(() => ({ toArray })) }));
     const { tool } = setupMemoryHarness({
       recallMaxChars: 100,
-      table: { toArray, deleteRows, countRows: vi.fn(async () => 1) },
+      table: { toArray, deleteRows, countRows: vi.fn(async () => 1), query },
     });
     const forgetTool = tool("memory_forget");
 
@@ -2025,6 +2028,35 @@ describe("memory plugin e2e", () => {
     expect(queryDeleted.content?.[0]?.text).toBe(`Forgotten: "${"z".repeat(99)}"`);
     expect(isToolResultError(queryDeleted)).toBe(false);
     expect(deleteRows).toHaveBeenCalledTimes(3);
+  });
+
+  test("memory_forget by query keeps a row that memory_refresh replaced after the search", async () => {
+    const memoryId = "890e1fae-1234-4678-abcd-ef0123456789";
+    let stored = memoryRow("I prefer concise replies", {
+      id: memoryId,
+      createdAt: 1000,
+      _distance: 0.01,
+    });
+    // A replace keeps the id and rewrites the row between this search and the delete.
+    const searchRows = vi.fn(async () => {
+      const ranked = [stored];
+      stored = memoryRow("I prefer detailed replies", {
+        id: memoryId,
+        createdAt: 2000,
+        _distance: 0.01,
+      });
+      return ranked;
+    });
+    const query = vi.fn(() => ({ where: vi.fn(() => ({ toArray: vi.fn(async () => [stored]) })) }));
+    const deleteRows = vi.fn(async () => ({ numDeletedRows: 1 }));
+    const { tool } = setupMemoryHarness({ table: { toArray: searchRows, query, deleteRows } });
+
+    const result = await tool("memory_forget").execute("forget-replaced", {
+      query: "concise replies",
+    });
+
+    expect(result.details).toMatchObject({ action: "changed", id: memoryId, status: "error" });
+    expect(deleteRows).not.toHaveBeenCalled();
   });
 
   test("memory_forget candidate list shows full UUIDs, not truncated IDs", async () => {
