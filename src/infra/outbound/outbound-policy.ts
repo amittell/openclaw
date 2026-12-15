@@ -1,18 +1,25 @@
-import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import {
+  normalizeOptionalString,
+  normalizeOptionalStringifiedId,
+} from "@openclaw/normalization-core/string-coerce";
 import { normalizeUniqueStringEntries } from "@openclaw/normalization-core/string-normalization";
 import { resolveAgentConfig } from "../../agents/agent-scope-config.js";
 import { readToolStringParam } from "../../agents/tools/common.js";
 import { getChannelPlugin } from "../../channels/plugins/index.js";
 import { resolveChannelMessageActionFacts } from "../../channels/plugins/message-action-names.js";
+import { resolveChannelPluginRegistration } from "../../channels/plugins/registry.js";
 import { resolveSessionConversation } from "../../channels/plugins/session-conversation.js";
 import type {
   ChannelId,
   ChannelMessageActionName,
   ChannelThreadingToolContext,
 } from "../../channels/plugins/types.public.js";
+import type { InternalChannelThreadingToolContext } from "../../channels/threading-tool-context-internal.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { MessageToolsConfig } from "../../config/types.tools.js";
 import type { MessagePresentation } from "../../interactive/payload.js";
+import { readBooleanParam } from "../../plugin-sdk/boolean-param.js";
+import { stripTargetProviderPrefix } from "./channel-target-prefix.js";
 import { MessageActionDeniedError } from "./message-action-denial.js";
 import { resolveAndApplyOutboundThreadId } from "./message-action-threading.js";
 import { normalizeTargetForProvider } from "./target-normalization.js";
@@ -58,19 +65,219 @@ function isCrossContextTarget(params: {
   );
 }
 
+/**
+ * Names the current conversation as destinations are judged. A source may carry its thread apart
+ * from its target (`/tools/invoke` binds a chat and a thread through separate headers), and the
+ * channel's source-reply matcher then also accepts the bare parent chat, which a resolved
+ * destination without that thread no longer is.
+ */
+function resolveJudgedSourceContext(
+  channel: ChannelId,
+  toolContext: ChannelThreadingToolContext,
+): ChannelThreadingToolContext {
+  const threadId = toolContext.currentThreadTs?.trim();
+  const resolveCurrentChannelId = getChannelPlugin(channel)?.threading?.resolveCurrentChannelId;
+  if (!threadId || !resolveCurrentChannelId) {
+    return toolContext;
+  }
+  const withThread = (current: string | undefined) => {
+    const to = current?.trim();
+    return to ? (resolveCurrentChannelId({ to, threadId }) ?? to) : current;
+  };
+  return {
+    ...toolContext,
+    currentChannelId: withThread(toolContext.currentChannelId),
+    currentMessagingTarget: withThread(toolContext.currentMessagingTarget),
+  };
+}
+
 // Delivery sends these into the conversation their thread selects.
 const THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
   "send",
   "poll",
   "thread-reply",
 ]);
-// These change the conversation their thread names but act through the base chat target, so
-// both must be current. Other actions' thread ids are ignored by their channels (#213048).
-const THREAD_TARGET_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set(["topic-edit"]);
+// These act through the base chat target and the conversation their thread names, so both must be
+// current: Telegram renames the topic a thread id names and posts a sticker into it, ahead of the
+// target's topic, while Discord sends a sticker to its target alone. Other actions' thread ids are
+// ignored by their channels (#213048).
+const THREAD_TARGET_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
+  "topic-edit",
+  "sticker",
+]);
 // A new topic is a sibling conversation in the parent chat, whatever topic the request names.
 const PARENT_CONVERSATION_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
   "topic-create",
 ]);
+// Where the thread is carried apart from the target, an upload also posts into the thread it
+// selects (Slack). Discord ignores an upload's thread, so uploads stay out of the target fold.
+const SEPARATE_THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
+  ...THREAD_DELIVERY_ACTIONS,
+  "upload-file",
+]);
+// These change an existing message named by id. Slack, Matrix and Telegram resolve that id across
+// the whole channel, room or chat, so the target alone does not keep them in a thread.
+const MESSAGE_WRITE_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
+  "edit",
+  "delete",
+  "pin",
+  "unpin",
+  "react",
+  "unsend",
+  "poll-vote",
+]);
+
+/**
+ * Returns the explicit or inherited thread delivery will apply, and the reply anchor delivery keeps
+ * once the channel's reply transport has canonicalized it against that thread, read from a copy of
+ * the params. Slack swaps an anchor that isn't a message timestamp for the thread it posts into.
+ */
+function resolveDeliveryThread(
+  params: Parameters<typeof enforceCrossContextPolicy>[0],
+  to: string,
+): { threadId?: string; replyTo?: string } {
+  const args = { ...params.args };
+  const threading = getChannelPlugin(params.channel)?.threading;
+  const threadId = resolveAndApplyOutboundThreadId(args, {
+    cfg: params.cfg,
+    to,
+    accountId: readToolStringParam(params.args, "accountId"),
+    toolContext: params.toolContext,
+    resolveAutoThreadId: threading?.resolveAutoThreadId,
+    resolveReplyTransport: threading?.resolveReplyTransport,
+    replyToIsExplicit: readToolStringParam(params.args, "replyTo") !== undefined,
+  });
+  return { threadId, replyTo: readToolStringParam(args, "replyTo") };
+}
+
+/**
+ * Reads the thread a binding names in its target alone (a Telegram `chat:topic:N` binding without
+ * a separate thread id), so a topic-bound source is judged as inside that topic.
+ */
+function resolveBindingThreadId(
+  channel: ChannelId,
+  toolContext: ChannelThreadingToolContext | undefined,
+): string | undefined {
+  for (const binding of [toolContext?.currentChannelId, toolContext?.currentMessagingTarget]) {
+    const rawId = binding?.trim();
+    const threadId = rawId
+      ? resolveSessionConversation({ channel, kind: "group", rawId })?.threadId
+      : undefined;
+    if (threadId) {
+      return threadId;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Judges the thread an action reaches from a source inside a thread, where the target check sees
+ * one conversation for every thread in a channel: a send on a channel that keeps threads apart
+ * from its targets (no `resolveCurrentChannelId`, as on Slack or Matrix), or a write to a message
+ * named by id. Describes where an action outside the source's own conversation would land;
+ * undefined when it stays there.
+ */
+function resolveDeniedThreadPlacement(
+  params: Parameters<typeof enforceCrossContextPolicy>[0],
+  to: string,
+): string | undefined {
+  const sourceThread =
+    normalizeOptionalString(params.toolContext?.currentThreadTs) ??
+    resolveBindingThreadId(params.channel, params.toolContext);
+  const sourceMessage = normalizeOptionalStringifiedId(params.toolContext?.currentMessageId);
+  // A source at the channel level keeps the threads nested in its channel (#213048), including the
+  // one a top-level turn opens under its own message. A source inside a thread keeps that thread.
+  // A root whose thread is its own message is inside one when the channel says posting at the
+  // channel would leave it (a Slack Agent View root), and at the channel level otherwise.
+  if (
+    !sourceThread ||
+    (sourceThread === sourceMessage && params.toolContext?.sameChannelThreadRequired !== true)
+  ) {
+    return undefined;
+  }
+  if (MESSAGE_WRITE_ACTIONS.has(params.action)) {
+    // A bundled handler that confirms the message is in the current thread before acting owns this
+    // check: Telegram's needs a provider-observed binding to the turn's account, chat and topic
+    // (#112794) and refuses a message without one.
+    const registration = resolveChannelPluginRegistration(params.channel);
+    if (
+      registration?.origin === "bundled" &&
+      registration.plugin.actions?.providerOwnedThreadMembership?.includes(params.action)
+    ) {
+      return undefined;
+    }
+    // Otherwise core cannot tell which thread holds a message without asking the provider, so a
+    // thread turn may only change the messages it knows are in its thread: the root and its own.
+    // Every reference a handler may act on must be known: Matrix and iMessage vote on `pollId`
+    // ahead of `messageId`, so a vote naming both cannot pass on one and act on the other.
+    const references = [
+      params.action === "poll-vote" ? (params.args.pollId ?? params.args.poll_id) : undefined,
+      params.args.messageId ?? params.args.message_id,
+    ].map((raw) => (typeof raw === "number" ? String(raw) : normalizeOptionalString(raw)));
+    const outside = references.find(
+      (reference) => reference && reference !== sourceThread && reference !== sourceMessage,
+    );
+    return outside ? `message="${outside}"` : undefined;
+  }
+  const threading = getChannelPlugin(params.channel)?.threading;
+  const messageAddressed = threading?.threadAddressing === "message";
+  // A content send that names a message to reply to can land where that message is (Feishu
+  // replies to its anchor ahead of any thread id, and its thread-reply names the message to
+  // thread under), so from a thread turn the anchor must be a message known to be in the
+  // thread. Message-addressed channels judge `replyTo` with their own precedence below.
+  if (
+    !messageAddressed &&
+    resolveChannelMessageActionFacts(params.action)?.crossContext === "marker"
+  ) {
+    const anchors = [
+      params.args.replyTo ?? params.args.reply_to,
+      params.action === "thread-reply"
+        ? (params.args.messageId ?? params.args.message_id)
+        : undefined,
+    ].map((raw) => (typeof raw === "number" ? String(raw) : normalizeOptionalString(raw)));
+    const outsideAnchor = anchors.find(
+      (anchor) => anchor && anchor !== sourceThread && anchor !== sourceMessage,
+    );
+    if (outsideAnchor) {
+      return `reply to message="${outsideAnchor}"`;
+    }
+  }
+  if (!SEPARATE_THREAD_DELIVERY_ACTIONS.has(params.action) || threading?.resolveCurrentChannelId) {
+    return undefined;
+  }
+  // A message-addressed transport posts a reply into the replied message's thread. Slack's send
+  // takes a usable replyTo ahead of threadId and its upload an explicit threadId ahead of replyTo.
+  const delivery = resolveDeliveryThread(params, to);
+  const replyTo = messageAddressed ? delivery.replyTo : undefined;
+  const explicitThread = readToolStringParam(params.args, "threadId");
+  const thread =
+    params.action === "upload-file" && explicitThread
+      ? explicitThread
+      : (replyTo ?? delivery.threadId);
+  if (thread === undefined) {
+    // Those are all of a message-addressed send's thread selectors, and a channel that names the
+    // thread a bare send inherits reports none only for a send it posts at the top level (a Teams
+    // route with the top-level reply style). Elsewhere the channel may thread a bare send itself
+    // (Feishu topics), but an explicit opt-out from the inherited thread asks for the top level.
+    const placesBareSends = messageAddressed || threading?.resolveAutoThreadId !== undefined;
+    const optsOut = params.args.topLevel === true || params.args.threadId === null;
+    return placesBareSends || optsOut ? "at the top level" : undefined;
+  }
+  // Only the root names the thread: Slack takes a reply's ts as thread_ts too, and that post can
+  // land outside the thread.
+  if (thread !== sourceThread) {
+    return `thread="${thread}"`;
+  }
+  // A Slack reply broadcast is also posted at the channel's top level.
+  return readBooleanParam(params.args, "replyBroadcast") === true
+    ? `thread="${thread}" and at the top level`
+    : undefined;
+}
+
+function resolveBaseConversation(channel: ChannelId, target: string): string {
+  const rawId = stripTargetProviderPrefix(target, channel);
+  return resolveSessionConversation({ channel, kind: "group", rawId })?.baseConversationId ?? rawId;
+}
 
 /** Lists the conversations an action's effect can reach; each must be the current one. */
 function resolveJudgedTargets(
@@ -91,28 +298,49 @@ function resolveJudgedTargets(
   if (requestedTarget && !delivers && !THREAD_TARGET_ACTIONS.has(params.action)) {
     return [requestedTarget];
   }
-  // Some transports address a thread as a separate conversation. Judge the explicit or
-  // inherited thread delivery will apply, on a copy so policy never writes action params.
-  const threading = getChannelPlugin(params.channel)?.threading;
+  // Some transports address a thread as a separate conversation.
+  const resolveCurrentChannelId = getChannelPlugin(params.channel)?.threading
+    ?.resolveCurrentChannelId;
   const to = requestedTarget ?? currentTarget;
-  const threadId = threading?.resolveCurrentChannelId
-    ? resolveAndApplyOutboundThreadId(
-        { ...params.args },
-        {
-          cfg: params.cfg,
-          to,
-          accountId: readToolStringParam(params.args, "accountId"),
-          toolContext: params.toolContext,
-          resolveAutoThreadId: threading.resolveAutoThreadId,
-        },
-      )
-    : undefined;
+  const threadId = resolveCurrentChannelId ? resolveDeliveryThread(params, to).threadId : undefined;
   const threadedTarget = threadId
-    ? (threading?.resolveCurrentChannelId?.({ to, threadId }) ?? requestedTarget)
+    ? (resolveCurrentChannelId?.({ to, threadId }) ?? requestedTarget)
     : requestedTarget;
+  // Telegram reads `messageThreadId` (or `message_thread_id`) ahead of `threadId`. A thread the
+  // channel resolves inside the target's conversation can be that topic, so judge it as well;
+  // Discord resolves a thread to its own channel and never reads the alias.
+  const aliasTargets = resolveCurrentChannelId
+    ? ["messageThreadId", "message_thread_id"].flatMap((key) => {
+        const raw = params.args[key];
+        const aliasThread =
+          typeof raw === "number"
+            ? Number.isSafeInteger(raw)
+              ? String(raw)
+              : undefined
+            : normalizeOptionalString(raw);
+        const aliasTarget = aliasThread
+          ? resolveCurrentChannelId({ to, threadId: aliasThread })
+          : undefined;
+        return aliasTarget &&
+          resolveBaseConversation(params.channel, aliasTarget) ===
+            resolveBaseConversation(params.channel, to)
+          ? [aliasTarget]
+          : [];
+      })
+    : [];
   // A thread is not authority for an effect outside it: other actions must also request the
-  // current conversation, and a thread they carry can only narrow that.
-  const judged = delivers ? [threadedTarget] : [requestedTarget, threadedTarget];
+  // current conversation, and a thread they carry can only narrow that. A thread the channel
+  // resolves to another conversation replaces the target, which only a delivery follows: Discord
+  // sends a sticker to its target whatever thread it names.
+  const narrowsTarget =
+    delivers ||
+    !requestedTarget ||
+    !threadedTarget ||
+    resolveBaseConversation(params.channel, threadedTarget) ===
+      resolveBaseConversation(params.channel, requestedTarget);
+  const judged = delivers
+    ? [threadedTarget, ...aliasTargets]
+    : [requestedTarget, narrowsTarget ? threadedTarget : undefined, ...aliasTargets];
   return judged.filter((target): target is string => target !== undefined);
 }
 
@@ -135,6 +363,14 @@ export function resolveEffectiveMessageToolsConfig(params: {
     return globalConfig;
   }
   const crossContext = mergeMessagePolicy(globalConfig?.crossContext, agentConfig.crossContext);
+  // A global confinement is a floor: an agent's list adds kinds and never clears one. An operator
+  // who wants an agent unconfined sets confinement per agent instead of globally.
+  const confineChatTypes = [
+    ...new Set([
+      ...(globalConfig?.crossContext?.confineChatTypes ?? []),
+      ...(agentConfig.crossContext?.confineChatTypes ?? []),
+    ]),
+  ];
   // Agent message-tool policy is an override layer; nested policy groups must merge independently.
   return {
     ...globalConfig,
@@ -142,6 +378,7 @@ export function resolveEffectiveMessageToolsConfig(params: {
     crossContext: crossContext
       ? {
           ...crossContext,
+          ...(confineChatTypes.length > 0 ? { confineChatTypes } : {}),
           marker: mergeMessagePolicy(
             globalConfig?.crossContext?.marker,
             agentConfig.crossContext?.marker,
@@ -184,6 +421,65 @@ export function enforceMessageActionAllowlist(params: {
   );
 }
 
+/** Reads the cross-context restrictions that bind a call from its source conversation. */
+function resolveCrossContextRestriction(params: {
+  toolContext?: InternalChannelThreadingToolContext;
+  cfg: OpenClawConfig;
+  agentId?: string | null;
+}) {
+  // Doctor moves the shipped allowCrossContextSend flag into this canonical policy.
+  // Runtime must not keep a second legacy interpretation path here.
+  const crossContext = resolveEffectiveMessageToolsConfig(params)?.crossContext;
+  // Confinement keys on the host-reported conversation kind; turns without one are not confined.
+  // A header-bound call has no source kind, so it is routed by the kind its target reads as.
+  const sourceChatType = params.toolContext?.currentChatType;
+  const routing =
+    sourceChatType === undefined ? params.toolContext?.inferredRoutingChatType : undefined;
+  const chatType = sourceChatType ?? routing?.chatType;
+  const confinedKinds = crossContext?.confineChatTypes ?? [];
+  const confinedByKind = chatType !== undefined && confinedKinds.includes(chatType);
+  // A header-bound call's kind read from its target can miss a DM addressed by its conversation
+  // id (Slack `D...`, a Matrix DM room), so it is confined under any listed kind.
+  const confinedUnconfirmed =
+    !confinedByKind && confinedKinds.length > 0 && routing !== undefined && !routing.confirmed;
+  const confined = confinedByKind || confinedUnconfirmed;
+  const confinedReason = confinedByKind
+    ? ` tools.message.crossContext.confineChatTypes keeps ${chatType} turns in their current conversation.`
+    : confinedUnconfirmed
+      ? ` tools.message.crossContext.confineChatTypes confines this call because the kind of the conversation its headers bind could not be confirmed (its target reads as ${chatType ?? "unknown"}).`
+      : "";
+  return {
+    confinedReason,
+    allowWithinProvider: !confined && crossContext?.allowWithinProvider !== false,
+    allowAcrossProviders: !confined && crossContext?.allowAcrossProviders !== false,
+  };
+}
+
+function resolveCurrentTarget(toolContext: ChannelThreadingToolContext | undefined) {
+  return toolContext?.currentChannelId?.trim() ?? toolContext?.currentMessagingTarget?.trim();
+}
+
+/**
+ * Says whether the same-provider check judges the thread a call reaches: a guarded action from a
+ * bound conversation on the target's provider, under `allowWithinProvider: false` or a
+ * confinement that covers the turn.
+ */
+export function crossContextPolicyJudgesThread(params: {
+  channel: ChannelId;
+  action: ChannelMessageActionName;
+  toolContext?: InternalChannelThreadingToolContext;
+  cfg: OpenClawConfig;
+  agentId?: string | null;
+}): boolean {
+  const currentProvider = params.toolContext?.currentChannelProvider;
+  return (
+    Boolean(resolveChannelMessageActionFacts(params.action)?.crossContext) &&
+    (!currentProvider || currentProvider === params.channel) &&
+    !resolveCrossContextRestriction(params).allowWithinProvider &&
+    Boolean(resolveCurrentTarget(params.toolContext))
+  );
+}
+
 /**
  * Enforces source-provider policy independently of channel/thread target availability.
  */
@@ -191,7 +487,7 @@ export function enforceCrossContextPolicy(params: {
   channel: ChannelId;
   action: ChannelMessageActionName;
   args: Record<string, unknown>;
-  toolContext?: ChannelThreadingToolContext;
+  toolContext?: InternalChannelThreadingToolContext;
   cfg: OpenClawConfig;
   agentId?: string | null;
 }): void {
@@ -199,19 +495,9 @@ export function enforceCrossContextPolicy(params: {
     return;
   }
 
-  const crossContext = resolveEffectiveMessageToolsConfig(params)?.crossContext;
-  // Doctor moves the shipped allowCrossContextSend flag into this canonical policy.
-  // Runtime must not keep a second legacy interpretation path here.
   const currentProvider = params.toolContext?.currentChannelProvider;
-  // Confinement keys on the host-reported conversation kind; turns without one are not confined.
-  const chatType = params.toolContext?.currentChatType;
-  const confined =
-    chatType !== undefined && crossContext?.confineChatTypes?.includes(chatType) === true;
-  const confinedReason = confined
-    ? ` tools.message.crossContext.confineChatTypes keeps ${chatType} turns in their current conversation.`
-    : "";
-  const allowWithinProvider = !confined && crossContext?.allowWithinProvider !== false;
-  const allowAcrossProviders = !confined && crossContext?.allowAcrossProviders !== false;
+  const { confinedReason, allowWithinProvider, allowAcrossProviders } =
+    resolveCrossContextRestriction(params);
 
   // Provider mismatch is stronger than target mismatch; normalize targets only within one provider.
   if (currentProvider && currentProvider !== params.channel) {
@@ -229,9 +515,7 @@ export function enforceCrossContextPolicy(params: {
     return;
   }
 
-  const currentTarget =
-    params.toolContext?.currentChannelId?.trim() ??
-    params.toolContext?.currentMessagingTarget?.trim();
+  const currentTarget = resolveCurrentTarget(params.toolContext);
   if (!currentTarget) {
     return;
   }
@@ -247,19 +531,33 @@ export function enforceCrossContextPolicy(params: {
       break;
     }
   }
+  const sourceContext =
+    params.toolContext && resolveJudgedSourceContext(params.channel, params.toolContext);
   const deniedTarget = resolveJudgedTargets(params, target, currentTarget).find((candidate) =>
     isCrossContextTarget({
       channel: params.channel,
       target: candidate,
-      toolContext: params.toolContext,
+      toolContext: sourceContext,
     }),
   );
-  if (!deniedTarget) {
+  const deniedPlacement = deniedTarget
+    ? undefined
+    : resolveDeniedThreadPlacement(params, target ?? currentTarget);
+  if (!deniedTarget && !deniedPlacement) {
     return;
   }
 
+  const boundTarget =
+    sourceContext?.currentChannelId?.trim() ??
+    sourceContext?.currentMessagingTarget?.trim() ??
+    currentTarget;
+  const sourceThread = deniedPlacement && params.toolContext?.currentThreadTs?.trim();
+  const bound = `"${boundTarget}"${sourceThread ? ` thread="${sourceThread}"` : ""}`;
+  const denied = deniedPlacement
+    ? `target="${target ?? currentTarget}" ${deniedPlacement}`
+    : `target="${deniedTarget}"`;
   throw new MessageActionDeniedError(
-    `Cross-context messaging denied: action=${params.action} target="${deniedTarget}" while bound to "${currentTarget}" (channel=${params.channel}).${confinedReason}`,
+    `Cross-context messaging denied: action=${params.action} ${denied} while bound to ${bound} (channel=${params.channel}).${confinedReason}`,
     "message_cross_context_denied",
     "message-cross-context:target",
   );

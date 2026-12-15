@@ -30,7 +30,7 @@ import {
 import { hasPotentialPluginActionParam } from "./message-action-param-keys.js";
 import { actionRequiresTarget } from "./message-action-spec.js";
 import { addTargetCandidates, resolveMessageAgentBinding } from "./message-agent-binding.js";
-import { enforceCrossContextPolicy } from "./outbound-policy.js";
+import { crossContextPolicyJudgesThread, enforceCrossContextPolicy } from "./outbound-policy.js";
 import {
   invalidMessageActionTargetError,
   missingMessageActionTargetError,
@@ -191,6 +191,13 @@ export async function prepareMessageRoute(params: {
     // Trusted direct operators retain opaque resource-id workflows. Native conversation
     // aliases still normalize above and remain subject to the shared cross-context policy.
     allowResourceOnly: input.conversationReadOrigin === "direct-operator",
+    rejectConflictingThreadIds: crossContextPolicyJudgesThread({
+      channel,
+      action,
+      toolContext: input.toolContext,
+      cfg,
+      agentId,
+    }),
   });
   let accountId = explicitAccountId ?? input.defaultAccountId;
   if (!accountId && agentId) {

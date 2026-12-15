@@ -161,11 +161,25 @@ describe("outbound policy helpers", () => {
       chatType: undefined,
       expected: "allow",
     },
+    // A global confinement is a floor: an agent's list only adds kinds.
     {
-      name: "an agent lifting the global confinement",
+      name: "an agent trying to lift the global confinement with []",
       global: confined,
       agent: { confineChatTypes: [] },
-      expected: "allow",
+      expected: /confineChatTypes keeps group turns/,
+    },
+    {
+      name: "a group turn when an agent adds direct to the global confinement",
+      global: confined,
+      agent: { confineChatTypes: ["direct"] },
+      expected: /confineChatTypes keeps group turns/,
+    },
+    {
+      name: "a direct turn when an agent adds direct to the global confinement",
+      global: confined,
+      agent: { confineChatTypes: ["direct"] },
+      chatType: "direct",
+      expected: /confineChatTypes keeps direct turns/,
     },
   ])("handles $name", ({ global, agent, channel = "chat", expected, ...rest }) => {
     expectCrossContextPolicyResult(expected, {
@@ -221,6 +235,76 @@ describe("outbound policy helpers", () => {
       action: "send",
       args: { to: "C1", threadId: "1700000000.000100" },
       toolContext: { currentChannelId: "C1", currentChannelProvider: "workspace" },
+    });
+  });
+
+  // A message id can name a message in any thread of the channel, and core cannot see which.
+  it.each([
+    {
+      action: "react" as const,
+      messageId: "1700000000.000300",
+      expected: /message="1700000000.000300"/,
+    },
+    {
+      action: "unsend" as const,
+      messageId: "1700000000.000300",
+      expected: /message="1700000000.000300"/,
+    },
+    { action: "react" as const, messageId: "1700000000.000200", expected: "allow" as const },
+    {
+      action: "poll-vote" as const,
+      messageId: "1700000000.000300",
+      expected: /message="1700000000.000300"/,
+    },
+    // A vote acts on `pollId` ahead of `messageId`, so naming the turn's own message beside a
+    // poll outside the thread does not pass.
+    {
+      action: "poll-vote" as const,
+      messageId: "1700000000.000200",
+      pollId: "1700000000.000300",
+      expected: /message="1700000000.000300"/,
+    },
+  ])("judges a thread turn's $action of message $messageId", (row) => {
+    const { action, messageId, expected } = row;
+    expectCrossContextPolicyResult(expected, {
+      cfg: { tools: { message: { crossContext: { allowWithinProvider: false } } } },
+      channel: "workspace",
+      action,
+      args: { to: "C1", messageId, ...("pollId" in row ? { pollId: row.pollId } : {}) },
+      toolContext: {
+        currentChannelId: "C1",
+        currentChannelProvider: "workspace",
+        currentThreadTs: "1700000000.000100",
+        currentMessageId: "1700000000.000200",
+      },
+    });
+  });
+
+  // A reply anchor can name a message in another thread of the channel (Feishu replies to it).
+  it.each([
+    {
+      action: "send" as const,
+      args: { replyTo: "1700000000.000300" },
+      expected: /reply to message="1700000000.000300"/,
+    },
+    { action: "send" as const, args: { replyTo: "1700000000.000200" }, expected: "allow" as const },
+    {
+      action: "thread-reply" as const,
+      args: { messageId: "1700000000.000300" },
+      expected: /reply to message="1700000000.000300"/,
+    },
+  ])("judges a thread turn's $action anchored to $args", ({ action, args, expected }) => {
+    expectCrossContextPolicyResult(expected, {
+      cfg: { tools: { message: { crossContext: { allowWithinProvider: false } } } },
+      channel: "workspace",
+      action,
+      args: { to: "C1", ...args },
+      toolContext: {
+        currentChannelId: "C1",
+        currentChannelProvider: "workspace",
+        currentThreadTs: "1700000000.000100",
+        currentMessageId: "1700000000.000200",
+      },
     });
   });
 

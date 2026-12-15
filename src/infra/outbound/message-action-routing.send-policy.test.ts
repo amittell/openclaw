@@ -1,5 +1,8 @@
 // Covers core message-action send fallback, TTS application, and durable send
 // policy after plugin preparation is absent.
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { buffer } from "node:stream/consumers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonResult } from "../../agents/tools/common.js";
 import type {
@@ -7,12 +10,17 @@ import type {
   ChannelPlugin,
 } from "../../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../../config/config.js";
+import { resolveSessionStorePathCore as resolveStorePath } from "../../config/sessions/paths.js";
+import { createPluginStateKeyedStoreForTests } from "../../plugin-sdk/plugin-state-test-runtime.js";
+import { createPluginRuntimeMock } from "../../plugin-sdk/test-helpers/plugin-runtime-mock.js";
 import { setActivePluginRegistry } from "../../plugins/runtime.js";
+import type { PluginRuntime } from "../../plugins/runtime/types.js";
 import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
 import { mockFirstRecordArg } from "../../test-utils/mock-call-assertions.js";
+import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { MessageActionDeniedError } from "./message-action-denial.js";
-import { runMessageAction } from "./message-action-runner.js";
+import { getToolResult, runMessageAction } from "./message-action-runner.js";
 import { registerSlackTextPlugin } from "./message-action-runner.test-support.js";
 
 const ttsMocks = vi.hoisted(() => ({
@@ -22,6 +30,21 @@ const ttsMocks = vi.hoisted(() => ({
 vi.mock("../../tts/tts.runtime.js", () => ({
   maybeApplyTtsToPayload: ttsMocks.maybeApplyTtsToPayload,
 }));
+
+type TelegramTestApi = {
+  createTelegramMessageCache: (params: { scope: string }) => {
+    record: (params: {
+      accountId: string;
+      chatId: number;
+      msg: Record<string, unknown>;
+      threadId: number;
+      providerObservedThread?: { scope: "forum"; id: number };
+    }) => Promise<unknown>;
+  };
+  resolveTelegramMessageCacheScope: (storePath: string) => string;
+  clearTelegramRuntimeForTest: () => void;
+  resetTelegramMessageCacheForTest: () => void;
+};
 
 const slackConfig = {
   channels: {
@@ -228,6 +251,18 @@ describe("runMessageAction core send routing", () => {
       boundToChat: true,
       denied: true,
     },
+    // Telegram posts a sticker into the topic its thread id names, ahead of the target's topic.
+    {
+      name: "a sticker through the current topic target",
+      action: "sticker",
+      params: { target: "-1001234567890:topic:42", fileId: "sticker-file" },
+    },
+    {
+      name: "a sticker through the current topic target with another topic id",
+      action: "sticker",
+      params: { target: "-1001234567890:topic:42", threadId: "99", fileId: "sticker-file" },
+      denied: true,
+    },
     {
       name: "a rename of the current topic through the chat id",
       action: "topic-edit",
@@ -263,6 +298,17 @@ describe("runMessageAction core send routing", () => {
       action: "topic-edit",
       params: { target: undefined, threadId: "42", chatId: "-1009999999999" },
       denied: true,
+    },
+    // The target can carry the topic, so a bare chatId of the same chat names one destination.
+    {
+      name: "a rename through the current topic target and its bare chatId",
+      action: "topic-edit",
+      params: { target: "-1001234567890:topic:42", threadId: "42", chatId: "-1001234567890" },
+    },
+    {
+      name: "a rename through the current topic target and its bare numeric chat_id",
+      action: "topic-edit",
+      params: { target: "-1001234567890:topic:42", threadId: "42", chat_id: -1001234567890 },
     },
     {
       name: "a rename through the current topic target and the same chatId",
@@ -314,48 +360,812 @@ describe("runMessageAction core send routing", () => {
     setActivePluginRegistry(
       createTestRegistry([{ pluginId: "telegram", plugin: telegramPlugin, source: "test" }]),
     );
+    // Every other row is bound to topic 42 of the same chat, either through a topic target or
+    // through the chat with a separate thread (as `/tools/invoke` headers can bind it).
+    const bindings = scenario.boundToChat
+      ? [{ currentChannelId: "telegram:-1001234567890" }]
+      : [
+          { currentChannelId: "telegram:-1001234567890:topic:42", currentThreadTs: "42" },
+          { currentChannelId: "telegram:-1001234567890", currentThreadTs: "42" },
+        ];
     // Both the chat-type confinement and the existing same-provider switch share this check.
     const outcomes: string[] = [];
-    for (const crossContext of [
-      { confineChatTypes: ["group" as const] },
-      { allowWithinProvider: false },
-    ]) {
-      const run = runMessageAction({
-        cfg: {
-          channels: { telegram: { botToken: "123:test" } },
-          tools: { message: { crossContext } },
-        },
-        action: scenario.action ?? "send",
-        params: {
-          channel: "telegram",
-          target: "-1001234567890",
-          message: "topic probe",
-          ...scenario.params,
-        },
-        toolContext: {
-          currentChannelProvider: "telegram",
-          // Every other row is bound to topic 42 of the same chat.
-          ...(scenario.boundToChat
-            ? { currentChannelId: "telegram:-1001234567890" }
-            : { currentChannelId: "telegram:-1001234567890:topic:42", currentThreadTs: "42" }),
-          currentChatType: "group",
-        },
-        dryRun: true,
-      });
-      outcomes.push(
-        await run.then(
-          () => "allowed",
-          (error: unknown) =>
-            error instanceof MessageActionDeniedError ? error.reasonCode : String(error),
-        ),
-      );
+    for (const binding of bindings) {
+      for (const crossContext of [
+        { confineChatTypes: ["group" as const] },
+        { allowWithinProvider: false },
+      ]) {
+        const run = runMessageAction({
+          cfg: {
+            channels: { telegram: { botToken: "123:test", actions: { sticker: true } } },
+            tools: { message: { crossContext } },
+          },
+          action: scenario.action ?? "send",
+          params: {
+            channel: "telegram",
+            target: "-1001234567890",
+            message: "topic probe",
+            ...scenario.params,
+          },
+          toolContext: {
+            currentChannelProvider: "telegram",
+            ...binding,
+            currentChatType: "group",
+          },
+          dryRun: true,
+        });
+        outcomes.push(
+          await run.then(
+            () => "allowed",
+            (error: unknown) =>
+              error instanceof MessageActionDeniedError ? error.reasonCode : String(error),
+          ),
+        );
+      }
     }
     const expected = scenario.conflict
       ? `Error: Action ${scenario.action} received conflicting target and delivery alias values.`
       : scenario.denied
         ? "message_cross_context_denied"
         : "allowed";
-    expect(outcomes).toEqual([expected, expected]);
+    expect(outcomes).toEqual(bindings.flatMap(() => [expected, expected]));
+  });
+
+  // Slack keeps the thread apart from the channel target, and delivery posts into the thread a
+  // send selects, from replyTo ahead of threadId.
+  it.each<{
+    name: string;
+    action?: ChannelMessageActionName;
+    params: Record<string, unknown>;
+    turn?: "top-level" | "managed-root" | "headers";
+    denied?: boolean;
+    /** The placement a denial must name. */
+    deniedAt?: string;
+  }>([
+    { name: "the channel inheriting the current thread", params: {} },
+    { name: "the current thread id", params: { threadId: "1712345678.123456" } },
+    { name: "a reply into the current thread", params: { replyTo: "1712345678.123456" } },
+    // Slack wants the root as thread_ts; a reply's ts can post outside the thread.
+    {
+      name: "a reply to the message that started the turn",
+      params: { replyTo: "1712345688.654321" },
+      denied: true,
+    },
+    {
+      name: "the message that started the turn as thread id",
+      params: { threadId: "1712345688.654321" },
+      denied: true,
+    },
+    { name: "another thread id", params: { threadId: "1712349999.000100" }, denied: true },
+    { name: "a reply into another thread", params: { replyTo: "1712349999.000100" }, denied: true },
+    { name: "the channel's top level", params: { topLevel: true }, denied: true },
+    // Slack posts into the replied message's thread whatever thread id comes with it.
+    {
+      name: "a reply into the current thread with another thread id",
+      params: { replyTo: "1712345678.123456", threadId: "1712349999.000100" },
+    },
+    {
+      name: "a reply into another thread with the current thread id",
+      params: { replyTo: "1712349999.000100", threadId: "1712345678.123456" },
+      denied: true,
+    },
+    // Slack drops a replyTo that isn't a message timestamp and posts into the thread id, or the
+    // inherited thread, instead.
+    {
+      name: "an unusable reply anchor with the current thread id",
+      params: { replyTo: "not-a-ts", threadId: "1712345678.123456" },
+    },
+    {
+      name: "an unusable reply anchor with another thread id",
+      params: { replyTo: "not-a-ts", threadId: "1712349999.000100" },
+      denied: true,
+      deniedAt: 'thread="1712349999.000100"',
+    },
+    {
+      name: "an unusable reply anchor inheriting the current thread",
+      params: { replyTo: "not-a-ts" },
+    },
+    // Slack uploads into the thread it selects too, threadId ahead of replyTo.
+    {
+      name: "an upload into the current thread",
+      action: "upload-file",
+      params: { filePath: "report.txt", threadId: "1712345678.123456" },
+    },
+    {
+      name: "an upload into another thread",
+      action: "upload-file",
+      params: { filePath: "report.txt", threadId: "1712349999.000100" },
+      denied: true,
+    },
+    {
+      name: "an upload into the current thread with a reply into another",
+      action: "upload-file",
+      params: {
+        filePath: "report.txt",
+        replyTo: "1712349999.000100",
+        threadId: "1712345678.123456",
+      },
+    },
+    {
+      name: "an upload into another thread with a reply into the current one",
+      action: "upload-file",
+      params: {
+        filePath: "report.txt",
+        replyTo: "1712345678.123456",
+        threadId: "1712349999.000100",
+      },
+      denied: true,
+    },
+    // A reply broadcast is also posted at the channel's top level.
+    { name: "a reply broadcast", params: { replyBroadcast: true }, denied: true },
+    // Slack edits and deletes by channel and message ts, whatever thread holds the message.
+    {
+      name: "an edit of the thread's root message",
+      action: "edit",
+      params: { messageId: "1712345678.123456", message: "edited" },
+    },
+    {
+      name: "an edit of a message in another thread",
+      action: "edit",
+      params: { messageId: "1712349999.000200", message: "edited" },
+      denied: true,
+    },
+    {
+      name: "a delete of a message in another thread",
+      action: "delete",
+      params: { messageId: "1712349999.000200" },
+      denied: true,
+    },
+    {
+      name: "a reaction to the message that started the turn",
+      action: "react",
+      params: { messageId: "1712345688.654321", emoji: "eyes" },
+    },
+    {
+      name: "a reaction to a message in another thread",
+      action: "react",
+      params: { messageId: "1712349999.000200", emoji: "eyes" },
+      denied: true,
+    },
+    // A Slack-managed root (Agent View) is its own thread, whose id is the root message's own.
+    { name: "the channel from a managed root turn", params: {}, turn: "managed-root" },
+    {
+      name: "another thread from a managed root turn",
+      params: { threadId: "1712349999.000100" },
+      turn: "managed-root",
+      denied: true,
+    },
+    {
+      name: "an edit of a message elsewhere from a managed root turn",
+      action: "edit",
+      params: { messageId: "1712349999.000200", message: "edited" },
+      turn: "managed-root",
+      denied: true,
+    },
+    // A top-level turn is bound to the channel, which keeps the threads nested in it.
+    { name: "the channel from a top-level turn", params: {}, turn: "top-level" },
+    {
+      name: "an edit of a message in a thread from a top-level turn",
+      action: "edit",
+      params: { messageId: "1712349999.000200", message: "edited" },
+      turn: "top-level",
+    },
+    {
+      name: "a reaction to a message in a thread from a top-level turn",
+      action: "react",
+      params: { messageId: "1712349999.000200", emoji: "eyes" },
+      turn: "top-level",
+    },
+    {
+      name: "a thread under the current message from a top-level turn",
+      params: { threadId: "1712345688.654321" },
+      turn: "top-level",
+    },
+    {
+      name: "another thread from a top-level turn",
+      params: { threadId: "1712349999.000100" },
+      turn: "top-level",
+    },
+    // `/tools/invoke` can bind the channel and the thread through separate headers. Without a
+    // reply mode, a bare send from there is posted at the channel's top level.
+    {
+      name: "the bound thread id from a header-bound call",
+      params: { threadId: "1712345678.123456" },
+      turn: "headers",
+    },
+    { name: "the channel from a header-bound call", params: {}, turn: "headers", denied: true },
+  ])("judges a restricted Slack turn's send to $name", async (scenario) => {
+    const { slackPlugin } = await loadBundledPluginFacade<{ slackPlugin: ChannelPlugin }>({
+      pluginId: "slack",
+      artifactBasename: "channel-plugin-api.ts",
+    });
+    setActivePluginRegistry(
+      createTestRegistry([{ pluginId: "slack", plugin: slackPlugin, source: "test" }]),
+    );
+    const cfg: OpenClawConfig = {
+      channels: { slack: { botToken: "xoxb-test", appToken: "xapp-test" } },
+    };
+    const thread = "1712345678.123456";
+    const currentMessageId = "1712345688.654321";
+    // A turn's context comes from Slack's own builder; core adds the current message id.
+    const toolContext =
+      scenario.turn === "headers"
+        ? { currentChannelId: "channel:C123", currentThreadTs: thread }
+        : {
+            ...slackPlugin.threading?.buildToolContext?.({
+              cfg,
+              context: {
+                To: "channel:C123",
+                ChatType: "channel",
+                CurrentMessageId: currentMessageId,
+                ...(scenario.turn === "top-level"
+                  ? {}
+                  : scenario.turn === "managed-root"
+                    ? { MessageThreadId: currentMessageId, ReplyToMode: "off" as const }
+                    : { MessageThreadId: thread }),
+              },
+            }),
+            currentMessageId,
+          };
+    const outcomes: string[] = [];
+    for (const crossContext of [
+      {},
+      { confineChatTypes: ["channel" as const] },
+      { allowWithinProvider: false },
+    ]) {
+      const run = runMessageAction({
+        cfg: { ...cfg, tools: { message: { crossContext } } },
+        action: scenario.action ?? "send",
+        params: {
+          channel: "slack",
+          target: "channel:C123",
+          message: "thread probe",
+          ...scenario.params,
+        },
+        toolContext: {
+          ...toolContext,
+          currentChannelProvider: "slack",
+          currentChatType: "channel",
+          skipCrossContextDecoration: true,
+        },
+        // Edits and deletes also pass the delegated read gate, which needs the requester's account.
+        requesterAccountId: "default",
+        dryRun: true,
+      });
+      outcomes.push(
+        await run.then(
+          () => "allowed",
+          (error: unknown) =>
+            error instanceof MessageActionDeniedError &&
+            (!scenario.deniedAt || error.message.includes(scenario.deniedAt))
+              ? error.reasonCode
+              : String(error),
+        ),
+      );
+    }
+    // Without a restriction every send is planned where it asked to go.
+    const expected = scenario.denied ? "message_cross_context_denied" : "allowed";
+    expect(outcomes).toEqual(["allowed", expected, expected]);
+  });
+
+  // Matrix also carries the thread apart from the room target, and a send that opts out of the
+  // inherited thread reaches the room timeline.
+  it.each<{
+    name: string;
+    action?: ChannelMessageActionName;
+    params: Record<string, unknown>;
+    denied?: boolean;
+  }>([
+    { name: "the room inheriting the current thread", params: {} },
+    { name: "another thread in the room", params: { threadId: "$other" }, denied: true },
+    { name: "the room timeline through topLevel", params: { topLevel: true }, denied: true },
+    {
+      name: "the room timeline through a null thread id",
+      params: { threadId: null },
+      denied: true,
+    },
+    // Matrix edits and reacts by room and event id, whatever thread holds the event.
+    {
+      name: "an edit of an event in another thread",
+      action: "edit",
+      params: { messageId: "$elsewhere", message: "edited" },
+      denied: true,
+    },
+    {
+      name: "a reaction to an event in another thread",
+      action: "react",
+      params: { messageId: "$elsewhere", emoji: "ok" },
+      denied: true,
+    },
+    // Matrix votes on `pollId` ahead of `messageId`.
+    {
+      name: "a vote on a poll in another thread beside the turn's own event",
+      action: "poll-vote",
+      params: { pollId: "$elsewhere", messageId: "$current", pollOptionId: "a1" },
+      denied: true,
+    },
+  ])(
+    "judges a confined Matrix thread turn's request for $name",
+    async ({ action, params, denied }) => {
+      const { matrixPlugin } = await loadBundledPluginFacade<{ matrixPlugin: ChannelPlugin }>({
+        pluginId: "matrix",
+        artifactBasename: "channel-plugin-api.ts",
+      });
+      setActivePluginRegistry(
+        createTestRegistry([{ pluginId: "matrix", plugin: matrixPlugin, source: "test" }]),
+      );
+      const cfg: OpenClawConfig = {
+        channels: {
+          matrix: {
+            homeserver: "https://matrix.example.org",
+            accessToken: "test",
+            userId: "@bot:example.org",
+          },
+        },
+        tools: { message: { crossContext: { confineChatTypes: ["group"] } } },
+      };
+      const send = runMessageAction({
+        cfg,
+        action: action ?? "send",
+        params: {
+          channel: "matrix",
+          target: "room:!abc:example.org",
+          message: "probe",
+          ...params,
+        },
+        toolContext: {
+          ...matrixPlugin.threading?.buildToolContext?.({
+            cfg,
+            context: { To: "room:!abc:example.org", MessageThreadId: "$root" },
+          }),
+          currentChannelProvider: "matrix",
+          currentChatType: "group",
+          currentMessageId: "$current",
+        },
+        requesterAccountId: "default",
+        dryRun: true,
+      });
+      if (denied) {
+        await expect(send).rejects.toMatchObject({ reasonCode: "message_cross_context_denied" });
+        return;
+      }
+      await expect(send).resolves.toMatchObject({ channel: "matrix" });
+    },
+  );
+
+  // Teams posts a bare send at the channel's top level when the route's reply style says so, and
+  // its thread resolver then reports no thread for it.
+  it.each([
+    { replyStyle: "thread" as const, threadId: undefined, denied: false },
+    { replyStyle: "top-level" as const, threadId: undefined, denied: true },
+    { replyStyle: "top-level" as const, threadId: "1700000000001", denied: false },
+  ])(
+    "judges a confined Teams thread turn's send under the $replyStyle style with thread $threadId",
+    async ({ replyStyle, threadId, denied }) => {
+      const { msteamsPlugin } = await loadBundledPluginFacade<{ msteamsPlugin: ChannelPlugin }>({
+        pluginId: "msteams",
+        artifactBasename: "channel-plugin-api.ts",
+      });
+      setActivePluginRegistry(
+        createTestRegistry([{ pluginId: "msteams", plugin: msteamsPlugin, source: "test" }]),
+      );
+      const cfg: OpenClawConfig = {
+        channels: { msteams: { enabled: true, replyStyle } },
+        tools: { message: { crossContext: { confineChatTypes: ["channel"] } } },
+      };
+      const target = "conversation:19:abc@thread.tacv2";
+      const send = runMessageAction({
+        cfg,
+        action: "send",
+        params: {
+          channel: "msteams",
+          target,
+          message: "probe",
+          ...(threadId ? { threadId } : {}),
+        },
+        toolContext: {
+          ...msteamsPlugin.threading?.buildToolContext?.({
+            cfg,
+            context: { To: target, ChatType: "channel", MessageThreadId: "1700000000001" },
+          }),
+          currentChannelProvider: "msteams",
+          currentMessageId: "1700000000002",
+        },
+        dryRun: true,
+      });
+      if (denied) {
+        await expect(send).rejects.toMatchObject({ reasonCode: "message_cross_context_denied" });
+        return;
+      }
+      await expect(send).resolves.toMatchObject({ kind: "send", channel: "msteams" });
+    },
+  );
+
+  // Feishu replies to an explicit anchor ahead of any thread id, wherever that message is.
+  it.each([
+    { name: "the topic's root", replyTo: "om_root", denied: false },
+    { name: "a message in a sibling topic", replyTo: "om_sibling", denied: true },
+  ])("judges a confined Feishu topic turn's reply to $name", async ({ replyTo, denied }) => {
+    const { feishuPlugin } = await loadBundledPluginFacade<{ feishuPlugin: ChannelPlugin }>({
+      pluginId: "feishu",
+      artifactBasename: "channel-plugin-api.ts",
+    });
+    setActivePluginRegistry(
+      createTestRegistry([{ pluginId: "feishu", plugin: feishuPlugin, source: "test" }]),
+    );
+    const cfg: OpenClawConfig = {
+      channels: { feishu: { appId: "cli_test", appSecret: "test" } },
+      tools: { message: { crossContext: { confineChatTypes: ["group"] } } },
+    };
+    const send = runMessageAction({
+      cfg,
+      action: "send",
+      params: { channel: "feishu", target: "chat:oc_group", message: "probe", replyTo },
+      toolContext: {
+        ...feishuPlugin.threading?.buildToolContext?.({
+          cfg,
+          context: {
+            To: "chat:oc_group",
+            ChatType: "group",
+            MessageThreadId: "om_root",
+            CurrentMessageId: "om_trigger",
+          },
+        }),
+        currentChannelProvider: "feishu",
+      },
+      dryRun: true,
+    });
+    if (denied) {
+      await expect(send).rejects.toMatchObject({ reasonCode: "message_cross_context_denied" });
+      return;
+    }
+    await expect(send).resolves.toMatchObject({ kind: "send", channel: "feishu" });
+  });
+
+  // Discord sends a sticker to its target channel and ignores a thread id.
+  it.each([
+    { name: "its own channel with an unused thread id", target: "channel:111", denied: false },
+    { name: "another channel", target: "channel:999", denied: true },
+  ])("judges a restricted Discord channel turn's sticker to $name", async ({ target, denied }) => {
+    const { discordPlugin } = await loadBundledPluginFacade<{ discordPlugin: ChannelPlugin }>({
+      pluginId: "discord",
+      artifactBasename: "channel-plugin-api.ts",
+    });
+    setActivePluginRegistry(
+      createTestRegistry([{ pluginId: "discord", plugin: discordPlugin, source: "test" }]),
+    );
+    const sticker = runMessageAction({
+      cfg: {
+        channels: { discord: { token: "test" } },
+        tools: { message: { crossContext: { allowWithinProvider: false } } },
+      },
+      action: "sticker",
+      params: { channel: "discord", target, stickerId: ["123"], threadId: "222" },
+      toolContext: {
+        currentChannelProvider: "discord",
+        currentChannelId: "channel:111",
+        currentChatType: "channel",
+      },
+      dryRun: true,
+    });
+    if (denied) {
+      await expect(sticker).rejects.toMatchObject({ reasonCode: "message_cross_context_denied" });
+      return;
+    }
+    await expect(sticker).resolves.toMatchObject({ channel: "discord" });
+  });
+
+  // Without a restriction that judges the thread, a canonical `threadId: null` keeps the send at the
+  // top level beside a legacy `thread_id`, which is dropped; with one, the pair is refused.
+  it.each([
+    { name: "sends at the top level without a restriction", crossContext: {} },
+    {
+      name: "is refused under confinement",
+      crossContext: { confineChatTypes: ["channel" as const] },
+      refused: true,
+    },
+    {
+      name: "is refused with allowWithinProvider false",
+      crossContext: { allowWithinProvider: false },
+      refused: true,
+    },
+  ])("a thread turn's threadId null beside thread_id $name", async ({ crossContext, refused }) => {
+    const sendText = vi.fn().mockResolvedValue({ channel: "testchat", messageId: "m1" });
+    const plugin: ChannelPlugin = {
+      ...createOutboundTestPlugin({
+        id: "testchat",
+        outbound: { deliveryMode: "direct", sendText },
+      }),
+      threading: { resolveAutoThreadId: ({ toolContext }) => toolContext?.currentThreadTs },
+    };
+    setActivePluginRegistry(createTestRegistry([{ pluginId: "testchat", source: "test", plugin }]));
+    const send = runMessageAction({
+      cfg: {
+        channels: { testchat: { enabled: true } },
+        tools: { message: { crossContext } },
+      } as OpenClawConfig,
+      action: "send",
+      params: {
+        channel: "testchat",
+        target: "channel:C1",
+        message: "top-level probe",
+        threadId: null,
+        thread_id: "T9",
+      },
+      toolContext: {
+        currentChannelProvider: "testchat",
+        currentChannelId: "channel:C1",
+        currentThreadTs: "T1",
+        currentMessageId: "M1",
+        currentChatType: "channel",
+        skipCrossContextDecoration: true,
+      },
+      dryRun: false,
+    });
+    if (refused) {
+      await expect(send).rejects.toThrow("conflicting thread id values");
+      expect(sendText).not.toHaveBeenCalled();
+      return;
+    }
+    await expect(send).resolves.toMatchObject({ kind: "send", to: "channel:C1" });
+    expect(mockFirstRecordArg(sendText, "send text").threadId ?? null).toBeNull();
+  });
+
+  // Telegram changes a message by chat and message id, whatever topic holds it. From a topic turn
+  // its handler changes an earlier message only once a provider-observed binding puts it in that
+  // topic (#112794), so a restriction leaves that check to the handler.
+  it("leaves a restricted Telegram topic turn's message changes to its topic binding", async () => {
+    await withOpenClawTestState(
+      { label: "telegram-topic-mutations", layout: "state-only" },
+      async () => {
+        const [{ telegramPlugin }, { setTelegramRuntime }, telegramTest] = await Promise.all([
+          loadBundledPluginFacade<{ telegramPlugin: ChannelPlugin }>({
+            pluginId: "telegram",
+            artifactBasename: "api.ts",
+          }),
+          loadBundledPluginFacade<{ setTelegramRuntime: (runtime: PluginRuntime) => void }>({
+            pluginId: "telegram",
+            artifactBasename: "runtime-setter-api.ts",
+          }),
+          loadBundledPluginFacade<TelegramTestApi>({
+            pluginId: "telegram",
+            artifactBasename: "test-api.ts",
+          }),
+        ]);
+        setTelegramRuntime(
+          createPluginRuntimeMock({
+            state: {
+              openKeyedStore: (options) => createPluginStateKeyedStoreForTests("telegram", options),
+            },
+          }),
+        );
+        const botApiCalls: Array<Record<string, unknown>> = [];
+        const server = createServer((request, response) => {
+          void buffer(request).then((body) => {
+            const fields = JSON.parse(body.toString("utf8") || "{}") as Record<string, unknown>;
+            botApiCalls.push(fields);
+            // An edited topic message comes back with its topic, which Telegram records again.
+            const result = request.url?.endsWith("/editMessageText")
+              ? {
+                  message_id: fields.message_id,
+                  message_thread_id: 42,
+                  is_topic_message: true,
+                  date: 1,
+                  chat: { id: Number(fields.chat_id), type: "supergroup", is_forum: true },
+                  text: fields.text,
+                }
+              : true;
+            response.setHeader("content-type", "application/json");
+            response.setHeader("connection", "close");
+            response.end(JSON.stringify({ ok: true, result }));
+          });
+        });
+        await new Promise<void>((resolve) => {
+          server.listen(0, "127.0.0.1", resolve);
+        });
+        const handleAction = vi.fn(telegramPlugin.actions!.handleAction!);
+        try {
+          const { port } = server.address() as AddressInfo;
+          const cfg: OpenClawConfig = {
+            channels: {
+              telegram: { botToken: "123:test", apiRoot: `http://127.0.0.1:${port}` },
+            },
+          };
+          const cache = telegramTest.createTelegramMessageCache({
+            scope: telegramTest.resolveTelegramMessageCacheScope(
+              resolveStorePath(cfg.session?.store, { agentId: "main" }),
+            ),
+          });
+          // One chat per action: Telegram spaces calls into the same group a second apart.
+          const actions = [
+            ["edit", -1001234567890],
+            ["delete", -1001234567891],
+            ["react", -1001234567892],
+          ] as const;
+          for (const [, chatId] of actions) {
+            // 500 was seen in the turn's topic; 600 was cached without a topic binding.
+            for (const [id, observed] of [
+              [500, true],
+              [600, false],
+            ] as const) {
+              await cache.record({
+                accountId: "default",
+                chatId,
+                msg: {
+                  message_id: id,
+                  message_thread_id: 42,
+                  is_topic_message: true,
+                  date: 1,
+                  chat: { id: chatId, type: "supergroup", title: "QA", is_forum: true },
+                  text: "earlier",
+                },
+                threadId: 42,
+                ...(observed ? { providerObservedThread: { scope: "forum", id: 42 } } : {}),
+              });
+            }
+          }
+          const register = (origin?: "bundled") =>
+            setActivePluginRegistry(
+              createTestRegistry([
+                {
+                  pluginId: "telegram",
+                  plugin: {
+                    ...telegramPlugin,
+                    actions: { ...telegramPlugin.actions!, handleAction },
+                  },
+                  source: "test",
+                  ...(origin ? { origin } : {}),
+                },
+              ]),
+            );
+          const change = (params: {
+            action: (typeof actions)[number][0];
+            chatId: number;
+            messageId: number;
+            crossContext: NonNullable<
+              NonNullable<OpenClawConfig["tools"]>["message"]
+            >["crossContext"];
+            binding?: { currentThreadTs?: string };
+            targetTopic?: number;
+            dryRun?: boolean;
+          }) =>
+            runMessageAction({
+              cfg: { ...cfg, tools: { message: { crossContext: params.crossContext } } },
+              action: params.action,
+              params: {
+                channel: "telegram",
+                target: `${params.chatId}:topic:${params.targetTopic ?? 42}`,
+                messageId: params.messageId,
+                message: "edited",
+                emoji: "👀",
+              },
+              toolContext: {
+                currentChannelProvider: "telegram",
+                currentChannelId: `telegram:${params.chatId}:topic:42`,
+                ...(params.binding ?? { currentThreadTs: "42" }),
+                currentMessageId: "77",
+                currentChatType: "group",
+              },
+              requesterAccountId: "default",
+              dryRun: params.dryRun ?? false,
+            }).then(
+              (result) =>
+                (getToolResult(result)?.details as { ok?: boolean } | undefined)?.ok === false
+                  ? "refused by Telegram"
+                  : "changed",
+              (error: unknown) =>
+                error instanceof MessageActionDeniedError
+                  ? error.reasonCode
+                  : String(error).includes("provider-observed binding")
+                    ? "refused by Telegram"
+                    : String(error),
+            );
+          register("bundled");
+          // Both restrictions and both binding shapes now leave an earlier message to Telegram.
+          const planned: string[] = [];
+          for (const crossContext of [
+            { confineChatTypes: ["group" as const] },
+            { allowWithinProvider: false },
+          ]) {
+            for (const binding of [{ currentThreadTs: "42" }, {}]) {
+              for (const [action, chatId] of actions) {
+                planned.push(
+                  await change({
+                    action,
+                    chatId,
+                    messageId: 500,
+                    crossContext,
+                    binding,
+                    dryRun: true,
+                  }),
+                );
+              }
+            }
+          }
+          expect(planned).toEqual(Array.from({ length: 12 }, () => "changed"));
+          // Delivered, Telegram changes the bound message and refuses the unbound one before the
+          // Bot API is called.
+          const outcomes: string[] = [];
+          for (const [action, chatId] of actions) {
+            for (const messageId of [500, 600]) {
+              const calls = botApiCalls.length;
+              const outcome = await change({
+                action,
+                chatId,
+                messageId,
+                crossContext: { confineChatTypes: ["group"] },
+              });
+              const reached = botApiCalls
+                .slice(calls)
+                .map((fields) => `${String(fields.chat_id)}/${String(fields.message_id)}`);
+              outcomes.push(`${action} ${messageId}: ${outcome} [${reached.join(",")}]`);
+            }
+          }
+          expect(outcomes).toEqual(
+            actions.flatMap(([action, chatId]) => [
+              `${action} 500: changed [${chatId}/500]`,
+              `${action} 600: refused by Telegram []`,
+            ]),
+          );
+          expect(handleAction).toHaveBeenCalledTimes(6);
+          // Another topic is still refused by the policy, and so is an earlier message through an
+          // unverified registration, which keeps the policy's own rule.
+          const restricted = { allowWithinProvider: false };
+          const [[, chatId]] = actions;
+          await expect(
+            change({
+              action: "edit",
+              chatId,
+              messageId: 500,
+              crossContext: restricted,
+              targetTopic: 43,
+              dryRun: true,
+            }),
+          ).resolves.toBe("message_cross_context_denied");
+          register();
+          await expect(
+            change({
+              action: "edit",
+              chatId,
+              messageId: 500,
+              crossContext: restricted,
+              dryRun: true,
+            }),
+          ).resolves.toBe("message_cross_context_denied");
+        } finally {
+          await new Promise<void>((resolve) => {
+            server.close(() => resolve());
+          });
+          telegramTest.clearTelegramRuntimeForTest();
+          telegramTest.resetTelegramMessageCacheForTest();
+        }
+      },
+    );
+  });
+
+  it("refuses a fractional Telegram thread id before the topic edit reaches the handler", async () => {
+    const { telegramPlugin } = await loadBundledPluginFacade<{ telegramPlugin: ChannelPlugin }>({
+      pluginId: "telegram",
+      artifactBasename: "api.ts",
+    });
+    const handleAction = vi.fn(async () => jsonResult({ ok: true }));
+    setActivePluginRegistry(
+      createTestRegistry([
+        {
+          pluginId: "telegram",
+          source: "test",
+          plugin: { ...telegramPlugin, actions: { ...telegramPlugin.actions, handleAction } },
+        },
+      ]),
+    );
+    const edit = runMessageAction({
+      cfg: { channels: { telegram: { botToken: "123:test" } } },
+      action: "topic-edit",
+      params: { channel: "telegram", target: "-1001234567890", threadId: 42.5, name: "Renamed" },
+      dryRun: false,
+    });
+    await expect(edit).rejects.toThrow("received a numeric threadId that is not an exact id");
+    expect(handleAction).not.toHaveBeenCalled();
   });
 
   it("drops a numeric channelId that disagrees with a Telegram topic target before the action runs", async () => {
