@@ -277,6 +277,15 @@ describe("invalidateUngroundedMediaPrefixes", () => {
     expect(out.length).toBeLessThan(flood.length);
   }, 10_000);
 
+  it("finds a token's remote URI in one pass over a scheme-like run no :// ends", () => {
+    // The unanchored scheme regex retried from every letter of the run: 1.1 s at 40,000
+    // characters, quadrupling as the run doubled. The TIMEOUT is the assertion here.
+    const run = "a".repeat(200_000);
+    expect(invalidateUngroundedMediaPrefixes(`${run},${root}/x.png`, grounding([root]))).toBe(
+      `${run},${REDACTED}/x.png`,
+    );
+  }, 10_000);
+
   it("keeps the cursor moving forward after an alias jump", () => {
     // A redaction jump can cross a token boundary INSIDE the matched alias, because user
     // directories contain spaces. The token memo was keyed on a tokenStart the jump never

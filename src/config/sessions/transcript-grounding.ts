@@ -5,7 +5,10 @@ const UNGROUNDED_MEDIA_PLACEHOLDER = "[unverified media reference removed]";
 
 const TOKEN_BOUNDARY = /[\s"'`<>{}()[\]]/u;
 const PUNCTUATION = /[.,;:!?\u2012-\u2015\u2026]/u;
-const REMOTE_URI = /[a-z][a-z0-9+.-]*:\/\/[^/?#\s]+/iu;
+// One character each of a remote URI's scheme start, scheme and authority; see findRemoteUri.
+const SCHEME_START = /[a-z]/iu;
+const SCHEME_CHAR = /[a-z0-9+.-]/iu;
+const AUTHORITY_CHAR = /[^/?#\s]/u;
 // A URI scheme and authority are case-insensitive: FILE:///x, file://LOCALHOST/x and
 // MEDIA://inbound/x all resolve. Only the path bytes after them follow the owner's rules.
 // A managed path is a handful of segments; this only bounds pathological tokens so the
@@ -132,6 +135,37 @@ function endsReference(text: string, end: number): boolean {
   }
   while (PUNCTUATION.test((char = text.charAt(++cursor)))) {}
   return !char || TOKEN_BOUNDARY.test(char);
+}
+
+/**
+ * Where `token` first holds what `/[a-z][a-z0-9+.-]*:\/\/[^/?#\s]+/iu` matches, in one pass. That
+ * regex is unanchored, so on a run of scheme characters that no `://` follows it retries from every
+ * letter and reads the rest of the run each time: 1.1 s for a 40,000-character token, quadrupling
+ * as the token doubles. A scheme can end only at the `:` that ends its run, so every start in a run
+ * shares one outcome, and the run's first letter is the leftmost match.
+ */
+function findRemoteUri(token: string): { start: number; end: number } | undefined {
+  let schemeStart = -1;
+  for (let index = 0; index < token.length; index += 1) {
+    const char = token.charAt(index);
+    if (SCHEME_CHAR.test(char)) {
+      if (schemeStart === -1 && SCHEME_START.test(char)) {
+        schemeStart = index;
+      }
+      continue;
+    }
+    if (schemeStart !== -1 && char === ":" && token.startsWith("//", index + 1)) {
+      let end = index + 3;
+      while (end < token.length && AUTHORITY_CHAR.test(token.charAt(end))) {
+        end += 1;
+      }
+      if (end > index + 3) {
+        return { start: schemeStart, end };
+      }
+    }
+    schemeStart = -1;
+  }
+  return undefined;
 }
 
 /**
@@ -777,8 +811,8 @@ function ungroundedRanges(
   };
   // The guard asks whether a remote authority appears BEFORE the cursor, and the prefix only
   // grows within a token, so the answer flips exactly once - at the end of the earliest match.
-  // Finding that threshold costs one scan per token; re-running the unanchored regex over the
-  // prefix at every post-cap position cost O(N*M), 24s on a long scheme-like run.
+  // Finding that threshold costs one linear scan per token; re-running an unanchored regex over
+  // the prefix at every post-cap position cost O(N*M), 24s on a long scheme-like run.
   const inRemoteUri = () => {
     // tokenEndFrom FIRST: it is what notices a token change and drops the memo. Reading the
     // memo before calling it compared this cursor against the PREVIOUS token's offset, and
@@ -786,11 +820,9 @@ function ungroundedRanges(
     // managed path suppressed that path's redaction entirely.
     const end = tokenEndFrom(tokenStart);
     if (cachedRemoteUriEnd === undefined) {
-      const match = REMOTE_URI.exec(text.slice(tokenStart, end));
-      cachedRemoteUriStart = match ? tokenStart + match.index : -1;
-      cachedRemoteUriEnd = match
-        ? tokenStart + match.index + match[0].length
-        : Number.MAX_SAFE_INTEGER;
+      const match = findRemoteUri(text.slice(tokenStart, end));
+      cachedRemoteUriStart = match ? tokenStart + match.start : -1;
+      cachedRemoteUriEnd = match ? tokenStart + match.end : Number.MAX_SAFE_INTEGER;
     }
     return cursor >= cachedRemoteUriEnd;
   };
