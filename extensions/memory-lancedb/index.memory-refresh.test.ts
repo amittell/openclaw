@@ -215,7 +215,7 @@ describe("memory plugin e2e", () => {
     }
   });
 
-  test("memory_refresh description avoids unqualified 'atomic' framing", async () => {
+  test("memory_refresh description states the one-commit replace and avoids 'atomic' framing", async () => {
     const embeddingsCreate = vi.fn(async () => ({
       data: [{ embedding: [0.1, 0.2, 0.3] }],
     }));
@@ -275,16 +275,15 @@ describe("memory plugin e2e", () => {
       }
       const description = refreshTool.description as string;
 
-      // The tool description must not promise atomicity it cannot deliver.
-      // Match "atomic" or "atomically" as standalone words so future copy
-      // changes that legitimately introduce a qualified phrase (for example
-      // "best-effort, not storage-level atomic") still fail this test until
-      // they are wired up to a real transactional implementation.
+      // The tool description must not promise more than the replace delivers.
+      // Match "atomic" or "atomically" as standalone words: the replace is one
+      // row rewrite in one commit, not a multi-statement transaction.
       expect(description.toLowerCase()).not.toMatch(/\batomic(ally)?\b/);
 
-      // And it must say what the replace path actually does so callers are
-      // not surprised by the lack of a storage-level transaction.
-      expect(description.toLowerCase()).toContain("best-effort");
+      // And it must say what the replace path actually does: one storage commit,
+      // so a failed or interrupted replace leaves the original memory.
+      expect(description.toLowerCase()).toContain("one storage commit");
+      expect(description.toLowerCase()).toContain("leaves the original unchanged");
 
       // The memoryId parameter help text must not promise atomicity either.
       const paramsSchema = refreshTool.parameters as {

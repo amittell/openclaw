@@ -166,7 +166,7 @@ export function registerMemoryRefreshTool(params: {
         name: "memory_refresh",
         label: "Memory Refresh",
         description:
-          "Search for existing memories similar to new content, or replace a specific memory by ID. Use for updating facts: call without memoryId to preview similar memories, then call with memoryId to perform a best-effort replace with process-level serialization. The replace path is NOT a storage-level transaction (LanceDB does not expose multi-statement transactions through this code path); it is a process-mutex-serialized delete-then-insert with best-effort rollback on insert failure. The replaced entry keeps its original id so any cached references stay valid.",
+          "Search for existing memories similar to new content, or replace a specific memory by ID. Use for updating facts: call without memoryId to preview similar memories, then call with memoryId to replace one. The replace rewrites the memory in one storage commit, so a failed or interrupted replace leaves the original unchanged. The replaced entry keeps its original id so any cached references stay valid.",
         parameters: Type.Object({
           text: Type.String({ description: "New memory content (required in execute mode)" }),
           category: Type.Optional(Type.Enum(MEMORY_CATEGORIES, { type: "string" })),
@@ -176,7 +176,7 @@ export function registerMemoryRefreshTool(params: {
           memoryId: Type.Optional(
             Type.String({
               description:
-                "If provided: best-effort replace of this memory (process-mutex serialized, not a storage-level transaction). If omitted: search-only mode.",
+                "If provided: replace this memory in one storage commit. If omitted: search-only mode.",
             }),
           ),
         }),
@@ -251,16 +251,14 @@ export function registerMemoryRefreshTool(params: {
             const resolvedCategory = category ?? existing.category;
             const resolvedImportance = importance ?? existing.importance;
             const oldTextPreview = existing.text.slice(0, 80);
-            await db.delete(agentId, memoryId, scope);
 
-            let newEntry: MemoryEntry;
-            let rollbackWarning: string | undefined;
-            let rollbackSucceeded = false;
+            let newEntry: MemoryEntry | null;
             try {
               // The replacement keeps the row's tag: an owner row rewritten as `team`
               // would reach every team-scoped read.
-              newEntry = await db.store(
+              newEntry = await db.replace(
                 agentId,
+                memoryId,
                 {
                   text,
                   vector,
@@ -268,25 +266,20 @@ export function registerMemoryRefreshTool(params: {
                   category: resolvedCategory,
                   ...(existing.visibility ? { visibility: existing.visibility } : {}),
                 },
-                { id: memoryId },
+                scope,
               );
-            } catch (insertError) {
-              try {
-                await db.storeRaw(agentId, existing);
-                rollbackSucceeded = true;
-                rollbackWarning = `Insert failed; original restored with original ID ${existing.id}. Insert error: ${String(insertError)}`;
-              } catch (rollbackError) {
-                rollbackWarning = `Insert failed AND rollback failed (DATA LOSS POSSIBLE). Insert: ${String(insertError)}. Rollback: ${String(rollbackError)}`;
-              }
+            } catch (replaceError) {
+              const error = `Replace failed; memory ${memoryId} is unchanged. Error: ${String(replaceError)}`;
               return {
-                content: [{ type: "text", text: `Replace failed: ${rollbackWarning}` }],
-                details: {
-                  operation: "error",
-                  error: "insert_failed",
-                  success: false,
-                  rollbackWarning,
-                  ...(rollbackSucceeded ? { restored_id: existing.id } : { restored_id: null }),
-                },
+                content: [{ type: "text", text: error }],
+                details: { operation: "error", error: "replace_failed", success: false, memoryId },
+              };
+            }
+            if (!newEntry) {
+              // Another writer removed the row, or moved it out of this turn's scope, after the read.
+              return {
+                content: [{ type: "text", text: `Memory ${memoryId} not found.` }],
+                details: { operation: "error", error: "not_found", memoryId },
               };
             }
 

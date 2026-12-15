@@ -368,8 +368,8 @@ Agents get four tools from the active memory plugin:
   match above 90% score, otherwise lists candidate IDs to disambiguate). A
   query match that `memory_refresh` rewrote after the search is kept and
   reported as `changed`.
-- `memory_refresh`: preview similar memories, or atomically replace one by
-  `memoryId` (two-phase replace with rollback and an audit log).
+- `memory_refresh`: preview similar memories, or replace one by `memoryId` in
+  one storage commit, with an audit log.
 
 ### Owner-only memories
 
@@ -417,8 +417,8 @@ and `ltm visibility` reports why.
 
 ### `memory_refresh`
 
-`memory_refresh` updates an existing memory in two phases so that agents can
-revise facts without losing the prior entry on a partial failure.
+`memory_refresh` previews similar memories, then rewrites one in place so that
+agents can revise facts without losing the prior entry on a failure.
 
 Search-only mode (omit `memoryId`):
 
@@ -435,16 +435,16 @@ Replace mode (`memoryId` provided):
 - Takes a per-id mutex so concurrent `memory_refresh` and `memory_forget`
   calls on the same id serialize instead of racing. A `memory_forget` by query
   takes it too.
-- Re-checks that the entry still exists inside the lock, then deletes the old
-  row and inserts the new one. The new row gets a fresh id; the old id is
-  reported as `details.old_id` and the new id as `details.new_id`.
+- Re-checks that the entry still exists inside the lock, then rewrites the row
+  with one LanceDB merge on its id. Every committed table version holds the old
+  row or the new one, so a failed or interrupted replace leaves the original.
+  The row keeps its id, reported as both `details.old_id` and
+  `details.new_id`.
 - `category` and `importance` are inherited from the existing entry when the
   caller omits them, so a text-only refresh never silently resets metadata to
   defaults.
-- If the insert fails after the delete, the original entry is restored under
-  its original id on a best-effort basis. The response includes
-  `details.error: "insert_failed"` and `details.restored_id` (the original id
-  on success, `null` if the rollback also failed).
+- If the merge fails, the response includes `details.error: "replace_failed"`
+  and the original entry is unchanged.
 - A non-existent `memoryId` returns `details.error: "not_found"` without
   writing or deleting anything.
 

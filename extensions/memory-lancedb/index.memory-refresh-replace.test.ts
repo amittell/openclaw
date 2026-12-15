@@ -1,3 +1,4 @@
+import * as lancedb from "@lancedb/lancedb";
 import { clearMemoryPluginState } from "openclaw/plugin-sdk/memory-host-core";
 import { afterEach, describe, test, expect, vi } from "vitest";
 import {
@@ -8,11 +9,20 @@ import {
   materializeRegisteredTool,
   registerTestPlugin,
 } from "./index.test-support.js";
+import { MemoryDB } from "./lancedb-store.js";
 import { installTmpDirHarness } from "./test-helpers.js";
 
-// MemoryDB writes one explicit-schema Arrow table per add, not a row array.
-function addedRow(tableAdd: ReturnType<typeof vi.fn>, call: number): Record<string, unknown> {
-  const table = tableAdd.mock.calls[call]?.[0] as import("apache-arrow").Table | undefined;
+// MemoryDB replaces a row in one commit: mergeInsert("id").whenMatchedUpdateAll({ where }).execute(table).
+function createMergeInsertMock(
+  execute: ReturnType<typeof vi.fn> = vi.fn(async () => ({ numUpdatedRows: 1 })),
+) {
+  const whenMatchedUpdateAll = vi.fn(() => ({ execute }));
+  return { mergeInsert: vi.fn(() => ({ whenMatchedUpdateAll })), whenMatchedUpdateAll, execute };
+}
+
+// The merge source is one explicit-schema Arrow table, not a row array.
+function mergedRow(execute: ReturnType<typeof vi.fn>, call: number): Record<string, unknown> {
+  const table = execute.mock.calls[call]?.[0] as import("apache-arrow").Table | undefined;
   return table?.get(0)?.toJSON() ?? {};
 }
 
@@ -25,7 +35,7 @@ describe("memory plugin e2e", () => {
     vi.useRealTimers();
   });
 
-  test("memory_refresh atomic replace: old entry gone, new entry present, audit log written", async () => {
+  test("memory_refresh replace rewrites the row in one merge commit and writes the audit log", async () => {
     const existingId = "bbbbbbbb-0000-0000-0000-000000000001";
     const existingEntry = {
       id: existingId,
@@ -41,6 +51,7 @@ describe("memory plugin e2e", () => {
     }));
     const tableAdd = vi.fn(async () => undefined);
     const tableDelete = vi.fn(async () => ({ numDeletedRows: 1 }));
+    const merge = createMergeInsertMock();
     const toArray = vi.fn(async () => [existingEntry]);
     const queryWhere = vi.fn(() => ({ toArray }));
     const searchToArray = vi.fn(async () => []);
@@ -68,6 +79,7 @@ describe("memory plugin e2e", () => {
             countRows: vi.fn(async () => 1),
             add: tableAdd,
             delete: tableDelete,
+            mergeInsert: merge.mergeInsert,
           })),
         })),
       })),
@@ -117,14 +129,16 @@ describe("memory plugin e2e", () => {
       expect(result.details.new_id).toBeDefined();
       expect(result.details.old_text_preview).toContain("Old memory");
 
-      // Verify delete was called for old entry
-      expect(tableDelete).toHaveBeenCalledWith(`(agentId = 'main') AND (id = '${existingId}')`);
-
-      // Verify add was called for new entry
-      expect(tableAdd).toHaveBeenCalledTimes(1);
-      const addCall = addedRow(tableAdd, 0);
-      expect(addCall.text).toBe("Updated memory text with new information");
-      expect(addCall.importance).toBe(0.9);
+      // One merge on id rewrites the row; nothing deletes it first.
+      expect(merge.mergeInsert).toHaveBeenCalledWith("id");
+      expect(merge.whenMatchedUpdateAll).toHaveBeenCalledWith({ where: "target.agentId = 'main'" });
+      expect(merge.execute).toHaveBeenCalledTimes(1);
+      const mergeCall = mergedRow(merge.execute, 0);
+      expect(mergeCall.id).toBe(existingId);
+      expect(mergeCall.text).toBe("Updated memory text with new information");
+      expect(mergeCall.importance).toBe(0.9);
+      expect(tableDelete).not.toHaveBeenCalled();
+      expect(tableAdd).not.toHaveBeenCalled();
 
       // Check audit log was written
       const auditLogPath = `${getTmpDir()}/.openclaw/memory/refresh-audit.jsonl`;
@@ -174,6 +188,7 @@ describe("memory plugin e2e", () => {
     }));
     const tableAdd = vi.fn(async () => undefined);
     const tableDelete = vi.fn(async () => ({ numDeletedRows: 1 }));
+    const merge = createMergeInsertMock();
     const toArray = vi.fn(async () => [existingEntry]);
     const queryWhere = vi.fn(() => ({ toArray }));
     const vectorSearch = vi.fn(() => ({
@@ -201,6 +216,7 @@ describe("memory plugin e2e", () => {
             countRows: vi.fn(async () => 1),
             add: tableAdd,
             delete: tableDelete,
+            mergeInsert: merge.mergeInsert,
           })),
         })),
       })),
@@ -234,8 +250,8 @@ describe("memory plugin e2e", () => {
       });
 
       expect(result.details.operation).toBe("replaced");
-      expect(tableDelete).toHaveBeenCalledWith(`(agentId = 'main') AND (id = '${existingId}')`);
-      expect(tableAdd).toHaveBeenCalledTimes(1);
+      expect(merge.execute).toHaveBeenCalledTimes(1);
+      expect(tableDelete).not.toHaveBeenCalled();
     } finally {
       vi.doUnmock("openai");
       vi.doUnmock("./lancedb-runtime.js");
@@ -243,12 +259,12 @@ describe("memory plugin e2e", () => {
     }
   });
 
-  test("memory_refresh best-effort rollback: restores original when insert fails", async () => {
+  test("memory_refresh failed replace leaves the original row: nothing deletes it first", async () => {
     vi.stubEnv("OPENCLAW_STATE_DIR", `${getTmpDir()}/.openclaw`);
     const existingId = "dddddddd-0000-0000-0000-000000000001";
     const existingEntry = {
       id: existingId,
-      text: "Original memory that must be restored",
+      text: "Original memory that must survive",
       vector: [0.1, 0.2, 0.3],
       importance: 0.8,
       category: "fact",
@@ -265,15 +281,12 @@ describe("memory plugin e2e", () => {
       createAgentScopedVectorQuery(vi.fn(() => ({ toArray: vi.fn(async () => []) }))),
     );
 
-    // First call to add throws (new entry); second call succeeds (rollback restore)
-    let addCallCount = 0;
-    const tableAdd = vi.fn(async () => {
-      addCallCount++;
-      if (addCallCount === 1) {
-        throw new Error("Simulated insert failure");
-      }
-      // second call (rollback) succeeds
-    });
+    const tableAdd = vi.fn(async () => undefined);
+    const merge = createMergeInsertMock(
+      vi.fn(async () => {
+        throw new Error("Simulated merge failure");
+      }),
+    );
 
     vi.resetModules();
     vi.doMock("openai", () => ({
@@ -296,6 +309,7 @@ describe("memory plugin e2e", () => {
             countRows: vi.fn(async () => 1),
             add: tableAdd,
             delete: tableDelete,
+            mergeInsert: merge.mergeInsert,
           })),
         })),
       })),
@@ -323,125 +337,23 @@ describe("memory plugin e2e", () => {
       }
       expect(refreshTool.execute).toBeTypeOf("function");
 
-      const result = await refreshTool.execute("test-refresh-rollback", {
-        text: "New text that will fail to insert",
+      const result = await refreshTool.execute("test-refresh-failed-merge", {
+        text: "New text that will fail to merge",
         memoryId: existingId,
       });
 
-      expect(result.details.operation).toBe("error");
-      expect(result.details.error).toBe("insert_failed");
-      expect(result.details.rollbackWarning).toContain("restored");
-
-      // Verify delete was called (old entry was removed before the attempted insert)
-      expect(tableDelete).toHaveBeenCalledWith(`(agentId = 'main') AND (id = '${existingId}')`);
-
-      // Verify add was called twice: once for new entry (failed), once for rollback (succeeded)
-      expect(tableAdd).toHaveBeenCalledTimes(2);
-
-      // Second add call should restore original content with original ID
-      const rollbackAddCall = addedRow(tableAdd, 1);
-      expect(rollbackAddCall.text).toBe(existingEntry.text);
-      expect(rollbackAddCall.importance).toBe(existingEntry.importance);
-      expect(rollbackAddCall.category).toBe(existingEntry.category);
-      // The rollback must preserve the original ID so callers are never left
-      // with a stale reference to a non-existent row.
-      expect(rollbackAddCall.id).toBe(existingEntry.id);
-
-      // The return value must expose the restored ID for the caller.
-      expect(result.details.restored_id).toBe(existingEntry.id);
-    } finally {
-      vi.doUnmock("openai");
-      vi.doUnmock("./lancedb-runtime.js");
-      vi.resetModules();
-    }
-  });
-
-  test("memory_refresh rollback failure: restored_id is null when both insert and rollback fail", async () => {
-    vi.stubEnv("OPENCLAW_STATE_DIR", `${getTmpDir()}/.openclaw`);
-    const existingId = "dddddddd-0000-0000-0000-000000000002";
-    const existingEntry = {
-      id: existingId,
-      text: "Memory that cannot be recovered",
-      vector: [0.1, 0.2, 0.3],
-      importance: 0.8,
-      category: "fact",
-      createdAt: 1000,
-    };
-
-    const embeddingsCreate = vi.fn(async () => ({
-      data: [{ embedding: [0.15, 0.25, 0.35] }],
-    }));
-    const tableDelete = vi.fn(async () => ({ numDeletedRows: 1 }));
-    const toArray = vi.fn(async () => [existingEntry]);
-    const queryWhere = vi.fn(() => ({ toArray }));
-    const vectorSearch = vi.fn(() =>
-      createAgentScopedVectorQuery(vi.fn(() => ({ toArray: vi.fn(async () => []) }))),
-    );
-
-    // Both insert and rollback fail
-    const tableAdd = vi.fn(async () => {
-      throw new Error("Simulated storage failure");
-    });
-
-    vi.resetModules();
-    vi.doMock("openai", () => ({
-      default: class MockOpenAI {
-        post = vi.fn((_path: string, opts: { body?: unknown }) =>
-          invokeEmbeddingCreate(embeddingsCreate, opts.body),
-        );
-      },
-    }));
-    vi.doMock("./lancedb-runtime.js", async (importOriginal) => ({
-      ...(await importOriginal<typeof import("./lancedb-runtime.js")>()),
-      loadLanceDbModule: vi.fn(async () => ({
-        connect: vi.fn(async () => ({
-          tableNames: vi.fn(async () => ["memories"]),
-          openTable: vi.fn(async () => ({
-            schema: createAgentScopedSchemaMock(),
-            checkoutLatest: vi.fn(async () => undefined),
-            vectorSearch,
-            query: vi.fn(() => ({ where: queryWhere })),
-            countRows: vi.fn(async () => 1),
-            add: tableAdd,
-            delete: tableDelete,
-          })),
-        })),
-      })),
-    }));
-
-    try {
-      const { default: memoryPluginUnderTest } = await import("./index.js");
-      const registeredTools: any[] = [];
-      const mockApi = buildMockApiForRefresh({
-        dbPath: getDbPath(),
-        embeddingsCreate,
-        vectorSearch,
-        queryWhere,
-        tableAdd,
-        tableDelete,
-        registeredTools,
-      });
-      registerTestPlugin(memoryPluginUnderTest, mockApi);
-
-      const refreshTool = materializeRegisteredTool(
-        registeredTools.find((t) => t.opts?.name === "memory_refresh")?.tool,
-      );
-      if (!refreshTool) {
-        throw new Error("expected memory_refresh tool registration");
-      }
-      expect(refreshTool.execute).toBeTypeOf("function");
-
-      const result = await refreshTool.execute("test-double-fail", {
-        text: "New text that will fail to insert",
+      expect(result.details).toEqual({
+        operation: "error",
+        error: "replace_failed",
+        success: false,
         memoryId: existingId,
       });
-
-      expect(result.details.operation).toBe("error");
-      expect(result.details.error).toBe("insert_failed");
-      expect(result.details.success).toBe(false);
-      expect(result.details.rollbackWarning).toContain("DATA LOSS POSSIBLE");
-      // When rollback also failed, restored_id must be null — not the original ID.
-      expect(result.details.restored_id).toBeNull();
+      expect(result.content[0].text).toContain(`memory ${existingId} is unchanged`);
+      expect(result.content[0].text).toContain("Simulated merge failure");
+      // The failed merge was the only write: the original row was never deleted.
+      expect(merge.execute).toHaveBeenCalledTimes(1);
+      expect(tableDelete).not.toHaveBeenCalled();
+      expect(tableAdd).not.toHaveBeenCalled();
     } finally {
       vi.doUnmock("openai");
       vi.doUnmock("./lancedb-runtime.js");
@@ -466,6 +378,7 @@ describe("memory plugin e2e", () => {
     }));
     const tableAdd = vi.fn(async () => undefined);
     const tableDelete = vi.fn(async () => ({ numDeletedRows: 1 }));
+    const merge = createMergeInsertMock();
     const toArray = vi.fn(async () => [existingEntry]);
     const queryWhere = vi.fn(() => ({ toArray }));
     const vectorSearch = vi.fn(() =>
@@ -493,6 +406,7 @@ describe("memory plugin e2e", () => {
             countRows: vi.fn(async () => 1),
             add: tableAdd,
             delete: tableDelete,
+            mergeInsert: merge.mergeInsert,
           })),
         })),
       })),
@@ -529,10 +443,10 @@ describe("memory plugin e2e", () => {
       expect(result.details.operation).toBe("replaced");
 
       // The new entry must carry over the original category and importance.
-      const addCall = addedRow(tableAdd, 0);
-      expect(addCall.text).toBe("Updated text only - no category or importance supplied");
-      expect(addCall.category).toBe("decision"); // inherited from existingEntry
-      expect(addCall.importance).toBe(0.9); // inherited from existingEntry
+      const mergeCall = mergedRow(merge.execute, 0);
+      expect(mergeCall.text).toBe("Updated text only - no category or importance supplied");
+      expect(mergeCall.category).toBe("decision"); // inherited from existingEntry
+      expect(mergeCall.importance).toBe(0.9); // inherited from existingEntry
     } finally {
       vi.doUnmock("openai");
       vi.doUnmock("./lancedb-runtime.js");
@@ -566,20 +480,21 @@ describe("memory plugin e2e", () => {
       createAgentScopedVectorQuery(vi.fn(() => ({ toArray: vi.fn(async () => []) }))),
     );
 
-    // tableDelete introduces a small async gap so that without the mutex the
-    // two calls' delete operations would both complete before either add fires,
-    // producing the interleaved log ["delete","delete","add","add"].
-    // With the mutex the expected log is ["delete","add","delete","add"].
-    const tableDelete = vi.fn(async () => {
-      callLog.push("delete");
-      await new Promise<void>((r) => {
-        setTimeout(r, 5);
-      });
-      return { numDeletedRows: 1 };
-    });
-    const tableAdd = vi.fn(async () => {
-      callLog.push("add");
-    });
+    // Each merge yields before it settles, so without the mutex the two calls'
+    // merges would overlap: ["merge-start","merge-start","merge-end","merge-end"].
+    // With the mutex the expected log is ["merge-start","merge-end","merge-start","merge-end"].
+    const tableDelete = vi.fn(async () => ({ numDeletedRows: 1 }));
+    const tableAdd = vi.fn(async () => undefined);
+    const merge = createMergeInsertMock(
+      vi.fn(async () => {
+        callLog.push("merge-start");
+        await new Promise<void>((r) => {
+          setTimeout(r, 5);
+        });
+        callLog.push("merge-end");
+        return { numUpdatedRows: 1 };
+      }),
+    );
 
     vi.resetModules();
     vi.doMock("openai", () => ({
@@ -602,6 +517,7 @@ describe("memory plugin e2e", () => {
             countRows: vi.fn(async () => 1),
             add: tableAdd,
             delete: tableDelete,
+            mergeInsert: merge.mergeInsert,
           })),
         })),
       })),
@@ -643,10 +559,9 @@ describe("memory plugin e2e", () => {
       expect(result1.details.operation).toBe("replaced");
       expect(result2.details.operation).toBe("replaced");
 
-      // Serialized pattern: delete, add, delete, add.
-      // Interleaved (racy) pattern would be: delete, delete, add, add.
-      // The mutex guarantees the former.
-      expect(callLog).toEqual(["delete", "add", "delete", "add"]);
+      // Serialized pattern: each merge settles before the next starts.
+      // The mutex guarantees it.
+      expect(callLog).toEqual(["merge-start", "merge-end", "merge-start", "merge-end"]);
     } finally {
       vi.doUnmock("openai");
       vi.doUnmock("./lancedb-runtime.js");
@@ -654,7 +569,7 @@ describe("memory plugin e2e", () => {
     }
   });
 
-  test("memory_refresh replace accepts the id its preview shows and keeps it across the delete+insert", async () => {
+  test("memory_refresh replace accepts the id its preview shows and keeps it across the merge", async () => {
     const existingId = "bbbbbbbb-1111-1111-1111-000000000001";
     const existingEntry = {
       id: existingId,
@@ -670,6 +585,7 @@ describe("memory plugin e2e", () => {
     }));
     const tableAdd = vi.fn(async () => undefined);
     const tableDelete = vi.fn(async () => ({ numDeletedRows: 1 }));
+    const merge = createMergeInsertMock();
     const toArray = vi.fn(async () => [existingEntry]);
     const queryWhere = vi.fn(() => ({ toArray }));
     const vectorSearch = vi.fn(() =>
@@ -699,6 +615,7 @@ describe("memory plugin e2e", () => {
             countRows: vi.fn(async () => 1),
             add: tableAdd,
             delete: tableDelete,
+            mergeInsert: merge.mergeInsert,
           })),
         })),
       })),
@@ -746,11 +663,11 @@ describe("memory plugin e2e", () => {
       expect(result.details.old_id).toBe(existingId);
       expect(result.details.new_id).toBe(existingId);
 
-      // The new row inserted into the table must carry the same id.
-      expect(tableAdd).toHaveBeenCalledTimes(1);
-      const addCall = addedRow(tableAdd, 0);
-      expect(addCall.id).toBe(existingId);
-      expect(addCall.text).toBe("Updated memory text with new information");
+      // The merged row must carry the same id.
+      expect(merge.execute).toHaveBeenCalledTimes(1);
+      const mergeCall = mergedRow(merge.execute, 0);
+      expect(mergeCall.id).toBe(existingId);
+      expect(mergeCall.text).toBe("Updated memory text with new information");
     } finally {
       if (originalHome !== undefined) {
         process.env.HOME = originalHome;
@@ -759,6 +676,75 @@ describe("memory plugin e2e", () => {
       }
       vi.doUnmock("openai");
       vi.doUnmock("./lancedb-runtime.js");
+      vi.resetModules();
+    }
+  });
+
+  test("memory_refresh replace never commits a table version without the memory", async () => {
+    vi.stubEnv("OPENCLAW_STATE_DIR", `${getTmpDir()}/.openclaw`);
+    // text-embedding-3-small is 1536-dimensional; every vector is the same unit vector.
+    const unit = Array.from({ length: 1536 }, (_, index) => (index === 0 ? 1 : 0));
+    const embeddingsCreate = vi.fn(async () => ({ data: [{ embedding: unit }] }));
+    vi.resetModules();
+    vi.doMock("openai", () => ({
+      default: class MockOpenAI {
+        post = vi.fn((_path: string, opts: { body?: unknown }) =>
+          invokeEmbeddingCreate(embeddingsCreate, opts.body),
+        );
+      },
+    }));
+
+    const seed = new MemoryDB(getDbPath(), unit.length);
+    const original = await seed.store("main", {
+      text: "original fact",
+      vector: unit,
+      importance: 0.7,
+      category: "fact",
+    });
+    await seed.close();
+    const connection = await lancedb.connect(getDbPath());
+    const table = await connection.openTable("memories");
+    const before = await table.version();
+    const registeredTools: Array<{ tool: unknown; opts?: { name?: string } }> = [];
+    const mockApi = buildMockApiForRefresh({
+      dbPath: getDbPath(),
+      embeddingsCreate,
+      vectorSearch: vi.fn(),
+      queryWhere: vi.fn(),
+      tableAdd: vi.fn(),
+      tableDelete: vi.fn(),
+      registeredTools,
+    });
+
+    try {
+      const { default: memoryPluginUnderTest } = await import("./index.js");
+      registerTestPlugin(memoryPluginUnderTest, mockApi);
+      const refreshTool = materializeRegisteredTool(
+        registeredTools.find((t) => t.opts?.name === "memory_refresh")?.tool,
+      );
+      const result = await refreshTool.execute("refresh-versions", {
+        text: "updated fact",
+        memoryId: original.id,
+      });
+      expect(result.details.operation).toBe("replaced");
+
+      // A process that dies between two commits leaves the table at the earlier one,
+      // so every committed version must still hold the memory.
+      await table.checkoutLatest();
+      const after = await table.version();
+      const textsByVersion: unknown[][] = [];
+      for (let version = before; version <= after; version++) {
+        await table.checkout(version);
+        const rows = await table.query().where(`id = '${original.id}'`).select(["text"]).toArray();
+        textsByVersion.push(rows.map((row) => row.text));
+      }
+      expect(textsByVersion).toEqual([["original fact"], ["updated fact"]]);
+    } finally {
+      const service = (mockApi.registerService as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0];
+      await service?.stop?.();
+      table.close();
+      connection.close();
+      vi.doUnmock("openai");
       vi.resetModules();
     }
   });

@@ -47,8 +47,9 @@ export function quoteLanceSqlString(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
-export function memoryAgentPredicate(agentId: string): string {
-  return `${MEMORY_AGENT_ID_COLUMN} = ${quoteLanceSqlString(agentId)}`;
+// A merge condition sees the source and target rows, so it passes `target.` as the qualifier.
+export function memoryAgentPredicate(agentId: string, qualifier = ""): string {
+  return `${qualifier}${MEMORY_AGENT_ID_COLUMN} = ${quoteLanceSqlString(agentId)}`;
 }
 
 /**
@@ -58,11 +59,13 @@ export function memoryAgentPredicate(agentId: string): string {
 export function memoryVisibilityPredicate(
   scope: MemoryVisibilityScope,
   columnPresent: boolean,
+  qualifier = "",
 ): string | null {
   if (scope === "owner" || !columnPresent) {
     return null;
   }
-  return `${MEMORY_VISIBILITY_COLUMN} IS NULL OR ${MEMORY_VISIBILITY_COLUMN} = ${quoteLanceSqlString("team")}`;
+  const column = `${qualifier}${MEMORY_VISIBILITY_COLUMN}`;
+  return `${column} IS NULL OR ${column} = ${quoteLanceSqlString("team")}`;
 }
 
 export function hasAgentScopeColumn(schema: { fields: Array<{ name: string }> }): boolean {

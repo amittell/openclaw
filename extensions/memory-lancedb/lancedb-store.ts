@@ -99,9 +99,10 @@ function scopedPredicate(
   agentId: string,
   visibility: string | null,
   filter?: MemoryQueryFilter,
+  qualifier = "",
 ): string {
   const clauses = [
-    memoryAgentPredicate(agentId),
+    memoryAgentPredicate(agentId, qualifier),
     visibility,
     filter ? formatQueryFilter(filter) : null,
   ].filter((clause): clause is string => clause !== null);
@@ -229,8 +230,11 @@ export class MemoryDB {
   }
 
   // Valid only inside useTable, after initialization has read the schema.
-  private visibilityClause(scope: MemoryVisibilityScope | undefined): string | null {
-    return memoryVisibilityPredicate(scope ?? "team", this.visibilityColumn.present);
+  private visibilityClause(
+    scope: MemoryVisibilityScope | undefined,
+    qualifier = "",
+  ): string | null {
+    return memoryVisibilityPredicate(scope ?? "team", this.visibilityColumn.present, qualifier);
   }
 
   private visibilityUnavailable(): Error {
@@ -256,22 +260,12 @@ export class MemoryDB {
     return {};
   }
 
-  async store(
-    agentId: string,
-    entry: Omit<MemoryEntry, "id" | "createdAt">,
-    options: { id?: string } = {},
-  ): Promise<MemoryEntry> {
-    // memory_refresh passes the existing id so a replace preserves the stable
-    // identifier callers may have cached. Validate the shape so a malformed id
-    // can never reach the SQL filter or the row payload.
-    if (options.id !== undefined && !UUID_PATTERN.test(options.id)) {
-      throw new Error(`Invalid memory ID format: ${options.id}`);
-    }
+  async store(agentId: string, entry: Omit<MemoryEntry, "id" | "createdAt">): Promise<MemoryEntry> {
     const { visibility, ...fields } = entry;
     return await this.useTable(async (table) => {
       const fullEntry: MemoryEntry = {
         ...fields,
-        id: options.id ?? randomUUID(),
+        id: randomUUID(),
         createdAt: Date.now(),
         ...this.storedVisibility(visibility),
       };
@@ -421,15 +415,42 @@ export class MemoryDB {
     return entry;
   }
 
-  // Raw re-insert that preserves the caller-supplied id/createdAt. Only for
-  // memory_refresh rollback, where the original entry must come back under
-  // its original id so callers never hold a stale reference.
-  async storeRaw(agentId: string, entry: MemoryEntry): Promise<MemoryEntry> {
+  /**
+   * memory_refresh's replace: one merge commit rewrites the row under its id, so every
+   * committed table version holds the old row or the new one, never neither. Returns null
+   * when no row with this id is in the caller's scope.
+   */
+  async replace(
+    agentId: string,
+    id: string,
+    entry: Omit<MemoryEntry, "id" | "createdAt">,
+    options: MemoryScopeOptions = {},
+  ): Promise<MemoryEntry | null> {
+    if (!UUID_PATTERN.test(id)) {
+      throw new Error(`Invalid memory ID format: ${id}`);
+    }
     const { visibility, ...fields } = entry;
-    await this.useTable((table) =>
-      table.add(this.memoryRowTable({ ...fields, ...this.storedVisibility(visibility), agentId })),
-    );
-    return entry;
+    return await this.useTable(async (table) => {
+      const fullEntry: MemoryEntry = {
+        ...fields,
+        id,
+        createdAt: Date.now(),
+        ...this.storedVisibility(visibility),
+      };
+      const target = "target.";
+      const result = await table
+        .mergeInsert("id")
+        .whenMatchedUpdateAll({
+          where: scopedPredicate(
+            agentId,
+            this.visibilityClause(options.visibilityScope, target),
+            undefined,
+            target,
+          ),
+        })
+        .execute(this.memoryRowTable({ ...fullEntry, agentId }));
+      return result.numUpdatedRows > 0 ? fullEntry : null;
+    });
   }
 
   // The write shape is already known; avoid LanceDB's row inference and Arrow's
