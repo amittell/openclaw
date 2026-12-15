@@ -23,7 +23,7 @@ vi.mock("openai", () => ({
   },
 }));
 
-const { createEmbeddings } = await import("./embeddings.js");
+const { createEmbeddings, isMemoryRecallTimeoutError } = await import("./embeddings.js");
 
 const PRIMARY = "http://primary.test/v1";
 const FALLBACK = "http://fallback.test/v1";
@@ -131,6 +131,71 @@ describe("memory-lancedb embedding endpoint failover", () => {
     // `dimensions`); a bad request shape must never consume the fallback.
     expect(openAiMocks.calls.map((c) => c.baseURL)).toEqual([PRIMARY, PRIMARY]);
     expect(openAiMocks.calls.some((c) => c.baseURL === FALLBACK)).toBe(false);
+  });
+
+  it.each([400, 413, 422])(
+    "lets the fallback answer after the primary rejects a request with HTTP %i, then tries the primary first",
+    async (status) => {
+      let rejectNext = true;
+      openAiMocks.handlers.set(PRIMARY, async () => {
+        if (rejectNext) {
+          rejectNext = false;
+          throw Object.assign(new Error("input is too long"), { status });
+        }
+        return vectorResponse(5);
+      });
+      openAiMocks.handlers.set(FALLBACK, async () => vectorResponse(6));
+      const embeddings = createEmbeddings(createApi());
+
+      const rejectedByPrimary = await embeddings.embed("main", "oversized", embeddingConfig());
+      const next = await embeddings.embed("main", "valid", embeddingConfig());
+
+      // The rejection said nothing about the primary's health, so it took no cooldown.
+      expect(rejectedByPrimary).toEqual([6, 6, 6]);
+      expect(next).toEqual([5, 5, 5]);
+      expect(openAiMocks.calls.map((c) => c.baseURL)).toEqual([PRIMARY, FALLBACK, PRIMARY]);
+    },
+  );
+
+  it("classifies an all-endpoints failure by the last endpoint's error", async () => {
+    const rejected = () => Object.assign(new Error("input is too long"), { status: 413 });
+    const timedOut = () =>
+      Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" });
+    const failureOf = async (primary: Error, fallback: Error) => {
+      openAiMocks.handlers.set(PRIMARY, async () => {
+        throw primary;
+      });
+      openAiMocks.handlers.set(FALLBACK, async () => {
+        throw fallback;
+      });
+      try {
+        await createEmbeddings(createApi()).embed("main", "hello", embeddingConfig());
+      } catch (error) {
+        return error;
+      }
+      throw new Error("expected every endpoint to fail");
+    };
+
+    const rejectedThenTimedOut = await failureOf(rejected(), timedOut());
+    const timedOutThenRejected = await failureOf(timedOut(), rejected());
+
+    expect(isMemoryRecallTimeoutError(rejectedThenTimedOut)).toBe(true);
+    expect(isMemoryRecallTimeoutError(timedOutThenRejected)).toBe(false);
+    expect(openAiMocks.calls.map((c) => c.baseURL)).toEqual([PRIMARY, FALLBACK, PRIMARY, FALLBACK]);
+  });
+
+  it("still fails over and cools down when the primary answers with a server error", async () => {
+    openAiMocks.handlers.set(PRIMARY, async () => {
+      throw Object.assign(new Error("service unavailable"), { status: 503 });
+    });
+    openAiMocks.handlers.set(FALLBACK, async () => vectorResponse(7));
+    const embeddings = createEmbeddings(createApi());
+
+    await embeddings.embed("main", "first", embeddingConfig());
+    const vector = await embeddings.embed("main", "second", embeddingConfig());
+
+    expect(vector).toEqual([7, 7, 7]);
+    expect(openAiMocks.calls.map((c) => c.baseURL)).toEqual([PRIMARY, FALLBACK, FALLBACK]);
   });
 
   it("surfaces the last error when every endpoint fails", async () => {

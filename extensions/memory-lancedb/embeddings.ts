@@ -150,7 +150,12 @@ class OpenAiCompatibleEmbeddings {
         if (isEmbeddingDimensionsRejectedError(error)) {
           throw error;
         }
-        this.endpointDownUntil.set(baseUrl ?? "", Date.now() + EMBEDDING_ENDPOINT_COOLDOWN_MS);
+        // An endpoint that answered and refused this request (a size limit, a proxy,
+        // an unknown model) is up: keep it out of cooldown so the next request tries
+        // it first, but still let the fallback try this one.
+        if (!isEmbeddingRequestRejectedError(error)) {
+          this.endpointDownUntil.set(baseUrl ?? "", Date.now() + EMBEDDING_ENDPOINT_COOLDOWN_MS);
+        }
         lastError = error;
       }
     }
@@ -173,6 +178,12 @@ class OpenAiCompatibleEmbeddings {
       ...(timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : {}),
     });
   }
+}
+
+// The endpoint answered and refused this request's content, so it is reachable and serving.
+function isEmbeddingRequestRejectedError(error: unknown): boolean {
+  const status = asOptionalRecord(error)?.status;
+  return status === 400 || status === 413 || status === 422;
 }
 
 function isEmbeddingDimensionsRejectedError(error: unknown): boolean {
