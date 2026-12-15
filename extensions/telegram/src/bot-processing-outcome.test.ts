@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   captureTelegramVisibleReplyDelivered,
+  markTelegramVisibleMessageDelivered,
   markTelegramVisibleReplyDelivered,
   runWithTelegramUpdateProcessingFrame,
 } from "./bot-processing-outcome.js";
@@ -62,6 +63,37 @@ describe("Telegram visible-reply delivery fact", () => {
       return undefined;
     });
   });
+
+  it.each([
+    {
+      name: "a forum topic message",
+      delivered: { message_thread_id: 7, is_topic_message: true },
+      inbound: { message_thread_id: 7 },
+    },
+    {
+      name: "a non-forum reply chain, by its chat",
+      delivered: { message_thread_id: 3000 },
+      inbound: undefined,
+    },
+    {
+      name: "a channel direct-messages topic",
+      delivered: { direct_messages_topic: { topic_id: 3 } },
+      inbound: { direct_messages_topic_id: 3 },
+    },
+  ])(
+    "keys a returned message on where Telegram placed it: $name",
+    async ({ delivered, inbound }) => {
+      await runWithTelegramUpdateProcessingFrame(async () => {
+        const hasDelivered = captureTelegramVisibleReplyDelivered(UPDATE_CHAT_ID, inbound);
+        markTelegramVisibleMessageDelivered(
+          { chat: { id: UPDATE_CHAT_ID }, ...delivered },
+          "unused",
+        );
+        expect(hasDelivered()).toBe(true);
+        return undefined;
+      });
+    },
+  );
 
   it("shares the fact with nested middleware, which is the ingress owner's frame", async () => {
     await runWithTelegramUpdateProcessingFrame(async () => {

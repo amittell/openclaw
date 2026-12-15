@@ -27,8 +27,9 @@ type TelegramUpdateProcessingFrame = {
 
 /**
  * The topic part of a Telegram send address, in request-param form. Inbound
- * updates use the params their reply would carry (buildTelegramThreadParams);
- * sends use the params Telegram accepted, so both sides compare one encoding.
+ * updates use the params their reply would carry (buildTelegramThreadParams),
+ * the answer-lane preview uses its stream's, and accepted sends translate the
+ * topic Telegram returned, so every side compares one encoding.
  */
 export type TelegramReplyThreadParams = {
   message_thread_id?: unknown;
@@ -134,10 +135,10 @@ export function ensureTelegramMessageProcessingResult(
 
 /**
  * Records that this attempt delivered a user-visible message to `chatId` and
- * the topic its accepted send params address, from the points that know a send
- * actually landed (the prepared-send acceptance ledger, finalized previews,
- * location sends). A no-op outside an update frame, so sends with no turn in
- * flight never set it.
+ * the topic `threadParams` address, from the points that know a send actually
+ * landed (a finalized answer preview, and markTelegramVisibleMessageDelivered
+ * for the prepared-send acceptance ledger and location sends). A no-op outside
+ * an update frame, so sends with no turn in flight never set it.
  */
 export function markTelegramVisibleReplyDelivered(
   chatId: string | number,
@@ -149,6 +150,31 @@ export function markTelegramVisibleReplyDelivered(
       resolveTelegramReplyDestinationKey(chatId, threadParams),
     );
   }
+}
+
+/** The destination fields of a message Telegram returned for a send. */
+type TelegramDeliveredMessage = {
+  chat?: { id?: string | number };
+  message_thread_id?: number;
+  is_topic_message?: boolean;
+  direct_messages_topic?: { topic_id?: number };
+};
+
+/**
+ * Records a message Telegram accepted where Telegram says it landed. A reply
+ * with no message_thread_id can land in the replied-to message's topic
+ * (tdlib/telegram-bot-api#798), so the request params cannot name the topic.
+ * Reply chains in non-forum groups also carry message_thread_id; only a topic
+ * message names a topic, so General and non-forum chains key on the chat.
+ */
+export function markTelegramVisibleMessageDelivered(
+  message: TelegramDeliveredMessage,
+  fallbackChatId: string | number,
+): void {
+  markTelegramVisibleReplyDelivered(message.chat?.id ?? fallbackChatId, {
+    direct_messages_topic_id: message.direct_messages_topic?.topic_id,
+    message_thread_id: message.is_topic_message === true ? message.message_thread_id : undefined,
+  });
 }
 
 /**

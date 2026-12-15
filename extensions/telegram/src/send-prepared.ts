@@ -5,7 +5,7 @@ import { createChannelApiRetryRunner } from "openclaw/plugin-sdk/retry-runtime";
 import { logVerbose, type RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import { runAuthorizedTelegramRequest } from "./account-throttler.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
-import { markTelegramVisibleReplyDelivered } from "./bot-processing-outcome.js";
+import { markTelegramVisibleMessageDelivered } from "./bot-processing-outcome.js";
 import {
   isTelegramSkippableChunkSendError,
   mergeTelegramPartialDeliveryError,
@@ -113,7 +113,7 @@ export function createTelegramPreparedSender(config: {
     parts.push(accepted);
     // Both funnels accept here, so a streamed reply also blocks a duplicate replay.
     // The replay guard counts only the update's own chat and topic, so record where it landed.
-    markTelegramVisibleReplyDelivered(part.result.chat?.id ?? config.chatId, part.acceptedParams);
+    markTelegramVisibleMessageDelivered(part.result, config.chatId);
     return accepted;
   };
   const acceptMany = async (
