@@ -108,7 +108,8 @@ extension GatewayConnectionController {
             deliveryTo: relay.deliveryTo,
             requiresForegroundSignIn: relay.requiresForegroundSignIn,
             tlsFingerprintSHA256: relay.tlsFingerprintSHA256,
-            customHeaders: relay.customHeaders))
+            customHeaders: relay.customHeaders,
+            basicProxyLogin: relay.basicProxyLogin))
     }
 
     @concurrent

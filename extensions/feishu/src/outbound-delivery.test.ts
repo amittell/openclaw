@@ -13,8 +13,8 @@ import {
   setActivePluginRegistry,
 } from "openclaw/plugin-sdk/channel-test-helpers";
 import { drainPendingDeliveries } from "openclaw/plugin-sdk/delivery-queue-runtime";
+import { resolveStateDir } from "openclaw/plugin-sdk/state-paths";
 import { withStateDirEnv } from "openclaw/plugin-sdk/test-env";
-import { resolveConfigDir } from "openclaw/plugin-sdk/text-utility-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sendMediaFeishuMock = vi.hoisted(() => vi.fn<typeof import("./media.js").sendMediaFeishu>());
@@ -133,7 +133,7 @@ describe("Feishu outbound shared delivery", () => {
     const sentMedia = sendMediaFeishuMock.mock.calls[0]?.[0];
     const localRoots = [
       ...mediaAccess.localRoots,
-      path.join(resolveConfigDir(), "media", "outbound"),
+      path.join(resolveStateDir(), "media", "outbound"),
     ];
     expect(sentMedia).toMatchObject({
       mediaUrl: "pipeline.png",

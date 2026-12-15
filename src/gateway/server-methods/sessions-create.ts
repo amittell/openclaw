@@ -559,6 +559,11 @@ export const sessionCreateHandlers: GatewayRequestHandlers = {
       ...resolveSessionCreateRootParameters(p, preparedRoot?.value),
       permissionMode: p.permissionMode,
       applyAgentPermissionDefault: isAttendedSessionCreator(client),
+      recordFullAccessConsent:
+        p.permissionMode === "full" &&
+        client !== null &&
+        clientScopes.includes(ADMIN_SCOPE) &&
+        !isSyntheticGatewayCaller(client),
       ...(p.toolOverrides !== undefined ? { toolOverrides: p.toolOverrides } : {}),
       ...(p.communication !== undefined ? { communication: p.communication } : {}),
       prepareLifecycle,

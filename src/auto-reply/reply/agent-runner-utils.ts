@@ -10,6 +10,7 @@ import {
   prepareModelRunCapabilities,
   type PreparedModelThinkingCapability,
 } from "../../agents/model-catalog-lookup.js";
+import type { ModelFallbackProbeOptions } from "../../agents/model-fallback-attempt.js";
 import type { PreparedCandidateModelProfile } from "../../agents/model-profile.types.js";
 import { buildThinkingCatalog } from "../../agents/model-thinking-default-core.js";
 import { resolveConfiguredThinkingDefault } from "../../agents/model-thinking-default.js";
@@ -244,6 +245,7 @@ export function resolveRunFastModeForFallbackCandidate(params: {
   provider: string;
   model: string;
   sessionEntry?: Pick<SessionEntry, "fastMode">;
+  sessionModel?: { provider: string; model: string };
 }) {
   const state = resolveFastModeState({
     cfg: params.config,
@@ -251,6 +253,7 @@ export function resolveRunFastModeForFallbackCandidate(params: {
     model: params.model,
     agentId: params.run.agentId,
     sessionEntry: params.sessionEntry,
+    sessionModel: params.sessionModel ?? params.run,
   });
   return {
     fastMode: params.run.fastModeOverride ? params.run.fastMode : state.requestMode,
@@ -471,7 +474,7 @@ export async function buildEmbeddedRunExecutionParams(params: {
   agentRuntime?: string;
   runId: string;
   promptCacheKey?: string;
-  allowTransientCooldownProbe?: boolean;
+  cooldownProbe?: ModelFallbackProbeOptions;
 }) {
   const authProfile = resolveRunAuthProfile(params.run, params.provider);
   const embeddedContext = buildEmbeddedRunContext(params);
@@ -567,6 +570,7 @@ export async function buildEmbeddedRunExecutionParams(params: {
     runTimeoutOverrideMs: params.run.runTimeoutOverrideMs,
     runId: params.runId,
     promptCacheKey: params.promptCacheKey,
-    allowTransientCooldownProbe: params.allowTransientCooldownProbe,
+    allowTransientCooldownProbe: params.cooldownProbe?.allowTransientCooldownProbe,
+    releaseUnstartedProbe: params.cooldownProbe?.releaseUnstartedProbe,
   };
 }

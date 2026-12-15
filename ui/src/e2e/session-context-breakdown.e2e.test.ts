@@ -248,6 +248,7 @@ suite.define(() => {
         totalTokensFresh: true,
         inputTokens: 282_400,
         outputTokens: 10_400,
+        promptCacheExpiresAt: Date.now() + 26 * 3_600_000,
       };
       const gateway = await installMockGateway(page, {
         featureMethods: [...defaultControlUiFeatureMethods, "sessions.usage"],
@@ -297,25 +298,39 @@ suite.define(() => {
       expect(await run.textContent()).toMatch(/Latest run\s*88\.52%\s*—/);
       expect(await total.textContent()).toMatch(/Session total\s*91\.35%\s*≥ \$3,585\.73/);
       // Every cell of a row shares one line, and the value columns align across rows.
-      const table = summary.locator(".context-usage__usage");
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      await waitForControlUiFrameLayout([table]);
-      // Sample both rows in one browser task so repositioning cannot split the readings.
-      const [runCells, totalCells] = await table.evaluate((element) => {
-        const cells = (selector: string) =>
-          Array.from(element.querySelector(selector)!.children, (node) => {
+      const cells = async (row: typeof run) =>
+        row.locator(":scope > *").evaluateAll((nodes) =>
+          nodes.map((node) => {
             const box = node.getBoundingClientRect();
             return { top: Math.round(box.top), right: Math.round(box.right), height: box.height };
-          });
-        return [cells('[data-chat-usage-row="run"]'), cells('[data-chat-session-cost="true"]')];
-      });
+          }),
+        );
+      const [runCells, totalCells] = [await cells(run), await cells(total)];
       for (const row of [runCells, totalCells]) {
         expect(new Set(row.map((cell) => cell.top)).size).toBe(1);
-        expect(Math.max(...row.map((cell) => cell.height))).toBeLessThan(20);
+        expect(Math.max(...row.map((cell) => cell.height))).toBe(24);
       }
       expect(runCells.slice(1).map((cell) => cell.right)).toEqual(
         totalCells.slice(1).map((cell) => cell.right),
       );
+      const cacheRow = summary.locator('[data-chat-usage-row="prompt-cache"]');
+      expect(await cacheRow.textContent()).toMatch(/^Prompt cache\s*warm until \S/);
+      const cacheCells = await cells(cacheRow);
+      expect(cacheCells.at(-1)!.right).toBe(totalCells.at(-1)!.right);
+      const cacheColumnSlack = await summary.locator(".context-usage__usage").evaluate((table) => {
+        const column = [
+          ...table.querySelectorAll(
+            ".context-usage__usage-row > :nth-child(2):not(.context-usage__cache)",
+          ),
+        ];
+        const textWidth = (node: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().width;
+        };
+        return column.at(-1)!.getBoundingClientRect().width - Math.max(...column.map(textWidth));
+      });
+      expect(cacheColumnSlack).toBeLessThan(1);
     });
   });
 

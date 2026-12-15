@@ -1722,7 +1722,9 @@ async function reopenDispatch(path: string, args: ReturnType<typeof parseArgs>, 
       args.specifiedInputs.every((key) =>
         key === "publication_selection_json" && retainedIntent
           ? publicationIntentInputs(
-              normalizePublicationIntent(retainedIntent.validationPurpose, args.inputs[key]),
+              normalizePublicationIntent(retainedIntent.validationPurpose, args.inputs[key], {
+                retained: true,
+              }),
             ).publicationSelectionJson === retainedIntent.publicationSelectionJson
           : key === "extension_test_exclude_patterns_json"
             ? normalizePublicationLaneInputs({ [key]: args.inputs[key] })[key] ===
@@ -2396,6 +2398,10 @@ async function main() {
     const retainedIntent = decodePublicationDispatchEnvelope(
       retained.request.inputs.trusted_workflow_json,
     );
+    requireDispatch(
+      retainedIntent.validationPurpose !== "diagnostic",
+      "Diagnostic qualification is retired; reconcile an existing run or prepare a new request with a supported purpose.",
+    );
     preflightPublicationRoute(retained.request.targetVersion, retainedIntent.publicationSelection);
     args.trustedWorkflowRef = "candidate";
     args.admissionWorkflowRef = retained.admission!.workflowRef;
@@ -2442,14 +2448,14 @@ async function main() {
     args.trustedWorkflowRef === "candidate" || args.inputs.validation_purpose !== "publish",
     "Fresh publication qualification must use admitted candidate qualification; explicit main/protected routes are nonpublish only. Reconcile historical requests by their retained file.",
   );
-  const targetSha = resolveTargetSha(args.sha, args.targetRef);
-  preflightTargetShaFetch(targetSha);
-  const targetVersion = targetVersionForTarget(targetSha);
-  const targetProfile = releaseProfileForVersion(targetVersion);
   const publicationIntent = normalizePublicationIntent(
     args.inputs.validation_purpose,
     args.inputs.publication_selection_json,
   );
+  const targetSha = resolveTargetSha(args.sha, args.targetRef);
+  preflightTargetShaFetch(targetSha);
+  const targetVersion = targetVersionForTarget(targetSha);
+  const targetProfile = releaseProfileForVersion(targetVersion);
   preflightPublicationRoute(targetVersion, publicationIntent.publicationSelection);
   args.inputs.release_profile ??= targetProfile;
   args.inputs.allow_unreleased_changelog ??= args.targetRef ? "false" : "true";

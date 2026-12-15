@@ -11,6 +11,7 @@ import {
   getRuntimeConfigSnapshotMetadata,
 } from "../../config/runtime-snapshot.js";
 import { resolveAgentMainSessionKey } from "../../config/sessions.js";
+import { prepareChildRuntimeViability } from "../../infra/child-runtime-viability.js";
 import { listSystemPresence } from "../../infra/system-presence.js";
 import { getUpdateAvailable, getUpdateSchedule } from "../../infra/update-status-state.js";
 import { getGatewaySuspendAdmissionPhase } from "../../process/gateway-work-admission.js";
@@ -284,16 +285,21 @@ export async function refreshGatewayHealthSnapshot(opts?: {
         runtimeSnapshot = undefined;
       }
       const configReloadHotReloadStatus = opts?.getConfigReloaderHotReloadStatus?.();
-      const collected = await collectGatewayHealthSnapshot({
-        audience,
-        probe: strength === "probe",
-        runtimeSnapshot,
-        cronState: opts?.getCronState?.(),
-        ...(configReloadHotReloadStatus ? { configReloadHotReloadStatus } : {}),
-        ...(opts?.getSessionRowProjection
-          ? { sessionRowProjection: opts.getSessionRowProjection() }
-          : {}),
-      });
+      const runtimeObservation =
+        strength === "passive" ? prepareChildRuntimeViability() : undefined;
+      const [collected] = await Promise.all([
+        collectGatewayHealthSnapshot({
+          audience,
+          probe: strength === "probe",
+          runtimeSnapshot,
+          cronState: opts?.getCronState?.(),
+          ...(configReloadHotReloadStatus ? { configReloadHotReloadStatus } : {}),
+          ...(opts?.getSessionRowProjection
+            ? { sessionRowProjection: opts.getSessionRowProjection() }
+            : {}),
+        }),
+        runtimeObservation,
+      ]);
       const contextAfterCollection = readRuntimeConfigHealthContext();
       if (contextBeforeCollection.key !== contextAfterCollection.key) {
         continue;

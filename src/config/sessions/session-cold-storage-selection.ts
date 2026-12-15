@@ -29,7 +29,7 @@ import {
   readTranscriptPayload,
 } from "./transcript-payload.js";
 
-export function selectSessionColdBatch(input: SessionColdBatchInput) {
+export function selectSessionColdBatch(input: SessionColdBatchInput, assertCurrent?: () => void) {
   return withOpenClawAgentDatabaseReadOnly(
     (database) =>
       runSqliteReadSnapshotSync(
@@ -76,6 +76,8 @@ export function selectSessionColdBatch(input: SessionColdBatchInput) {
               database,
               input.beforeMs,
               new Set(input.liveSessionKeys),
+              undefined,
+              assertCurrent,
             );
             for (const id of [...admissions, ...cooled]) {
               excluded.add(id);
@@ -161,7 +163,7 @@ export function selectSessionColdBatch(input: SessionColdBatchInput) {
 const RETAINED_WITH_NAVIGATION = 1;
 
 function projectColdCleanupCandidate(eb: ExpressionBuilder<DB, "transcript_events">) {
-  return (
+  return [
     eb
       .case()
       .when(eb.and([eb("event_json", "is", null), eb("event_zstd", "is", null)]))
@@ -174,8 +176,14 @@ function projectColdCleanupCandidate(eb: ExpressionBuilder<DB, "transcript_event
       .when(eb(eb.fn<number>("octet_length", ["event_json"]), "<=", MAX_COMPRESSED_EVENT_BYTES))
       .then(eb.ref("event_json"))
       .end()
-      .as("candidate")
-  );
+      .as("candidate"),
+    eb
+      .case()
+      .when(eb.and([eb("event_json", "is", null), eb("navigation_json", "is", null)]))
+      .then(eb.ref("event_utf8_bytes"))
+      .end()
+      .as("event_utf8_bytes"),
+  ];
 }
 
 /** Bound discovery even when no archive needs cleanup; cursors wrap to revisit interrupted work. */
@@ -238,7 +246,7 @@ function selectSessionColdCleanupSessions(
         .orderBy("seq")
         .limit(remainingRows);
       // Apply the row budget before filtering so stripped events still advance discovery.
-      const page = events.select(["seq", "event_utf8_bytes"]);
+      const page = events.select("seq");
       const rows = filterCleanupPage
         ? iterateSqliteQuerySync(
             database.db,
@@ -320,6 +328,7 @@ function selectSessionColdCleanupSessions(
 export function readSessionAdmissionProtectionKeys(
   database: Pick<OpenClawAgentDatabase, "db">,
   sessionIds: readonly string[],
+  assertCurrent?: () => void,
 ): Set<string> {
   const selected = new Set(sessionIds);
   const keys = new Set<string>();
@@ -342,6 +351,7 @@ export function readSessionAdmissionProtectionKeys(
           .as("entry_json"),
       ),
   )) {
+    assertCurrent?.();
     // Admitted rows without optional references need only their canonical current ID.
     const entry =
       row.entry_json === null
@@ -362,6 +372,7 @@ export function readSessionAdmissionProtectionKeys(
       .select("session_key")
       .where("session_id", "in", sqliteStringSet(sessionIds)),
   )) {
+    assertCurrent?.();
     keys.add(normalizeStoreSessionKey(row.session_key));
   }
   return keys;

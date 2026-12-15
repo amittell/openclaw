@@ -24,6 +24,7 @@ import type { MODEL_MEMORY_FAILURE_NOTICE } from "./failover/assistant-request-f
 import { isLikelyContextOverflowError } from "./failover/classify.js";
 import { AUTH_PROFILE_COOLDOWN_ERROR_CODE } from "./failover/error.js";
 import {
+  AgentHarnessToolPolicyError,
   MissingAgentHarnessError,
   isAgentHarnessPreflightError,
   resolveAgentHarnessPreflightOwner,
@@ -79,8 +80,13 @@ export function isFallbackSummaryError(err: unknown): err is FallbackSummaryErro
   );
 }
 
-export type ModelFallbackRunOptions = {
+export type ModelFallbackProbeOptions = {
   allowTransientCooldownProbe?: boolean;
+  /** Release this reservation only when execution stopped before provider dispatch. */
+  releaseUnstartedProbe?: () => void;
+};
+
+export type ModelFallbackRunOptions = ModelFallbackProbeOptions & {
   isFinalFallbackAttempt?: boolean;
   configuredFallbackProfileId?: string;
   modelRoutingProvenance: ModelFallbackAttemptProvenance;
@@ -250,7 +256,10 @@ export async function runFallbackAttempt<T>(
 > {
   // Only the initial attempt may own a result after caller cancellation.
   if (params.attempt > 1) {
-    params.abortSignal?.throwIfAborted();
+    if (params.abortSignal?.aborted) {
+      params.options?.releaseUnstartedProbe?.();
+      params.abortSignal.throwIfAborted();
+    }
     // Give the next candidate its own budget without replacing parent cancellation.
     renewAgentRunDeadline(params.attribution?.runId);
   }
@@ -378,7 +387,7 @@ function resolveResultClassificationError(
 }
 
 export function resolveNextFallbackCandidateIndex(params: {
-  candidates: ModelCandidate[];
+  candidates: readonly ModelCandidate[];
   currentIndex: number;
   excludedProviders: ReadonlySet<string>;
 }): number {
@@ -402,6 +411,10 @@ export function resolveHarnessPreflightFallbackIndex(params: {
     "cfg" | "agentId" | "sessionKey" | "resolveAgentHarnessRuntimeOverride"
   >;
 }): number | undefined {
+  if (params.error instanceof AgentHarnessToolPolicyError) {
+    const next = resolveNextFallbackCandidateIndex(params);
+    return next < params.candidates.length ? next : undefined;
+  }
   const failedHarnessId = resolveAgentHarnessPreflightOwner(params.error);
   if (!failedHarnessId) {
     // Pre-scope callers established that their preflight is global to the

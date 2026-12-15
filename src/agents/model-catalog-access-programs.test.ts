@@ -172,7 +172,7 @@ it.each(["openclaw", "codex"])(
   },
 );
 
-it("keeps Standard as the default unless a higher Access program is configured", () => {
+it("keeps Standard as default and never escalates to Daybreak Red", () => {
   const project = (
     cyber: (typeof observation)["cyber"] | readonly ["daybreak_red"] | readonly [],
     config: Parameters<typeof projectModelCatalogAccessPrograms>[0]["config"] = {},
@@ -201,6 +201,11 @@ it("keeps Standard as the default unless a higher Access program is configured",
       agents: { defaults: { params: { accessPrograms: { cyber: "daybreak_red" } } } },
     }),
   ).toBe("daybreak_red");
+  expect(
+    project(["standard", "daybreak_blue"], {
+      agents: { defaults: { params: { accessPrograms: { cyber: "daybreak_red" } } } },
+    }),
+  ).toBe("daybreak_blue");
 });
 
 it.each([

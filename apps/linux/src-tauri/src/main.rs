@@ -28,6 +28,8 @@ mod keep_awake;
 mod keep_awake_platform;
 #[cfg(test)]
 mod keep_awake_tests;
+#[cfg(target_os = "linux")]
+mod microphone_linux;
 mod native_browser;
 mod native_browser_bridge;
 mod native_browser_platform;
@@ -2122,8 +2124,10 @@ impl DesktopState {
                     state.update_tray(&snapshot);
                     if snapshot.reachable {
                         if let Ok(ready) = gateway::dashboard(&cli, snapshot) {
-                            app.state::<gateway_ws::GatewayClient>()
-                                .configure(&app, ready.gateway_ws.clone());
+                            let client = app.state::<gateway_ws::GatewayClient>();
+                            if !client.resume_if_configured(&ready.gateway_ws) {
+                                client.configure(&app, ready.gateway_ws);
+                            }
                             if preserve_dashboard {
                                 state.update_tray(&ready.snapshot);
                                 break;

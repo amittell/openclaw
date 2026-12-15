@@ -24,6 +24,17 @@ session's owner or another participant cannot replace it. A revoked or unavailab
 source fails recovery rather than falling back to another person. Older markers
 without a captured source record a visible refusal and require a new message.
 
+If the Gateway stops while an agent is processing a subagent result, the agent
+can continue from the result already saved in its chat history.
+
+During startup, the Gateway logs an outcome for each recovery candidate under
+`restart-resume`. The summary counts resumed, skipped, and parked sessions after
+the Gateway processes their restart markers and attempts to restore retained
+queued inputs. A resumed outcome means the continuation input was accepted. A
+parked outcome identifies a surviving yield wake. Skipped outcomes distinguish
+a completed run, a superseded marker, and an interrupted run outside the legacy
+recovery rules.
+
 If the session store read fails during startup recovery, the Gateway retries
 with a short backoff. If it still cannot read the store, it logs the failure
 and keeps the saved resume markers for the next restart.
@@ -102,15 +113,17 @@ source adoption therefore uses root-session recovery, not queued-input replay.
 Recovery rechecks current authority; if admission fails, it records a visible
 failure in the conversation instead of silently dropping the turn.
 
-Unmarked crash recovery has no requester source captured by graceful shutdown.
-A running sub-agent uses the requester source its run record saved at spawn. Without
-an exact recorded source, recovery records a visible refusal. It does not
-reconstruct authority from the session owner or queued-input provenance.
-After saving the refusal in the conversation, the Gateway settles any matching
-unfinished run and clears its recovery marker. Later startups leave the saved
-notice in place. If writing the refusal fails, the Gateway keeps the marker and
-tries again at the next startup. A marker that names a successfully completed
-run is cleared without starting a turn or adding a notice.
+When you start Import from Memory in the dashboard, the Gateway records your
+sign-in and the Memory sources you selected. After a crash, it checks your
+current access before continuing the import in the same chat.
+A running sub-agent uses the requester its run record saved at spawn. Other
+unmarked root runs have no saved requester. If the original sign-in is missing
+or access has ended, the conversation shows a refusal.
+After saving the refusal in the conversation, the Gateway ends any remaining run
+and clears its recovery marker. Later startups leave the saved notice in place.
+If writing the refusal fails, the Gateway keeps the marker and tries again at the
+next startup. A marker that names a successfully completed run is cleared without
+starting a turn or adding a notice.
 
 The restart-loop breaker (three unclean boots within five minutes) is the crash
 resume budget. While it is tripped, interrupted roots receive a chat notice and
@@ -295,9 +308,10 @@ consumes each eligible persisted run identity once; retrying a retained interval
 cannot resume that same run again.
 
 Startup opens external input after recovery discovery installs each session's
-admission wait. Recovery admission continues in the background: a fresh turn for
-a recovering session waits until its resume input and retained FIFO inputs own
-their ordinary queue slots. Other sessions in the same agent can proceed.
+admission wait. A fresh turn for a recovering session moves that session ahead
+of background recovery. It waits until its resume input and retained FIFO inputs
+own their ordinary queue slots. Sessions without retained inputs can proceed
+while recovery runs.
 Incoming session events wait before reserving their FIFO position, so they cannot
 block the recovery input that must precede them. A shutdown marker still resumes
 the interrupted work when shutdown left the session marked as killed, even when

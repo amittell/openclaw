@@ -92,7 +92,7 @@ export async function runEmbeddedFallbackCandidate(
     provider: params.provider,
     runId: params.runId,
     promptCacheKey: turn.opts?.promptCacheKey,
-    allowTransientCooldownProbe: params.allowTransientCooldownProbe,
+    cooldownProbe: params,
     model: params.model,
     agentRuntime: params.candidateAgentRuntime,
   });
@@ -180,6 +180,7 @@ export async function runEmbeddedFallbackCandidate(
           normalizeOptionalString(turn.sessionCtx.GroupSubject),
         groupSpace: normalizeOptionalString(turn.sessionCtx.GroupSpace),
         ...buildFallbackCandidateTurnParams(params),
+        ...turn.resumedCollector,
         contextWindow: turn.getActiveSessionEntry()?.contextWindow,
         sessionPromptDelivery: turn.getActiveSessionEntry()?.delivery,
         provider: params.provider,

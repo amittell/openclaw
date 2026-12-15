@@ -36,11 +36,6 @@ const UTILITY_MODEL_ID = "qa-native-hook-utility";
 const UTILITY_MODEL = `mock-openai/${UTILITY_MODEL_ID}`;
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
-function resolvePinnedCodexLauncher(): string {
-  const require = createRequire(path.join(REPO_ROOT, "extensions/codex/package.json"));
-  return require.resolve("@openai/codex/bin/codex.js");
-}
-
 type Tool = {
   type?: string;
   name?: string;
@@ -190,7 +185,8 @@ describe.skipIf(process.platform !== "linux")(
         const cwd = tempDirs.make("openclaw-codex-sandbox-probe-");
         const codexHome = path.join(cwd, "codex-home");
         await fs.mkdir(codexHome);
-        const launcher = resolvePinnedCodexLauncher();
+        const require = createRequire(path.join(REPO_ROOT, "extensions/codex/package.json"));
+        const launcher = require.resolve("@openai/codex/bin/codex.js");
         // Exercise Codex's workspace-write sandbox, including Bubblewrap's loopback setup.
         const result = spawnSync(
           process.execPath,
@@ -245,7 +241,6 @@ describe.skipIf(process.platform !== "linux")(
           await fs.readFile(path.join(REPO_ROOT, "extensions/codex/package.json"), "utf8"),
         ) as { dependencies: { "@openai/codex": string } };
         const expectedCodexVersion = `codex-cli ${codexManifest.dependencies["@openai/codex"]}`;
-        const codexLauncher = resolvePinnedCodexLauncher();
         const root = tempDirs.make("openclaw-native-hook-pressure-");
         const pluginDir = path.join(root, "plugin");
         await fs.mkdir(pluginDir);
@@ -448,8 +443,7 @@ export default {
                 ...plugins.entries,
                 codex: {
                   enabled: true,
-                  // Use the frozen workspace install exercised by the sandbox probe, not host Codex.
-                  config: { appServer: { command: codexLauncher, sandbox: "workspace-write" } },
+                  config: { appServer: { sandbox: "workspace-write" } },
                 },
                 [PLUGIN_ID]: { enabled: true },
               };

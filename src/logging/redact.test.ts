@@ -521,6 +521,7 @@ describe("redactSensitiveText", () => {
       JSON.stringify({
         Authorization: "opaque-credential-1234567890abcdef",
         "Proxy-Authorization": "opaque-credential-1234567890abcdef",
+        "X-OpenClaw-Gateway-Authorization": "opaque-credential-1234567890abcdef",
       }),
     );
     expect(redactSensitiveText(opaque)).toBe(
@@ -528,6 +529,7 @@ describe("redactSensitiveText", () => {
         JSON.stringify({
           Authorization: "opaque…cdef",
           "Proxy-Authorization": "opaque…cdef",
+          "X-OpenClaw-Gateway-Authorization": "opaque…cdef",
         }),
       ),
     );

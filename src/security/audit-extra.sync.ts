@@ -24,6 +24,7 @@ import {
 } from "../gateway/node-command-policy.js";
 import { listEffectiveGroupRouteBindings } from "../routing/resolve-route.js";
 import { levenshteinDistance } from "../shared/levenshtein-distance.js";
+import { isAuditGatewayRemotelyExposed } from "./audit-gateway-bind.js";
 import { listConfiguredOpenInboundPolicyPaths } from "./audit-open-inbound.js";
 import type { SecurityAuditFinding } from "./audit.types.js";
 import { GATEWAY_CONTROL_PLANE_TOOLS } from "./dangerous-tools.js";
@@ -47,15 +48,6 @@ function isProbablySyncedPath(p: string): boolean {
     s.includes("googledrive") ||
     s.includes("onedrive")
   );
-}
-
-function isGatewayRemotelyExposed(cfg: OpenClawConfig): boolean {
-  const bind = typeof cfg.gateway?.bind === "string" ? cfg.gateway.bind : "loopback";
-  if (bind !== "loopback") {
-    return true;
-  }
-  const tailscaleMode = cfg.gateway?.tailscale?.mode ?? "off";
-  return tailscaleMode === "serve" || tailscaleMode === "funnel";
 }
 
 function findHooksTokenGatewayAuthReuse(params: {
@@ -198,7 +190,11 @@ export function listPotentialMultiUserSignals(
   cfg: OpenClawConfig,
   openInboundPolicies = listConfiguredOpenInboundPolicyPaths(cfg),
 ): string[] {
-  const out = new Set(openInboundPolicies.map((policy) => `${policy}="open"`));
+  const out = new Set(
+    openInboundPolicies.map(({ path, resolved }) =>
+      resolved ? `${path} admits any group sender` : `${path}="open"`,
+    ),
+  );
   const channels = cfg.channels as Record<string, unknown> | undefined;
   if (!channels || typeof channels !== "object") {
     return [];
@@ -418,7 +414,7 @@ export function collectHooksHardeningFindings(
         .map((prefix) => prefix.trim())
         .filter((prefix) => prefix.length > 0)
     : [];
-  const remoteExposure = isGatewayRemotelyExposed(cfg);
+  const remoteExposure = isAuditGatewayRemotelyExposed(cfg.gateway);
 
   if (!defaultSessionKey) {
     findings.push({
@@ -524,7 +520,7 @@ export function collectGatewayHttpNoAuthFindings(
     adminHttpRpcEnabled ? "/api/v1/admin/rpc" : null,
   ].filter((entry): entry is string => Boolean(entry));
 
-  const remoteExposure = isGatewayRemotelyExposed(cfg);
+  const remoteExposure = isAuditGatewayRemotelyExposed(cfg.gateway);
   findings.push({
     checkId: "gateway.http.no_auth",
     severity: remoteExposure ? "critical" : "warn",
@@ -804,7 +800,7 @@ export function collectNodeDangerousAllowCommandFindings(
 
   findings.push({
     checkId: "gateway.nodes.allow_commands_dangerous",
-    severity: isGatewayRemotelyExposed(cfg) ? "critical" : "warn",
+    severity: isAuditGatewayRemotelyExposed(cfg.gateway) ? "critical" : "warn",
     title: "Dangerous node commands explicitly enabled",
     detail:
       `gateway.nodes.commands.allow includes: ${dangerousAllowed.join(", ")}. ` +
@@ -862,6 +858,11 @@ export function collectExposureMatrixFindings(
     return findings;
   }
 
+  const hasResolvedAccess = openInboundPolicies.some(({ resolved }) => resolved);
+  const openAccessDetail =
+    (hasResolvedAccess ? "Found open inbound access at:\n" : 'Found inbound policy="open" at:\n') +
+    openInboundPolicies.map(({ path }) => `- ${path}`).join("\n") +
+    "\n";
   const elevatedEnabled = cfg.tools?.elevated?.enabled !== false;
   if (elevatedEnabled) {
     findings.push({
@@ -869,10 +870,11 @@ export function collectExposureMatrixFindings(
       severity: "critical",
       title: "Open group/DM policy with elevated tools enabled",
       detail:
-        `Found inbound policy="open" at:\n${openInboundPolicies.map((p) => `- ${p}`).join("\n")}\n` +
+        openAccessDetail +
         "With tools.elevated enabled, a prompt injection in those conversations can become a high-impact incident.",
-      remediation:
-        'Set each listed group/DM policy to "allowlist" and keep elevated allowlists extremely tight.',
+      remediation: hasResolvedAccess
+        ? "Restrict inbound senders on the listed channels and keep elevated allowlists extremely tight."
+        : 'Set each listed group/DM policy to "allowlist" and keep elevated allowlists extremely tight.',
     });
   }
 
@@ -884,7 +886,7 @@ export function collectExposureMatrixFindings(
       severity: hasRuntimeRisk ? "critical" : "warn",
       title: "Open group/DM policy with runtime/filesystem tools exposed",
       detail:
-        `Found inbound policy="open" at:\n${openInboundPolicies.map((p) => `- ${p}`).join("\n")}\n` +
+        openAccessDetail +
         `Risky tool exposure contexts:\n${riskyContexts.map((line) => `- ${line}`).join("\n")}\n` +
         "Prompt injection in open conversations can trigger command/file actions in these contexts.",
       remediation:
@@ -898,7 +900,7 @@ export function collectExposureMatrixFindings(
       severity: "critical",
       title: "Open group/DM policy with control-plane tools exposed",
       detail:
-        `Found inbound policy="open" at:\n${openInboundPolicies.map((p) => `- ${p}`).join("\n")}\n` +
+        openAccessDetail +
         `Control-plane tool exposure contexts:\n${controlPlaneContexts.map((line) => `- ${line}`).join("\n")}\n` +
         "Prompt injection in open conversations can trigger OpenClaw updates, plugin changes, or scheduled automation.",
       remediation: `For open groups or DMs, deny control-plane tools (${GATEWAY_CONTROL_PLANE_TOOLS.map((tool) => `\`${tool}\``).join(", ")}) and prefer tools.profile="messaging". Tighten dmPolicy/groupPolicy to pairing or allowlist when possible.`,

@@ -42,12 +42,12 @@ export async function normalizeBrowserScreenshot(
   contentType?: "image/jpeg";
   sourceDimensions: { width: number; height: number } | null;
 }> {
+  const { buildImageResizeSideGrid, getImageMetadata, IMAGE_REDUCE_QUALITY_STEPS, resizeToJpeg } =
+    await import("openclaw/plugin-sdk/media-runtime");
+
   const maxSide = Math.max(1, Math.round(opts?.maxSide ?? DEFAULT_BROWSER_SCREENSHOT_MAX_SIDE));
   const maxBytes = DEFAULT_BROWSER_SCREENSHOT_MAX_BYTES;
 
-  // CDP helpers are also reachable during CLI registration; load image processing on capture.
-  const { buildImageResizeSideGrid, getImageMetadata, IMAGE_REDUCE_QUALITY_STEPS, resizeToJpeg } =
-    await import("openclaw/plugin-sdk/media-runtime");
   const meta = await getImageMetadata(buffer);
   const width = meta?.width ?? 0;
   const height = meta?.height ?? 0;

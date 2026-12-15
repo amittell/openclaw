@@ -20,7 +20,6 @@ import type { UpdateRunRecord } from "../../infra/update-run-record.js";
 import { captureFullEnv, deleteTestEnvValue, setTestEnvValue } from "../../test-utils/env.js";
 import { createTestGatewayScheduler } from "../../test-utils/gateway-scheduler-clock.js";
 import { createTempHomeEnv, type TempHomeEnv } from "../../test-utils/temp-home.js";
-import { gatewayRequest } from "../request-frame.test-support.js";
 import type { GatewayRequestHandlerOptions } from "./types.js";
 import { routedUpdateHandlers } from "./update-run.js";
 
@@ -59,7 +58,7 @@ async function invokeUpdateRun(
     routedUpdateHandlers["update.run"],
     "update.run handler",
   )({
-    req: gatewayRequest("update-run", "update.run", params),
+    req: { type: "req", id: "test", method: "update.run" },
     params,
     ...authority,
     respond,

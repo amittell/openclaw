@@ -13,7 +13,7 @@ import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
 } from "../../config/runtime-snapshot.js";
-import { applySessionEntryOperation } from "../../config/sessions/session-accessor.sqlite-entry.js";
+import { replaceSessionEntrySync } from "../../config/sessions/session-accessor.sqlite-entry.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { NodeWorkerSupervisorNodeProof } from "../node-registry-private.js";
 import { findCanonicalStoreMatch } from "../session-utils-store-selection.js";
@@ -33,7 +33,7 @@ const dispatchTestMocks = vi.hoisted(() => ({
   resolveTarget: vi.fn(),
 }));
 
-const sessionTargets = new WeakMap<GatewaySessionStoreTargetWithStore, Promise<string>>();
+const sessionTargets = new WeakMap<GatewaySessionStoreTargetWithStore, string>();
 const tempDirs = useAutoCleanupTempDirTracker((cleanup) => {
   afterEach(async () => {
     for (const dir of tempDirs.dirs) {
@@ -101,27 +101,18 @@ vi.mock("../session-utils.js", async (importOriginal) => {
       if (!params.onSelected || target.capturedReadSource) {
         return target;
       }
-      let prepared = sessionTargets.get(target);
-      if (!prepared) {
-        prepared = (async () => {
-          const storePath = path.join(tempDirs.make("openclaw-dispatch-session-"), "sessions.json");
-          for (const [sessionKey, entry] of Object.entries(target.store)) {
-            // Synthetic setup rows must not start reclamation while the real
-            // dispatch worker admits the seeded store for reading.
-            await applySessionEntryOperation(
-              { agentId: target.agentId, storePath, sessionKey },
-              { kind: "fields", patch: entry },
-              { fallbackEntry: entry, replaceEntry: true, skipMaintenance: true },
-            );
-          }
-          return storePath;
-        })();
-        sessionTargets.set(target, prepared);
+      let storePath = sessionTargets.get(target);
+      if (!storePath) {
+        storePath = path.join(tempDirs.make("openclaw-dispatch-session-"), "sessions.json");
+        for (const [sessionKey, entry] of Object.entries(target.store)) {
+          replaceSessionEntrySync({ agentId: target.agentId, storePath, sessionKey }, entry);
+        }
+        sessionTargets.set(target, storePath);
       }
       // Workspace admission retains the real worker's publication and physical source.
       return actual.resolveGatewaySessionStoreTargetInWorker({
         ...params,
-        cfg: { ...params.cfg, session: { ...params.cfg.session, store: await prepared } },
+        cfg: { ...params.cfg, session: { ...params.cfg.session, store: storePath } },
       });
     },
   };

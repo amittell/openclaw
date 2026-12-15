@@ -452,6 +452,14 @@ fn canonical_request(
                 .as_deref()
                 .ok_or("Enter the SSH host running your Gateway.")?,
         )?;
+        let (user, host) = target
+            .split_once('@')
+            .map_or((None, target.as_str()), |(user, host)| (Some(user), host));
+        let target = if host.contains(':') {
+            user.map_or_else(|| format!("[{host}]"), |user| format!("{user}@[{host}]"))
+        } else {
+            target
+        };
         let target = match port {
             Some(port) => format!("{target}:{port}"),
             None => target,
@@ -862,6 +870,20 @@ mod tests {
                 "operator@studio.example",
                 Some(2200),
             ),
+            ("operator@2001:db8::beef", "operator@2001:db8::beef", None),
+            ("operator@[2001:db8::beef]", "operator@2001:db8::beef", None),
+            (
+                "operator@[2001:db8::beef]:22",
+                "operator@2001:db8::beef",
+                Some(22),
+            ),
+            (
+                "operator@[2001:db8::beef]:2222",
+                "operator@2001:db8::beef",
+                Some(2222),
+            ),
+            ("::1", "::1", None),
+            ("2001:db8::22", "2001:db8::22", None),
         ] {
             let vault = MemoryCredential::default();
             let mut ssh = request("ws://127.0.0.1:49801", None);

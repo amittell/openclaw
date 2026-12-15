@@ -48,7 +48,6 @@ defineDiscordVoiceTests((h) => {
 
   async function createBatchFixture() {
     const discordConfig = h.makeVoiceConfig({}, { groupPolicy: "open", allowFrom: ["333"] });
-    // Exercise live admission and mocked speech, not installed media providers.
     let cfg: OpenClawConfig = {
       plugins: { enabled: false },
       channels: { discord: discordConfig },
@@ -98,14 +97,14 @@ defineDiscordVoiceTests((h) => {
     async (phase, transition, result, shouldFallback) => {
       const fixture = await createBatchFixture();
       const voiceIngress = await import("./ingress.js");
+      const started = createDeferred<void>();
       const resume = createDeferred<void>();
-      const entered = createDeferred<void>();
       const answer = createDeferred<{ payloads: Array<{ text: string }> }>();
       const controlEffect = vi.fn();
       const fallback = vi.spyOn(voiceIngress, "runDiscordVoiceAgentTurn");
       if (phase === "control") {
         h.controlRealtimeVoiceAgentRunMock.mockImplementationOnce(async (params) => {
-          entered.resolve();
+          started.resolve();
           await resume.promise;
           if (result === "error") {
             throw new Error("Control runtime unavailable");
@@ -132,7 +131,7 @@ defineDiscordVoiceTests((h) => {
         h.agentCommandMock.mockResolvedValue({ payloads: [{ text: "Fallback answer" }] });
       } else {
         h.agentCommandMock.mockImplementationOnce(() => {
-          entered.resolve();
+          started.resolve();
           return answer.promise;
         });
       }
@@ -142,17 +141,7 @@ defineDiscordVoiceTests((h) => {
         (error: unknown) => ({ error }),
       );
       try {
-        const pending =
-          phase === "control" ? h.controlRealtimeVoiceAgentRunMock : h.agentCommandMock;
-        await Promise.race([
-          entered.promise,
-          processing.then((outcome) => {
-            throw new Error("Voice processing completed before entering the fixture", {
-              cause: outcome,
-            });
-          }),
-        ]);
-        expect(pending).toHaveBeenCalledOnce();
+        await expect(Promise.race([started.promise, processing])).resolves.toBeUndefined();
         if (transition === "stop") {
           await fixture.manager.leave({ guildId: "g1" });
         }
@@ -163,6 +152,9 @@ defineDiscordVoiceTests((h) => {
         answer.resolve({ payloads: [{ text: "Completed shared work" }] });
         expect(await processing).toEqual({ ok: true });
         await fixture.entry.playbackQueue;
+        expect(
+          phase === "control" ? h.controlRealtimeVoiceAgentRunMock : h.agentCommandMock,
+        ).toHaveBeenCalledOnce();
         if (phase === "control") {
           expect({
             control: controlEffect.mock.calls.length,
@@ -178,7 +170,6 @@ defineDiscordVoiceTests((h) => {
             playback: transition === "none" && result !== "abort" ? 1 : 0,
           });
         } else {
-          expect(h.agentCommandMock).toHaveBeenCalledOnce();
           expect(h.textToSpeechStreamMock).toHaveBeenCalledTimes(transition === "none" ? 1 : 0);
           expect(fixture.player.play).toHaveBeenCalledTimes(transition === "none" ? 1 : 0);
         }

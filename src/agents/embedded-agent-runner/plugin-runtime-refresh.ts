@@ -40,6 +40,13 @@ export type EmbeddedPluginRuntimeRefresh = ReturnType<
   typeof createEmbeddedAgentPluginRuntimeRefresh
 >;
 
+type AttemptNormalizationInput = Parameters<typeof normalizeEmbeddedRunAttempt>[0];
+type ContinuationInput = Pick<
+  AttemptNormalizationInput,
+  "runInput" | "sessionPromptState" | "usageAccumulator" | "provider" | "modelId"
+> &
+  Partial<Pick<AttemptNormalizationInput, "dispatchedAttempt">>;
+
 // A reload from outside the run is not a change the model asked for, so it is not asked to verify one.
 function continuationPrompt(source: PluginRuntimeRefreshSource | undefined): string {
   return source === "reload"
@@ -67,7 +74,7 @@ export function createEmbeddedAgentPluginRuntimeRefresh(
   };
 
   function buildContinuation(
-    input: Parameters<typeof normalizeEmbeddedRunAttempt>[0],
+    input: ContinuationInput,
     assertActive: () => void,
     isTurnTainted: () => boolean,
     options: {
@@ -76,14 +83,18 @@ export function createEmbeddedAgentPluginRuntimeRefresh(
     },
   ): EmbeddedAgentRunResult {
     assertActive();
-    const attempt = normalizeEmbeddedRunAttemptResult(input.dispatchedAttempt.rawAttempt);
-    // Refresh ends before terminal preparation; keep settled successes with the logical run.
-    for (const name of resolveSuccessfulToolNames(attempt)) {
-      successfulToolNames.add(name);
+    const attempt =
+      input.dispatchedAttempt &&
+      normalizeEmbeddedRunAttemptResult(input.dispatchedAttempt.rawAttempt);
+    if (attempt) {
+      // Refresh ends before terminal preparation; keep settled successes with the logical run.
+      for (const name of resolveSuccessfulToolNames(attempt)) {
+        successfulToolNames.add(name);
+      }
+      delivered = copyAttemptDeliveryState(attempt);
+      messageSendMayHaveLanded ||= attempt.messageSendMayHaveLanded === true;
+      pendingToolMedia.capture(attempt);
     }
-    delivered = copyAttemptDeliveryState(attempt);
-    messageSendMayHaveLanded ||= attempt.messageSendMayHaveLanded === true;
-    pendingToolMedia.capture(attempt);
     const { runInput, sessionPromptState: session, usageAccumulator: usage } = input;
     const params = runInput.runParams;
     continuation = {
@@ -105,7 +116,7 @@ export function createEmbeddedAgentPluginRuntimeRefresh(
             pluginRuntimeRefreshMessages: [
               ...(params.pluginRuntimeRefreshMessages ?? []),
               ...(session.continuation?.messages ?? []),
-              ...(attempt.pluginRuntimeRefreshMessages ?? []),
+              ...(attempt?.pluginRuntimeRefreshMessages ?? []),
             ],
             suppressNextUserMessagePersistence: true,
             prompt: options.prompt,
@@ -151,7 +162,7 @@ export function createEmbeddedAgentPluginRuntimeRefresh(
 
   /** Hands an attempt whose prepared model runtime was superseded to a freshly acquired generation. */
   function continueAfterSupersededRuntime(
-    input: Parameters<typeof normalizeEmbeddedRunAttempt>[0],
+    input: ContinuationInput,
     assertActive: () => void,
     isTurnTainted: () => boolean,
     options: {

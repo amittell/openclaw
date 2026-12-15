@@ -36,9 +36,9 @@ export function resolveConfiguredOpenAIImageBaseUrl(
 ) {
   const provider = cfg?.models?.providers?.openai;
   const entry = resolveConfiguredOpenAIImageModel(cfg, model);
-  return (
-    entry?.baseUrl?.trim() || normalizeOptionalString(provider?.baseUrl) || OPENAI_API_BASE_URL
-  );
+  const baseUrl =
+    entry?.baseUrl?.trim() || normalizeOptionalString(provider?.baseUrl) || OPENAI_API_BASE_URL;
+  return isOpenAIApiBaseUrl(baseUrl) ? OPENAI_API_BASE_URL : baseUrl;
 }
 
 type OpenAIEndpointKind = "unresolved" | "platform" | "chatgpt" | "custom" | "invalid";

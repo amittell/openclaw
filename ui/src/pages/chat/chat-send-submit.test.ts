@@ -1,9 +1,11 @@
 // @vitest-environment node
+import { GatewayProtocolRequestTimeoutError } from "@openclaw/gateway-client/browser";
 import { expectDefined } from "@openclaw/normalization-core/expect";
 import { describe, expect, it, vi } from "vitest";
 import { createDeferred } from "../../../../test/helpers/promise.js";
 import { GatewayRequestError } from "../../api/gateway-connect-errors.ts";
 import type { ChatAttachment } from "../../lib/chat/chat-types.ts";
+import { normalizeStoredQueueItem } from "../../lib/chat/outbox-store-codec.ts";
 import { listStoredChatOutboxes } from "../../lib/chat/outbox-store-projection.ts";
 import { captureChatOutboxAdmission } from "../../lib/chat/outbox-store.ts";
 import * as toast from "../../lib/toast.ts";
@@ -148,6 +150,69 @@ describe("attachment frame admission", () => {
 
 describe("structured Goal admission", () => {
   const intent = { kind: "session-goal-start", version: 1, issuedAtMs: 1_788_000_000_000 } as const;
+
+  it.each([undefined, { id: " goal-a ", updatedAt: -1.5 }])(
+    "durably restores an attachment-backed Goal intent with precondition %j",
+    async (expectedCompletedGoal) => {
+      const captured = { ...intent, ...(expectedCompletedGoal ? { expectedCompletedGoal } : {}) };
+      const send = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new GatewayProtocolRequestTimeoutError({
+            method: "chat.send",
+            timeoutMs: 30_000,
+            requestSent: true,
+          }),
+        )
+        .mockResolvedValue({ status: "started" });
+      const attachment = createStagedAttachment("guarded-goal-file");
+      const source = makeChatHost({
+        chatMessage: "Keep this guarded objective",
+        chatAttachments: [attachment],
+        currentSessionId: "incarnation-a",
+        requestHandlers: { "chat.send": send },
+      });
+      await handleSendChat(source, undefined, { intent: captured });
+      expect(send).toHaveBeenCalledTimes(1);
+      const stored = expectDefined(listStoredChatOutboxes(source)[0]?.queue[0], "durable Goal row");
+      expect(stored).toMatchObject({ intent: captured, sendState: "waiting-reconnect" });
+      expect(stored?.attachmentPayload).toBeDefined();
+      reloadChatDocumentStorage([attachment]);
+      const restored = makeChatHost({ client: source.client, currentSessionId: "incarnation-a" });
+      await resumeStoredChatOutboxes(restored);
+      await retryQueuedChatMessage(restored, stored.id);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1]?.[0]).toMatchObject({
+        intent: captured,
+        message: "Keep this guarded objective",
+        idempotencyKey: send.mock.calls[0]?.[0].idempotencyKey,
+        attachments: [expect.objectContaining({ fileName: "brief.pdf" })],
+      });
+      expect(listStoredChatOutboxes(restored)).toEqual([]);
+    },
+  );
+
+  it.each([
+    { unexpected: true },
+    { expectedCompletedGoal: null },
+    { expectedCompletedGoal: [] },
+    { expectedCompletedGoal: { id: "g" } },
+    { expectedCompletedGoal: { updatedAt: 1 } },
+    { expectedCompletedGoal: { id: "", updatedAt: 1 } },
+    { expectedCompletedGoal: { id: 1, updatedAt: 1 } },
+    { expectedCompletedGoal: { id: "g", updatedAt: "1" } },
+    { expectedCompletedGoal: { id: "g", updatedAt: Infinity } },
+    { expectedCompletedGoal: { id: "g", updatedAt: 1, status: "complete" } },
+  ])("rejects malformed stored Goal metadata %j without dropping its intent", (metadata) => {
+    expect(
+      normalizeStoredQueueItem({
+        id: "bad",
+        text: "Guarded objective",
+        createdAt: 1,
+        intent: { ...intent, ...metadata },
+      }),
+    ).toBeNull();
+  });
 
   it("keeps an idle Goal behind an older queued message", async () => {
     const host = makeChatHost({
@@ -456,10 +521,10 @@ describe("Home work context admission", () => {
     "stop",
     "",
   ])("captures ambient context only for ordinary input (%j)", async (mode) => {
-    const ordinary = ["queued", "included", "excluded"].includes(mode);
+    const ordinary = ["queued", "included", "excluded", "stop"].includes(mode);
     const context = { page: "chat", title: "Original work", sessionKey: "agent:main:parser" };
     const getWorkContext = vi.fn(() => (mode === "excluded" ? undefined : context));
-    const message = ordinary ? "Explain this task" : mode;
+    const message = ordinary && mode !== "stop" ? "Explain this task" : mode;
     const host = makeChatHost({
       connected: mode !== "queued",
       chatMessage: message,
@@ -478,7 +543,7 @@ describe("Home work context admission", () => {
     } else if (ordinary) {
       expect(findChatSendPayload(host).message).toBe(message);
       expect(findChatSendPayload(host).workContext).toEqual(
-        mode === "included" ? context : undefined,
+        mode === "included" || mode === "stop" ? context : undefined,
       );
       expect(host.chatLocalInputHistoryBySession[host.sessionKey]?.[0]?.text).toBe(message);
     } else {
@@ -491,7 +556,7 @@ describe("Home work context admission", () => {
 });
 
 describe("handleSendChat immediate local commands", () => {
-  it("sends a widget-prompt stop alias as marked text instead of aborting the run", async () => {
+  it("sends widget-prompt text as marked text instead of aborting the run", async () => {
     const host = makeChatHost({
       connected: true,
       chatMessage: "stop",
@@ -499,8 +564,6 @@ describe("handleSendChat immediate local commands", () => {
       requestHandlers: { "chat.send": { status: "started" } },
     });
     await handleSendChat(host, "stop", { widgetPrompt: true });
-    // The widget's conversational text reaches chat.send with its provenance
-    // marker; no local alias interception may turn it into an abort.
     const payload = findChatSendPayload(host);
     expect(payload.message).toBe("stop");
     expect(payload.widgetPrompt).toBe(true);
@@ -512,20 +575,16 @@ describe("handleSendChat immediate local commands", () => {
     expect(host.chatQueue).toEqual([]);
   });
 
-  it("still aborts an operator-typed stop alias immediately", async () => {
+  it("sends typed stop as ordinary input during an active run", async () => {
     const host = makeChatHost({
       connected: true,
       chatMessage: "stop",
       chatRunId: "active-source-run",
-      requestHandlers: { "chat.abort": { status: "ok" } },
+      requestHandlers: { "chat.send": { status: "started" } },
     });
-    await handleSendChat(host, "stop");
-    expect(
-      host.request.mock.calls.some(
-        ([method]) => method === "chat.abort" || method === "sessions.abort",
-      ),
-    ).toBe(true);
-    expect(host.request.mock.calls.some(([method]) => method === "chat.send")).toBe(false);
+    await handleSendChat(host);
+    expect(findChatSendPayload(host).message).toBe("stop");
+    expect(host.request.mock.calls.some(([method]) => method.endsWith(".abort"))).toBe(false);
   });
   it.each(["completed", "failed"] as const)(
     "runs /fork immediately and retains staged files when %s",
@@ -638,7 +697,7 @@ describe("handleSendChat immediate local commands", () => {
       expect(exportCurrentChat).not.toHaveBeenCalled();
       expect(host.request).not.toHaveBeenCalled();
       expect(host.chatError).toBe(
-        "The web app exports Markdown through your browser. Run /export without a file path.",
+        "The Control UI downloads Markdown through your browser. Run /export without a file path.",
       );
       expect(host.chatMessage).toBe(draft);
       expect(host.chatAttachments).toEqual([attachment]);

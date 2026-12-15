@@ -337,6 +337,7 @@ beforeEach(() => {
         plugin: {
           id: "telegram",
           meta: { aliases: [] },
+          capabilities: { chatTypes: ["direct", "group", "channel", "thread"] },
           messaging: { resolveSessionConversation: resolveTelegramSessionConversation },
         },
       },

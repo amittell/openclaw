@@ -834,6 +834,7 @@ export type ChannelMessageActionAdapter = {
   supportsAction?: (params: { action: ChannelMessageActionName }) => boolean;
   resolveExecutionMode?: (params: {
     action: ChannelMessageActionName;
+    /** Current action arguments; send arguments are normalized before final dispatch. */
     args?: Readonly<Record<string, unknown>>;
   }) => "local" | "gateway";
   resolveCliActionRequest?: (params: {

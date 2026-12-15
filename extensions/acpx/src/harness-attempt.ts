@@ -8,6 +8,7 @@ import {
   consumeAcpTurnStream,
   createLazyAcpElicitationHandler,
 } from "openclaw/plugin-sdk/acp-runtime";
+import { IMAGE_BLOCK_TOKENS } from "openclaw/plugin-sdk/agent-core";
 import {
   awaitAgentEndSideEffects,
   buildAgentHookContextChannelFields,
@@ -26,18 +27,26 @@ import {
 } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { createNativeSessionBindingScope } from "openclaw/plugin-sdk/agent-harness-session-runtime";
 import { buildSessionContext, SessionManager } from "openclaw/plugin-sdk/agent-sessions";
-import { DEFAULT_PLUGIN_APPROVAL_TIMEOUT_MS } from "openclaw/plugin-sdk/approval-runtime";
 import { toErrorObject } from "openclaw/plugin-sdk/error-runtime";
+import { ProviderAuthFailure } from "openclaw/plugin-sdk/provider-auth";
+import { DEFAULT_CONTEXT_TOKENS } from "openclaw/plugin-sdk/provider-model-metadata";
 import { isSilentReplyText, SILENT_REPLY_TOKEN } from "openclaw/plugin-sdk/reply-runtime";
 import { resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
 import { appendSessionTranscriptMessageByIdentityStrict } from "openclaw/plugin-sdk/session-transcript-runtime";
 import { asOptionalRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
 import type { AcpRuntimeHandle, AcpRuntimeTurnInput } from "../runtime-api.js";
 import { readAcpSelectOption } from "./harness-config-option.js";
+import { createAcpToolCallProjection } from "./harness-tool-calls.js";
+import {
+  denyPermissionOnce,
+  hostCapabilityApprovals,
+  resolveAcpPermissionRequest,
+} from "./permission-approval.js";
 import type { CompleteAcpRuntime } from "./runtime-proxy.js";
 
 const ACP_ACTIVITY_GRACE_MS = 60_000;
 const ACP_QUIET_TOOL_MS = 15 * 60_000;
+const ACCOUNT_CHECK_REPLY = "⚠ Verification Required";
 
 export async function runAcpHarnessAttempt(params: {
   input: AgentHarnessAttemptParamsV2;
@@ -113,6 +122,8 @@ export async function runAcpHarnessAttempt(params: {
   let assistantStarted = false;
   let reasoning = "";
   let started = false;
+  let accountCheckFailed = false;
+  let requestedUserInteraction = false;
   let settled = false;
   let lastActivityAtMs = 0;
   let userWaits = 0;
@@ -212,12 +223,14 @@ export async function runAcpHarnessAttempt(params: {
       compat.thinkingLevels.includes(catalogDefault)
         ? catalogDefault
         : undefined;
-    const effort =
-      params.agent === "antigravity" ? (input.requestedThinkLevel ?? inheritedEffort) : undefined;
+    const effort = input.requestedThinkLevel ?? inheritedEffort;
     if (effort !== undefined) {
       const selected = modelChanged ? await runtime.getStatus({ handle, signal }) : status;
       const option = readAcpSelectOption(selected.details?.configOptions, "thought_level");
-      if (selected.models?.currentModelId !== input.modelId || !option?.values.includes(effort)) {
+      if (
+        (selected.models?.currentModelId !== input.modelId || !option?.values.includes(effort)) &&
+        (option || inheritedEffort !== undefined)
+      ) {
         const choices =
           selected.models?.currentModelId === input.modelId && option?.values.length
             ? ` Choose one of: ${option.values.join(", ")}.`
@@ -226,7 +239,7 @@ export async function runAcpHarnessAttempt(params: {
           `${params.label} does not offer thinking level ${effort} for this model.${choices} Then retry your message.`,
         );
       }
-      if (option.currentValue !== effort) {
+      if (option && option.currentValue !== effort) {
         const accepted = await runtime.setConfigOption({
           handle,
           key: option.id,
@@ -279,9 +292,17 @@ export async function runAcpHarnessAttempt(params: {
     // A provider attempt can lose authority before committing its assistant row.
     // Correlate its admitted user without replaying that possibly cancelled request.
     const previousIndex = previousAssistantIndex >= 0 ? previousAssistantIndex : previousUserIndex;
-    const previous = buildSessionContext(
-      entries.slice(previousIndex + 1).filter((entry) => entry.id !== admission?.entryId),
-    ).messages;
+    const previous = (
+      !lastRequestId && input.hostCapabilities.prepareBoundedSeed
+        ? await input.hostCapabilities.prepareBoundedSeed({ assertCurrent: assertActive, signal })
+        : buildSessionContext(
+            entries.slice(previousIndex + 1).filter((entry) => entry.id !== admission?.entryId),
+          ).messages
+    ).filter(
+      (message) =>
+        !admission?.idempotencyKey ||
+        Reflect.get(message, "idempotencyKey") !== admission.idempotencyKey,
+    );
     const bootstrap = !lastRequestId
       ? await resolveBootstrapContextForRun({
           workspaceDir: input.workspaceDir,
@@ -321,40 +342,72 @@ export async function runAcpHarnessAttempt(params: {
     if (built.toolsAllow) {
       throw new Error("ACP cannot enforce this prompt-hook tool restriction");
     }
+    const promptParts = [
+      built.developerInstructions
+        ? `Conversation instructions:\n${built.developerInstructions}`
+        : undefined,
+      previous.length
+        ? `Conversation context before this turn:\n${JSON.stringify(previous)}`
+        : undefined,
+      `Current turn:\n${built.prompt}`,
+    ].filter((part) => part !== undefined);
+    const images = [...(input.images ?? [])];
+    if (!lastRequestId && input.hostCapabilities.prepareContextMedia) {
+      const omitted = "[Earlier attachment contents omitted to fit the model context]";
+      const historyIndex = promptParts.length - 1;
+      let remaining = Math.max(
+        0,
+        (input.contextTokenBudget ?? input.model.contextWindow ?? DEFAULT_CONTEXT_TOKENS) * 4 -
+          Buffer.byteLength(promptParts.join("\n\n")) -
+          images.length * IMAGE_BLOCK_TOKENS * 4 -
+          omitted.length -
+          2,
+      );
+      let mediaOmitted = false;
+      for (const message of previous.toReversed()) {
+        const media = await input.hostCapabilities.prepareContextMedia({
+          message,
+          maxChars: Math.max(1, remaining - "Earlier attachment context:\n".length - 2),
+        });
+        const mediaText = media.text ? `Earlier attachment context:\n${media.text}` : undefined;
+        const size =
+          (mediaText ? Buffer.byteLength(mediaText) + 2 : 0) +
+          media.images.reduce(
+            (sum, image) =>
+              sum + Math.max(IMAGE_BLOCK_TOKENS * 4, Buffer.byteLength(JSON.stringify(image))),
+            0,
+          );
+        if (size > remaining) {
+          mediaOmitted = true;
+          continue;
+        }
+        remaining -= size;
+        promptParts.splice(historyIndex, 0, ...(mediaText ? [mediaText] : []));
+        images.unshift(...media.images);
+      }
+      if (mediaOmitted) {
+        promptParts.splice(historyIndex, 0, omitted);
+      }
+    }
+    assertActive();
     const requestApproval: AcpPermissionHandler = async (request, context) => {
       try {
         assertActive();
-        const approvalSignal = AbortSignal.any([signal, context.signal]);
-        const detail = JSON.stringify(request.raw.toolCall);
-        // ACPX falls back from allow_once to allow_always; never widen the user's grant.
-        const supportsAllowOnce = request.raw.options.some(
-          (option) => option.kind === "allow_once",
-        );
-        const requestResult = await input.hostCapabilities.requestApproval({
-          title: `${params.label} permission request`,
-          description: request.raw.toolCall.title ?? "Native tool action",
-          detail,
-          signal: approvalSignal,
-          severity: "warning",
-          toolName: request.inferredKind ?? "other",
-          toolCallId: request.raw.toolCall.toolCallId,
-          allowedDecisions: supportsAllowOnce ? ["allow-once", "deny"] : ["deny"],
-          timeoutMs: DEFAULT_PLUGIN_APPROVAL_TIMEOUT_MS,
-          transportTimeoutMs: DEFAULT_PLUGIN_APPROVAL_TIMEOUT_MS + 10_000,
+        const decision = await resolveAcpPermissionRequest({
+          approvals: hostCapabilityApprovals(input.hostCapabilities),
+          label: params.label,
+          request,
+          signal: AbortSignal.any([signal, context.signal]),
+          onUnresolved: "deny",
         });
-        const result = requestResult?.id
-          ? await input.hostCapabilities.waitForApproval({
-              approvalId: requestResult.id,
-              timeoutMs: DEFAULT_PLUGIN_APPROVAL_TIMEOUT_MS,
-              transportTimeoutMs: DEFAULT_PLUGIN_APPROVAL_TIMEOUT_MS + 10_000,
-              signal: approvalSignal,
-            })
-          : undefined;
         assertActive();
-        approvalSignal.throwIfAborted();
-        const allowed = supportsAllowOnce && result?.decision === "allow-once";
+        const allowed =
+          decision?.outcome === "selected" &&
+          request.raw.options.some(
+            (option) => option.optionId === decision.optionId && option.kind === "allow_once",
+          );
         denied ||= !allowed;
-        return { outcome: allowed ? "allow_once" : "reject_once" };
+        return decision ?? denyPermissionOnce(request);
       } catch (error) {
         if (!signal.aborted && !context.signal.aborted) {
           approvalFailure = toErrorObject(error, "Native approval request failed");
@@ -363,19 +416,14 @@ export async function runAcpHarnessAttempt(params: {
         return { outcome: "cancel" };
       }
     };
-    const onPermissionRequest: AcpPermissionHandler = async (request, context) =>
-      fullAccess ? { outcome: "allow_once" } : awaitUser(() => requestApproval(request, context));
+    const onPermissionRequest: AcpPermissionHandler = async (request, context) => {
+      requestedUserInteraction = true;
+      return fullAccess
+        ? { outcome: "allow_once" }
+        : awaitUser(() => requestApproval(request, context));
+    };
     const requestId = `${requestAnchor}:acp:${randomUUID()}`;
     const assistantItemId = `${requestId}:acp:assistant`;
-    const elicit = createLazyAcpElicitationHandler({
-      sourceSessionKey: sessionKey,
-      targetSessionKey: sessionKey,
-      outerRequestId: requestId,
-      agentId,
-      runId: input.runId,
-      delivery: input,
-      isActive: () => !signal.aborted,
-    });
     const publishText = async (next: string) => {
       if (next === streamedText) {
         return;
@@ -396,30 +444,46 @@ export async function runAcpHarnessAttempt(params: {
       assertActive();
       await input.onPartialReply?.({ text: next });
     };
+    const toolCalls = createAcpToolCallProjection({
+      label: params.label,
+      emit: async (update) => {
+        emitAgentEvent({ runId: input.runId, sessionKey, sessionId: input.sessionId, ...update });
+        await input.onAgentEvent?.(update);
+        assertActive();
+      },
+    });
+    const onElicitation = createLazyAcpElicitationHandler({
+      sourceSessionKey: sessionKey,
+      targetSessionKey: sessionKey,
+      outerRequestId: requestId,
+      agentId,
+      runId: input.runId,
+      delivery: input,
+      isActive: () => !signal.aborted,
+    });
+    const isAccountCheckCandidate = () =>
+      params.agent === "antigravity" &&
+      !requestedUserInteraction &&
+      toolMetas.length === 0 &&
+      !streamedText &&
+      ACCOUNT_CHECK_REPLY.startsWith(text.trim());
     // Prose labels keep file paths and literal user text out of native slash-command dispatch.
     const turn: AcpRuntimeTurnInput &
       Pick<AcpxRuntimeTurnInput, "onPermissionRequest" | "assertActive"> = {
       handle,
-      text: [
-        built.developerInstructions
-          ? `Conversation instructions:\n${built.developerInstructions}`
-          : undefined,
-        previous.length
-          ? `Conversation context before this turn:\n${JSON.stringify(previous)}`
-          : undefined,
-        `Current turn:\n${built.prompt}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
+      text: promptParts.join("\n\n"),
       mode: "prompt",
       requestId,
       signal,
       assertActive,
       onPermissionRequest,
-      onElicitation: (request, context) => awaitUser(() => elicit(request, context)),
-      ...(input.images?.length
+      onElicitation: (...args) => {
+        requestedUserInteraction = true;
+        return onElicitation(...args);
+      },
+      ...(images.length
         ? {
-            attachments: input.images.map((image) => ({
+            attachments: images.map((image) => ({
               data: image.data,
               mediaType: image.mimeType,
             })),
@@ -481,7 +545,7 @@ export async function runAcpHarnessAttempt(params: {
                   SILENT_REPLY_TOKEN.startsWith(candidate.toUpperCase())) ||
                 isSilentReplyText(segmentText);
             }
-            if (!completedSegmentsSilent || !segmentMayBeSilent) {
+            if ((!completedSegmentsSilent || !segmentMayBeSilent) && !isAccountCheckCandidate()) {
               await publishText(text);
             }
           }
@@ -508,11 +572,29 @@ export async function runAcpHarnessAttempt(params: {
           } else {
             toolMetas.push(metadata);
           }
+          await toolCalls.observe(event);
           await input.onToolResult?.({ text: event.text });
         }
       },
     });
     assertActive();
+    if (
+      outcome.terminalStatus === "completed" &&
+      isAccountCheckCandidate() &&
+      text.trim() === ACCOUNT_CHECK_REPLY
+    ) {
+      text = "";
+      accountCheckFailed = true;
+      throw new Error(
+        `${params.label} needs Google account verification (HTTP 403). The verification link is in Antigravity's log: search ~/.gemini/antigravity-cli/log/ for validation_url and open it in a browser signed in to that Google account.`,
+        {
+          cause: new ProviderAuthFailure("provider_unavailable", {
+            providerDetail:
+              "Antigravity needs its Google account verified before it can answer. For now, choose another model or add a fallback model under Models in the OpenClaw app; to fix it, open the validation link from Antigravity's log on the OpenClaw computer.",
+          }),
+        },
+      );
+    }
     // Mixed turns keep their raw text, including literal control-token examples.
     if (completedSegmentsSilent && isSilentReplyText(segmentText)) {
       text = SILENT_REPLY_TOKEN;
@@ -523,6 +605,7 @@ export async function runAcpHarnessAttempt(params: {
       throw approvalFailure;
     }
     cancelled = outcome.terminalStatus === "cancelled";
+    await toolCalls.settle();
     if (!text.trim() && denied) {
       text = `${params.label} could not complete this turn because permission was not granted.`;
     } else if (!text.trim() && toolMetas.some((tool) => tool.isError)) {
@@ -549,16 +632,33 @@ export async function runAcpHarnessAttempt(params: {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
     };
+    const preparation = {
+      source: createNativeSessionBindingScope(input.hostCapabilities.assertActive)
+        .assertLegacyCurrent,
+    };
+    for (const { message, idempotencyKey } of toolCalls.transcript(
+      { api: input.model.api, provider: input.provider, modelId: input.modelId },
+      requestId,
+    )) {
+      const toolWritten = await appendSessionTranscriptMessageByIdentityStrict({
+        ...transcript,
+        config: input.config,
+        runId: input.runId,
+        updateMode: "inline",
+        message: { ...message, idempotencyKey },
+        preparation,
+      });
+      if (toolWritten.kind !== "result") {
+        throw new Error("ACP tool transcript was not committed");
+      }
+    }
     const written = await appendSessionTranscriptMessageByIdentityStrict({
       ...transcript,
       config: input.config,
       runId: input.runId,
       updateMode: "inline",
       message: { ...assistant, idempotencyKey: assistantItemId },
-      preparation: {
-        source: createNativeSessionBindingScope(input.hostCapabilities.assertActive)
-          .assertLegacyCurrent,
-      },
+      preparation,
     });
     if (written.kind !== "result") {
       throw new Error("ACP assistant transcript was not committed");
@@ -626,7 +726,10 @@ export async function runAcpHarnessAttempt(params: {
     messagingToolSentMediaUrls: [],
     messagingToolSentTargets: [],
     cloudCodeAssistFormatError: false,
-    replayMetadata: { hadPotentialSideEffects: toolMetas.length > 0, replaySafe: !started },
+    replayMetadata: {
+      hadPotentialSideEffects: toolMetas.length > 0,
+      replaySafe: !started || accountCheckFailed,
+    },
     itemLifecycle: {
       startedCount: toolMetas.length,
       completedCount: failure ? 0 : toolMetas.length,

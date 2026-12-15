@@ -177,6 +177,7 @@ async function writeCodexFixtureConfig(options: {
   modelId: string;
   port: number;
   contextWindow: number;
+  toolMode: "direct" | "deferred";
 }): Promise<void> {
   const catalogPath = path.join(options.root, "models.json");
   await fs.writeFile(
@@ -194,6 +195,9 @@ async function writeCodexFixtureConfig(options: {
           support_verbosity: false,
           truncation_policy: { mode: "bytes", limit: 10000 },
           experimental_supported_tools: [],
+          ...(options.toolMode === "direct"
+            ? { supports_search_tool: false, tool_mode: "direct" }
+            : {}),
           context_window: options.contextWindow,
           model_messages: {
             instructions_template: "You are a test assistant.",
@@ -233,7 +237,11 @@ function developerMessageText(request: JsonObject | undefined): string {
   return JSON.stringify(input.filter((item) => isJsonObject(item) && item.role === "developer"));
 }
 
-async function createNativeFixture(modelId: string, contextWindow = 200_000) {
+async function createNativeFixture(
+  modelId: string,
+  contextWindow = 200_000,
+  toolMode: "direct" | "deferred" = "direct",
+) {
   const root = await fs.realpath(tempDir);
   const native = await createCodexNativeTestState(root);
   for (const [name, value] of Object.entries(native.env)) {
@@ -249,6 +257,7 @@ async function createNativeFixture(modelId: string, contextWindow = 200_000) {
       modelId,
       port: fixture.port,
       contextWindow,
+      toolMode,
     });
   } catch (error) {
     await fixture.close();
@@ -278,46 +287,57 @@ async function createNativeFixture(modelId: string, contextWindow = 200_000) {
 }
 
 describe("native Codex skill delivery", () => {
-  it.each([
-    {
-      label: "neither question tool",
-      restricted: true,
-      askUser: false,
-      defaultQuestions: false,
-      nativeTool: false,
-    },
-    {
-      label: "callable Ask User",
-      restricted: false,
-      askUser: true,
-      defaultQuestions: false,
-      nativeTool: false,
-    },
-    {
-      label: "registered but Default-ineligible native questions",
-      restricted: false,
-      askUser: false,
-      defaultQuestions: false,
-      nativeTool: true,
-    },
-    {
-      label: "Default-eligible native questions",
-      restricted: false,
-      askUser: true,
-      defaultQuestions: true,
-      nativeTool: true,
-    },
-  ])(
-    "delivers skills and capability-aware collaboration for $label",
-    async ({ restricted, askUser, defaultQuestions, nativeTool }) => {
-      const { native, fixture, attemptOptions, createParams } =
-        await createNativeFixture("skill-carrier-model");
+  it.each(
+    [
+      {
+        label: "neither question tool",
+        restricted: true,
+        askUser: false,
+        defaultQuestions: false,
+        nativeTool: false,
+      },
+      {
+        label: "callable Ask User",
+        restricted: false,
+        askUser: true,
+        defaultQuestions: false,
+        nativeTool: false,
+      },
+      {
+        label: "registered but Default-ineligible native questions",
+        restricted: false,
+        askUser: false,
+        defaultQuestions: false,
+        nativeTool: true,
+      },
+      {
+        label: "Default-eligible native questions",
+        restricted: false,
+        askUser: true,
+        defaultQuestions: true,
+        nativeTool: true,
+      },
+    ].flatMap((row) => {
+      const direct = { ...row, toolMode: "direct" as const };
+      return row.restricted ? [direct] : [direct, { ...row, toolMode: "deferred" as const }];
+    }),
+  )(
+    "delivers skills and capability-aware collaboration for $label ($toolMode)",
+    async ({ restricted, askUser, defaultQuestions, nativeTool, toolMode }) => {
+      const { native, fixture, attemptOptions, createParams } = await createNativeFixture(
+        "skill-carrier-model",
+        undefined,
+        toolMode,
+      );
+      const probeDeferredTools = toolMode === "deferred";
       let client: Awaited<ReturnType<typeof createIsolatedCodexAppServerClient>> | undefined;
       try {
         const params = createParams("session.jsonl");
         params.disableTools = restricted;
         if (!restricted) {
           setCodexTestModelSupportsTools(params, true);
+        }
+        if (probeDeferredTools) {
           // Codex defers native questions to the JavaScript exec catalog.
           fixture.output.push({
             type: "custom_tool_call",
@@ -353,7 +373,7 @@ describe("native Codex skill delivery", () => {
           },
         });
         expect(result.terminal).toEqual({ kind: "ok" });
-        expect(fixture.requests).toHaveLength(restricted ? 1 : 2);
+        expect(fixture.requests).toHaveLength(probeDeferredTools ? 2 : 1);
         const input = fixture.requests[0]?.input;
         expect(Array.isArray(input)).toBe(true);
         const developerMessages = Array.isArray(input)
@@ -363,11 +383,21 @@ describe("native Codex skill delivery", () => {
         expect(developerText).not.toContain("Synthetic model-owned Default policy.");
         expect(developerText).not.toContain("# Collaboration Mode: Default");
         expect(developerText.includes("request_user_input")).toBe(defaultQuestions);
-        if (!nativeTool) {
-          const tools = JSON.stringify(fixture.requests[0]?.tools);
-          expect(tools).not.toContain('"name":"request_user_input"');
+        const tools = fixture.requests[0]?.tools;
+        const nativeQuestionNamespace = Array.isArray(tools)
+          ? tools.find(
+              (tool) =>
+                isJsonObject(tool) && tool.type === "namespace" && tool.name === "message_user",
+            )
+          : undefined;
+        if (nativeTool && !probeDeferredTools) {
+          expect(nativeQuestionNamespace).toMatchObject({
+            tools: [{ type: "function", name: "request_user_input" }],
+          });
+        } else {
+          expect(nativeQuestionNamespace).toBeUndefined();
         }
-        if (!restricted) {
+        if (probeDeferredTools) {
           const followUp = fixture.requests[1]?.input;
           assert(Array.isArray(followUp));
           const resultItem = followUp.find(

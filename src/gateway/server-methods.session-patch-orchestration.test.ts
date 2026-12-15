@@ -8,7 +8,6 @@ import { chatRef } from "../sessions/chat-ref.js";
 import { captureSelfSnooze } from "../sessions/session-self-snooze.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import { withOpenClawTestState } from "../test-utils/openclaw-test-state.js";
-import { gatewayHandlerRequest } from "./request-frame.test-support.js";
 import { sessionMutationHandlers } from "./server-methods/sessions-mutations.js";
 import * as patchEffects from "./server-methods/sessions-patch-effects.js";
 import { bindDeferredSelfSnoozePatch } from "./server-methods/sessions-patch-self-snooze.js";
@@ -32,7 +31,8 @@ const unavailableError = {
 async function patchMany(params: unknown) {
   const respond = vi.fn();
   await sessionMutationHandlers["sessions.patchMany"]!({
-    ...gatewayHandlerRequest("sessions.patchMany", params),
+    req: { type: "req", id: "test", method: "sessions.patchMany" },
+    params,
     respond,
     context: patchContext(),
   } as never);
@@ -102,15 +102,14 @@ async function checkAliasConflict(batch: boolean, signal: AbortSignal, requestCa
         return validation;
       });
     const respond = vi.fn();
-    const method = batch ? "sessions.patchMany" : "sessions.patch";
-    const params = batch
-      ? {
-          targets: [{ key: siblings[0]! }, { key: requestedKey }, { key: siblings[1]! }],
-          patch: { unread: false },
-        }
-      : { key: conflictingAlias, color: "purple" };
-    const request = sessionMutationHandlers[method]!({
-      ...gatewayHandlerRequest(method, params),
+    const request = sessionMutationHandlers[batch ? "sessions.patchMany" : "sessions.patch"]!({
+      req: { type: "req", id: "test", method: batch ? "sessions.patchMany" : "sessions.patch" },
+      params: batch
+        ? {
+            targets: [{ key: siblings[0]! }, { key: requestedKey }, { key: siblings[1]! }],
+            patch: { unread: false },
+          }
+        : { key: conflictingAlias, color: "purple" },
       respond,
       context: patchContext({ getRuntimeConfig: () => cfg }),
     } as never);
@@ -218,9 +217,9 @@ describe("sessions.patchMany orchestration", () => {
         const params = { key, snoozedUntil: Date.now() + 60_000 };
         const settle = async (address: typeof chat) => {
           const respond = vi.fn();
-          const patch = bindDeferredSelfSnoozePatch({ ...params }, address);
           await sessionMutationHandlers["sessions.patch"]!({
-            ...gatewayHandlerRequest("sessions.patch", patch),
+            req: { type: "req", id: "test", method: "sessions.patch" },
+            params: bindDeferredSelfSnoozePatch({ ...params }, address),
             respond,
             context: patchContext(),
           } as never);
@@ -315,10 +314,8 @@ describe("sessions.patchMany orchestration", () => {
       });
       const respond = vi.fn();
       await sessionMutationHandlers["sessions.patchMany"]!({
-        ...gatewayHandlerRequest("sessions.patchMany", {
-          targets,
-          patch: archived ? { archived: true } : { label: "Shared label" },
-        }),
+        req: { type: "req", id: "test", method: "sessions.patchMany" },
+        params: { targets, patch: archived ? { archived: true } : { label: "Shared label" } },
         respond,
         context: patchContext(),
         ...(archived ? { client: { connect: { scopes: ["operator.write"] } } } : {}),

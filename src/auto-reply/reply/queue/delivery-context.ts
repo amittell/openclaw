@@ -104,6 +104,8 @@ export function resolveFollowupReplyDeliveryKey(run: InternalFollowupRun): strin
     run.originatingDeliveryTo ?? "",
     resolveFollowupReplyAnchor(run) ?? "",
     run.originatingReplyToMode ?? "",
+    run.originatingReplyThreading?.implicitCurrentMessage ?? "default",
+    normalizeMessageChannel(run.messageIdChannel ?? undefined) ?? "",
     normalizeChatType(run.originatingChatType) ?? "",
   ]);
 }
@@ -284,6 +286,10 @@ export function resolveFollowupReplyAnchor(run: FollowupRun): string | undefined
   return hasRoutedThread ? undefined : normalizeOptionalString(run.messageId);
 }
 
+export function queuedContextLabel(index: number) {
+  return `Queued #${index + 1} context:`;
+}
+
 function collectCurrentInboundContext(items: FollowupRun[]): FollowupRun["currentInboundContext"] {
   const contexts = items.flatMap((item, index) =>
     item.currentInboundContext ? [{ context: item.currentInboundContext, index }] : [],
@@ -296,7 +302,7 @@ function collectCurrentInboundContext(items: FollowupRun[]): FollowupRun["curren
   ) => {
     const blocks = contexts.flatMap(({ context, index }) => {
       const value = select(context);
-      return value ? [`Queued #${index + 1} context:\n${value}`] : [];
+      return value ? [`${queuedContextLabel(index)}\n${value}`] : [];
     });
     return blocks.length > 0 ? blocks.join("\n\n") : undefined;
   };
@@ -315,9 +321,21 @@ function collectCurrentInboundContext(items: FollowupRun[]): FollowupRun["curren
     text,
     ...(carrierText ? { carrierText } : {}),
     ...(resumableText ? { resumableText } : {}),
+    ...(contexts.some(({ context }) => context.participationAssessed)
+      ? {
+          participationAssessed: {
+            text: renderField((context) => context.participationAssessed?.text ?? context.text)!,
+            fragments: contexts.flatMap(({ context, index }) => [
+              { kind: "runtime-instruction" as const, text: queuedContextLabel(index) },
+              ...(context.participationAssessed?.fragments ??
+                context.fragments ?? [{ kind: "conversation-data" as const, text: context.text }]),
+            ]),
+          },
+        }
+      : {}),
     fragments: contexts.flatMap(({ context, index }) => {
       const fragments: RuntimeContextFragment[] = [
-        { kind: "runtime-instruction", text: `Queued #${index + 1} context:` },
+        { kind: "runtime-instruction", text: queuedContextLabel(index) },
       ];
       return fragments.concat(
         context.fragments ?? [{ kind: "conversation-data", text: context.text }],
@@ -360,13 +378,19 @@ function collectReplyDisposition(
       },
       {
         ownsCompletion: deliver?.ownsCompletion,
+        onYielded: deliver?.onYielded
+          ? (runId: string) =>
+              Promise.all(
+                [...terminalRecipients, deliver].map(async (source) => source.onYielded?.(runId)),
+              )
+          : undefined,
         createSourceRetry: deliver?.createSourceRetry,
       },
     ),
   };
 }
 
-export function collectRuntimeMetadata(items: FollowupRun[], abortSignal?: AbortSignal) {
+export function collectRuntimeMetadata(items: InternalFollowupRun[], abortSignal?: AbortSignal) {
   const currentTurnSource = items.find(
     (item) =>
       item.currentInboundEventKind === "room_event" ||
@@ -381,6 +405,10 @@ export function collectRuntimeMetadata(items: FollowupRun[], abortSignal?: Abort
       ? [item.runObservers.onAgentRunTerminalOutcome]
       : [],
   );
+  const groupParticipation =
+    items.length > 0 && items.every((item) => item.groupParticipation)
+      ? items.at(-1)?.groupParticipation
+      : undefined;
   const deliveryCorrelations = items.flatMap((item) => item.deliveryCorrelations ?? []);
   const callbackCustodies = items.flatMap((item) => {
     const custody = item[replyCallbackCustody];
@@ -394,6 +422,7 @@ export function collectRuntimeMetadata(items: FollowupRun[], abortSignal?: Abort
     ).values(),
   ];
   return {
+    groupParticipation,
     sourceTurnId: authoritySource?.sourceTurnId,
     createChannelCronAuthority: authoritySource?.createChannelCronAuthority,
     createPersonalCronEditor: authoritySource?.createPersonalCronEditor,

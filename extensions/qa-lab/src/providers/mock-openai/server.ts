@@ -39,6 +39,7 @@ import {
 import {
   type StreamEvent,
   type MockOpenAiRequestKind,
+  type FindMockToolPlan,
   type MockCompactionSummaryFaultMode,
   type QaMockProviderDispatchRequest,
   type QaMockProviderDispatchResult,
@@ -374,6 +375,7 @@ async function buildResponsesPayload(
     waitForTerminalRequesterSettled: (caseName: string, childSessionKey: string) => Promise<void>;
     requestKind: MockOpenAiRequestKind;
     compactionSummaryFaultMode: MockCompactionSummaryFaultMode;
+    findPlan: FindMockToolPlan;
   },
 ) {
   const model = typeof body.model === "string" ? body.model : "";
@@ -502,7 +504,12 @@ async function buildResponsesPayload(
     return pendingWait;
   }
   if (scenarioState.compactionRetryActive) {
-    if (isCanonicalCompactionRetryWriteResult(toolOutput)) {
+    if (
+      isCanonicalCompactionRetryWriteResult(
+        toolOutput,
+        readScenarioToolCompletion(toolDeclarationBody, input, allInputText, options.findPlan),
+      )
+    ) {
       scenarioState.compactionRetryActive = false;
       return buildAssistantEvents(QA_COMPACTION_RETRY_FINAL_MARKER);
     }
@@ -1891,7 +1898,11 @@ export async function startQaMockOpenAiServer(params?: QaMockOpenAiServerOptions
       scenarioState.compactionRetryActive =
         activeTask.prompt === undefined
           ? scenarioState.compactionRetryActive ||
-            (toolOutput !== "" && isCanonicalCompactionRetryWriteResult(toolOutput))
+            (toolOutput !== "" &&
+              isCanonicalCompactionRetryWriteResult(
+                toolOutput,
+                readScenarioToolCompletion(toolDeclarationBody, input, allInputText, findPlan),
+              ))
           : compactionRequested ||
             taskPrompt.includes(QA_COMPACTION_RETRY_DURABLE_MARKER) ||
             taskPrompt.includes(QA_COMPACTION_RETRY_BULKY_MARKER);
@@ -1981,6 +1992,7 @@ export async function startQaMockOpenAiServer(params?: QaMockOpenAiServerOptions
           waitForTerminalRequesterSettled: terminalRequesterSettleGate.waitUntilSettled,
           requestKind,
           compactionSummaryFaultMode,
+          findPlan,
         });
       }
     } finally {

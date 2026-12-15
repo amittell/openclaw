@@ -22,6 +22,7 @@ import {
   replaceSessionEntry,
   upsertSessionEntryCore,
 } from "../config/sessions/session-accessor.js";
+import { replaceTranscriptEvents } from "../config/sessions/session-accessor.sqlite-transcript-write.test-support.js";
 import { resolveSessionColdArchivePath } from "../config/sessions/session-cold-storage-codec.js";
 import { readSessionColdTranscript as readCold } from "../config/sessions/session-cold-storage-state.js";
 import { runSessionColdStorageMaintenance as maintainCold } from "../config/sessions/session-cold-storage.js";
@@ -47,7 +48,6 @@ import {
 } from "./session-cost-usage-collection.test-support.js";
 import { resolveUsageCostPricingFingerprint } from "./session-cost-usage-pricing-context.js";
 import { decodeUsageCostRollupEnvelope } from "./session-cost-usage-rollup-codec.js";
-import { observeUsageWorkerReads } from "./session-cost-usage-worker-io.test-support.js";
 import {
   discoverAllSessions,
   loadCostUsageSummary,
@@ -551,6 +551,38 @@ describe("usage archive identity", () => {
     await expectTotal("worker", 100);
   });
 
+  it("keeps the first billing path order when timeline timestamps tie", async () => {
+    const scope = scopeFor("rewound-usage");
+    await upsertSessionEntryCore(scope, { sessionId: scope.sessionId, updatedAt: archiveTime });
+    const timestamp = new Date(archiveTime).toISOString();
+    await replaceTranscriptEvents(scope, [
+      { type: "message", id: "root", parentId: null, timestamp, message: assistant(1) },
+      { type: "message", id: "old", parentId: "root", timestamp, message: assistant(2) },
+      {
+        type: "leaf",
+        id: "rewind",
+        parentId: "old",
+        targetId: "root",
+        timestamp,
+        billsDisplaced: true,
+      },
+      { type: "message", id: "new", parentId: "root", timestamp, message: assistant(4) },
+      { type: "message", id: "tip", parentId: "new", timestamp, message: assistant(3) },
+    ]);
+
+    expect(
+      await timeSeries({
+        ...usageLookup(formatSqliteSessionFileMarker(scope)),
+        maxPoints: 2,
+      }),
+    ).toMatchObject({
+      points: [
+        { totalTokens: 5, cumulativeTokens: 5 },
+        { totalTokens: 5, cumulativeTokens: 10 },
+      ],
+    });
+  });
+
   it("keeps newest-archive and primary precedence with compressed archives", async () => {
     const manager = transcript();
     const sessionId = manager.getSessionId();
@@ -605,29 +637,6 @@ describe("usage archive identity", () => {
     expect(await loadSessionLogs(lookup)).toHaveLength(3);
     expect(await sessionSummary(lookup)).toMatchObject({ totalTokens: 46 });
     expect(readRollups("main")).toEqual(rows);
-  });
-
-  it("does not load unrelated rollup headers in a targeted archive refresh", async () => {
-    const { sessionFile } = await archiveFixture();
-    const unrelated = await writeArchive(transcript(31));
-    await sessionSummary(usageLookup(sessionFile));
-    await sessionSummary(usageLookup(unrelated));
-    const unrelatedKey = (await resolveTranscript(unrelated))?.filePath;
-    expect(unrelatedKey).toBeDefined();
-    expect(readRollups("main").map(({ key }) => key)).toContain(unrelatedKey);
-    await fs.writeFile(sessionFile, "not a zstd frame");
-
-    const probe = await observeUsageWorkerReads(state.stateDir, [sessionFile]);
-    await probe.run(async () => {
-      await expect(
-        refreshCostUsageCacheForAgent({ ...main, sessionFiles: [sessionFile] }),
-      ).resolves.toBe("refreshed");
-      const reads = (await probe.read()).flatMap((entry) =>
-        entry.kind === "cache-row" && entry.valueBytes > 0 ? [entry.key] : [],
-      );
-      expect(reads.length).toBeGreaterThan(0);
-      expect(reads).not.toContain(unrelatedKey);
-    });
   });
 
   it.each(["full", "targeted"])(

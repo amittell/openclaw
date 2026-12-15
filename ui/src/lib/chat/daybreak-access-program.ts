@@ -1,3 +1,4 @@
+import { resolveCompatibleCyberAccessProgram } from "../../../../src/shared/model-access-program.ts";
 import type { CyberAccessProgram } from "../../api/types.ts";
 
 export function resolveDaybreakAccessProgram(
@@ -10,9 +11,7 @@ export function resolveDaybreakAccessProgram(
       ? selectedDaybreak
       : programs?.find((value) => value !== "standard");
   const locked = program !== undefined && programs?.includes("standard") === false;
-  const visible =
-    program !== undefined ||
-    (selectedDaybreak !== undefined && programs?.includes("standard") === true);
+  const visible = program !== undefined;
   const on = visible && (locked || selectedDaybreak !== undefined);
   const remap = on && program !== selected ? program : undefined;
   return {
@@ -25,27 +24,22 @@ export function resolveDaybreakAccessProgram(
   };
 }
 
-const CYBER_ACCESS_PROGRAM_DOWNGRADES: Record<CyberAccessProgram, readonly CyberAccessProgram[]> = {
-  standard: [],
-  daybreak_blue: ["standard"],
-  daybreak_red: ["daybreak_blue", "standard"],
-};
-
-/** Reconcile compatible or lower Access only. Higher Access requires an explicit selection. */
 export function resolveDaybreakModelSwitch(
   programs: readonly CyberAccessProgram[] | undefined,
   current: CyberAccessProgram | undefined,
   stored: CyberAccessProgram | undefined,
-): CyberAccessProgram | undefined {
+) {
   if (programs === undefined || current === undefined) {
     return undefined;
   }
+  const next = resolveCompatibleCyberAccessProgram(programs, current);
   const supported: readonly CyberAccessProgram[] = programs.length === 0 ? ["standard"] : programs;
-  const next = supported.includes(current)
-    ? current
-    : CYBER_ACCESS_PROGRAM_DOWNGRADES[current].find((program) => supported.includes(program));
-  if (next === stored || (current === "standard" && stored === undefined)) {
+  if (
+    next === undefined ||
+    !supported.includes(next) ||
+    (next === "standard" && current === "standard" && stored === undefined)
+  ) {
     return undefined;
   }
-  return next;
+  return next === stored ? undefined : next;
 }

@@ -123,7 +123,6 @@ export function createTelegramInboundMedia({
     | "bot"
     | "opts"
     | "runtime"
-    | "mediaMaxBytes"
     | "logger"
     | "resolveGroupActivation"
     | "resolveGroupRequireMention"
@@ -136,7 +135,6 @@ export function createTelegramInboundMedia({
     bot,
     opts,
     runtime,
-    mediaMaxBytes,
     logger,
     resolveGroupActivation,
     resolveGroupRequireMention,
@@ -414,7 +412,7 @@ export function createTelegramInboundMedia({
         try {
           media = await resolveMedia({
             ctx,
-            maxBytes: mediaMaxBytes,
+            maxBytes: mediaRuntime.resolveLimit().maxBytes,
             ...mediaRuntime,
             scope: buildTelegramMediaScope(entry.chatId, entry.threadSpec.id),
           });

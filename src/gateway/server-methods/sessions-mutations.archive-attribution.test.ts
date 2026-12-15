@@ -4,6 +4,7 @@ import type {
   SessionsPatchManyParams,
 } from "../../../packages/gateway-protocol/src/schema/sessions-patch.js";
 import { awaitGateBeforeSettlement, withinTest } from "../../../test/helpers/promise.js";
+import { subagentRuns } from "../../agents/subagents/registry/subagent-registry-memory.js";
 import { setRuntimeConfigSnapshot } from "../../config/runtime-snapshot.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
@@ -30,7 +31,6 @@ import {
 } from "../../state/openclaw-agent-db.js";
 import { runOpenClawAgentWriteAdmission } from "../../state/openclaw-agent-write-admission.js";
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
-import { gatewayHandlerRequest } from "../request-frame.test-support.js";
 import { withReadySessionRows } from "../session-row-prepared-read.js";
 import { createSessionRowProjection } from "../session-row-projection.js";
 import * as lifecycleDrain from "./sessions-lifecycle-drain.js";
@@ -97,7 +97,8 @@ async function invokePatchSession(
 ) {
   const responses: Parameters<RespondFn>[] = [];
   await sessionMutationHandlers[method]?.({
-    ...gatewayHandlerRequest(method, params),
+    req: { type: "req", id: "test", method },
+    params,
     client: requestClient,
     context: {
       getRuntimeConfig: () => ({}),
@@ -368,6 +369,54 @@ it("returns per-target batch outcomes without acquiring independently archived r
   });
   expect(readSession(keys[0]!)?.archivedAt).toBe(42);
   expect(readSession(keys[1]!)?.archivedAt).toEqual(expect.any(Number));
+});
+
+it("prepares an idle archive without traversing unrelated subagent history", async () => {
+  const key = "agent:main:idle-archive";
+  await seedSession(key);
+  const history = Array.from({ length: 64 }, (_, index) => ({
+    runId: `unrelated-history-${index}`,
+    requesterSessionKey: `agent:main:unrelated-owner-${index}`,
+    requesterAgentId: "main",
+    requesterDisplayKey: "Unrelated owner",
+    childSessionKey: `agent:main:subagent:unrelated-history-${index}`,
+    task: "Completed synthetic work",
+    cleanup: "keep" as const,
+    createdAt: 1,
+    execution: { status: "terminal" as const, startedAt: 1, endedAt: 2 },
+  }));
+  for (const run of history) {
+    subagentRuns.set(run.runId, run);
+  }
+  const prepare = lifecycleDrain.prepareSessionLifecycleDrain;
+  const drain = vi.spyOn(lifecycleDrain, "prepareSessionLifecycleDrain");
+  const values = subagentRuns.values.bind(subagentRuns);
+  let visited = 0;
+  drain.mockImplementationOnce(async (params) => {
+    const traversal = vi.spyOn(subagentRuns, "values").mockImplementation(function* () {
+      for (const entry of values()) {
+        visited++;
+        yield entry;
+      }
+      return undefined;
+    });
+    try {
+      return await prepare(params);
+    } finally {
+      traversal.mockRestore();
+    }
+  });
+  try {
+    await patchSession(key);
+    expect(readSession(key)?.archivedAt).toEqual(expect.any(Number));
+    expect(drain).toHaveBeenCalledTimes(1);
+    expect(visited).toBe(0);
+  } finally {
+    drain.mockRestore();
+    for (const run of history) {
+      subagentRuns.delete(run.runId);
+    }
+  }
 });
 
 it("archives only the selected conversation, preserving nested and promoted child work", async () => {

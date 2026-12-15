@@ -1,4 +1,5 @@
 import type { MessagingToolSend } from "../../agents/embedded-agent-messaging.types.js";
+import { getChannelPlugin } from "../../channels/plugins/index.js";
 import type { ReplyToMode } from "../../config/types.base.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import {
@@ -10,12 +11,11 @@ import {
 import type { OriginatingChannelType } from "../templating.js";
 import type { ReplyPayload, ReplyThreadingPolicy } from "../types.js";
 import { normalizeReplyPayload } from "./normalize-reply.js";
-import { resolveOriginMessageProvider } from "./origin-routing.js";
+import { resolveFollowupReplyOrigin, resolveOriginMessageProvider } from "./origin-routing.js";
 import {
   resolveFollowupReplyAnchor,
   resolveFollowupSourceMessageId,
 } from "./queue/delivery-context.js";
-import type { AdmittedFollowupTurn } from "./reply-agent-turn-preparation.js";
 import { applyReplyTagsToPayload } from "./reply-payloads-base.js";
 import { filterMessagingToolReplyPayload } from "./reply-payloads-dedupe.js";
 import {
@@ -23,6 +23,7 @@ import {
   createReplyToModeFilterForChannel,
   resolveReplyToMode,
 } from "./reply-threading.js";
+import type { AdmittedFollowupTurn } from "./reply-turn-admission.types.js";
 
 type FollowupDeliveryRoute = {
   cfg: OpenClawConfig;
@@ -62,15 +63,31 @@ export function resolveFollowupImplicitReply(
 }
 
 export function resolveFollowupPayloadContext(turn: AdmittedFollowupTurn) {
-  const currentMessageId = resolveFollowupSourceMessageId(turn.queued);
+  const origin = resolveFollowupReplyOrigin(turn.queued);
+  const channel = resolveOriginMessageProvider({
+    originatingChannel: turn.queued.originatingChannel,
+    provider: turn.queued.run.messageProvider,
+  });
+  const currentMessageId =
+    origin.currentMessageId ??
+    (channel && getChannelPlugin(channel)?.threading?.resolveReplyTransport
+      ? origin.transportCurrentMessageId
+      : undefined);
+  const anchorMessageId =
+    origin.currentMessageId ??
+    (turn.queued.messageIdChannel === undefined && !turn.queued.run.inputProvenance?.sourceChannel
+      ? resolveFollowupSourceMessageId(turn.queued)
+      : undefined);
   return {
     cfg: turn.config,
     currentMessageId,
     // Resolve standalone anchors before dedupe and first-mode consumption, not on every send.
     implicitReplyToId:
-      !turn.queued.originatingReplyToId && currentMessageId
-        ? resolveFollowupReplyAnchor(turn.queued)
-        : undefined,
+      turn.queued.prepareQueuedOriginReply && anchorMessageId
+        ? anchorMessageId
+        : !turn.queued.originatingReplyToId && anchorMessageId
+          ? resolveFollowupReplyAnchor(turn.queued)
+          : undefined,
     messageProvider: turn.queued.run.messageProvider,
     originatingAccountId: turn.queued.originatingAccountId ?? turn.queued.run.agentAccountId,
     originatingChannel: turn.queued.originatingChannel,
@@ -107,6 +124,14 @@ export function createFollowupPayloadPreparer(params: FollowupDeliveryRoute) {
       }
     : undefined;
   const applyReplyToMode = createReplyToModeFilterForChannel(replyToMode, replyToChannel);
+  const currentMessageId = params.currentMessageId;
+  const implicitReplyToId =
+    params.implicitReplyToId ??
+    (currentMessageId &&
+    replyMessageProvider &&
+    !getChannelPlugin(replyMessageProvider)?.threading?.resolveReplyTransport
+      ? currentMessageId
+      : undefined);
   return (payloads: ReplyPayload[], options: FollowupDeliveryOptions = {}): ReplyPayload[] => {
     const sanitizedPayloads = payloads.flatMap((payload) =>
       (payload.isReasoning === true && options.reasoningPayloadsEnabled !== true) ||
@@ -122,7 +147,7 @@ export function createFollowupPayloadPreparer(params: FollowupDeliveryRoute) {
         payload: incomingPayload,
         replyToMode,
         currentMessageId: params.currentMessageId,
-        implicitReplyToId: params.implicitReplyToId,
+        implicitReplyToId,
         replyThreading:
           params.originatingReplyThreading ??
           (replyToChannel === "slack" &&

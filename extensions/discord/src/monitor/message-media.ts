@@ -286,13 +286,23 @@ export async function resolveReferencedReplyMediaList(
   options?: DiscordMediaResolveOptions,
 ): Promise<DiscordMediaInfo[]> {
   const referencedReply = resolveDiscordReferencedReplyMessage(message);
-  return referencedReply
-    ? resolveMessageMedia(
-        referencedReply,
-        createDiscordMediaOperation(message, maxBytes, options),
-        "discord: failed to download referenced reply",
-      )
-    : [];
+  if (!referencedReply) {
+    return [];
+  }
+  const operation = createDiscordMediaOperation(message, maxBytes, options);
+  await resolveMessageMedia(
+    referencedReply,
+    operation,
+    "discord: failed to download referenced reply",
+  );
+  for (const snapshot of resolveDiscordMessageSnapshots(referencedReply)) {
+    await resolveMessageMedia(
+      snapshot.message ?? {},
+      operation,
+      "discord: failed to download referenced reply",
+    );
+  }
+  return operation.out;
 }
 
 async function fetchDiscordMedia(

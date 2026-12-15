@@ -573,9 +573,9 @@ async function requestAgentTextWithEvents(params: {
       | undefined;
     return {
       runId,
-      yielded: result?.meta?.yielded === true,
-      acceptedSessionSpawns: result?.acceptedSessionSpawns,
       text: extractPayloadText(payload.result),
+      yielded: acceptedYieldedTimeout || result?.meta?.yielded === true,
+      acceptedSessionSpawns: result?.acceptedSessionSpawns,
       events,
       capture,
       compactionCount: Math.max(0, result?.meta?.agentMeta?.compactionCount ?? 0),

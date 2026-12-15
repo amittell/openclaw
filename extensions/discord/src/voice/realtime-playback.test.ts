@@ -31,9 +31,13 @@ defineDiscordVoiceTests(
     expectUserMessageIncludes,
     expectUserMessageNotIncludes,
   }) => {
+    const ownerConfig = {
+      plugins: { enabled: false },
+      commands: { ownerAllowFrom: ["user:u-owner"] },
+    };
+
     it("uses agent-proxy realtime voice by default", async () => {
       agentCommandMock.mockResolvedValueOnce({ payloads: [{ text: "agent proxy answer" }] });
-      // Keep the mocked voice test from discovering installed media providers during join.
       const cfg = {
         auth: { order: { openai: ["openai:codex-cli"] } },
         plugins: { enabled: false },
@@ -84,7 +88,7 @@ defineDiscordVoiceTests(
       expect(player.play).toHaveBeenCalled();
       const stopCallsBeforeConsult = player.stop.mock.calls.length;
 
-      void bridgeParams?.onToolCall?.(
+      const consult = bridgeParams?.onToolCall?.(
         {
           itemId: "item-1",
           callId: "call-1",
@@ -94,17 +98,15 @@ defineDiscordVoiceTests(
         realtimeSessionMock,
       );
       expect(player.stop).toHaveBeenCalledTimes(stopCallsBeforeConsult);
-      await vi.waitFor(() =>
-        expect(realtimeSessionMock.submitToolResult).toHaveBeenCalledWith("call-1", {
-          text: "agent proxy answer",
-        }),
-      );
+      await consult;
+      expect(realtimeSessionMock.submitToolResult).toHaveBeenCalledExactlyOnceWith("call-1", {
+        text: "agent proxy answer",
+      });
 
       const commandArgs = lastAgentCommandArgs();
       expect(commandArgs.model).toBe("openai/gpt-5.5");
       expect(commandArgs.messageProvider).toBe("discord-voice");
       expect(commandArgs.toolsAllow).toBeUndefined();
-      expect(realtimeSessionMock.submitToolResult).toHaveBeenCalledTimes(1);
     });
 
     it("rejects provider control calls when agent delegation is disabled", async () => {
@@ -146,14 +148,11 @@ defineDiscordVoiceTests(
         suppress: false,
       });
       const { bridgeParams, entry } = await createJoinedAgentProxyFixture({
-        cfg: {
-          plugins: { enabled: false },
-          commands: { ownerAllowFrom: ["user:u-owner"] },
-        },
+        cfg: ownerConfig,
       });
       beginSpeakerTurn(entry, { realAdmission: true });
 
-      void bridgeParams?.onToolCall?.(
+      await bridgeParams.onToolCall?.(
         {
           itemId: "item-control",
           callId: "call-control",
@@ -163,15 +162,13 @@ defineDiscordVoiceTests(
         realtimeSessionMock,
       );
 
-      await vi.waitFor(() =>
-        expect(controlRealtimeVoiceAgentRunMock).toHaveBeenCalledWith({
-          assertCurrent: expect.any(Function),
-          getToolAuthorityOverlayAsync: expect.any(Function),
-          sessionKey: "discord:g1:c1",
-          text: "revísalo en WebUI",
-          mode: "steer",
-        }),
-      );
+      expect(controlRealtimeVoiceAgentRunMock).toHaveBeenCalledWith({
+        assertCurrent: expect.any(Function),
+        getToolAuthorityOverlayAsync: expect.any(Function),
+        sessionKey: "discord:g1:c1",
+        text: "revísalo en WebUI",
+        mode: "steer",
+      });
       expect(
         await controlRealtimeVoiceAgentRunMock.mock.calls[0]?.[0].getToolAuthorityOverlayAsync?.(),
       ).toMatchObject({
@@ -181,11 +178,9 @@ defineDiscordVoiceTests(
         senderIsOwner: true,
         traceAuthorized: false,
       });
-      await vi.waitFor(() =>
-        expect(realtimeSessionMock.submitToolResult).toHaveBeenCalledWith(
-          "call-control",
-          expect.objectContaining({ mode: "steer", queued: true }),
-        ),
+      expect(realtimeSessionMock.submitToolResult).toHaveBeenCalledWith(
+        "call-control",
+        expect.objectContaining({ mode: "steer", queued: true }),
       );
     });
 
@@ -216,11 +211,7 @@ defineDiscordVoiceTests(
       "revokes a pending provider control's effect after %s",
       async (transition) => {
         const { bridgeParams, entry, manager } = await createJoinedAgentProxyFixture({
-          // Keep the mocked join from discovering installed media providers.
-          cfg: {
-            plugins: { enabled: false },
-            commands: { ownerAllowFrom: ["user:u-owner"] },
-          },
+          cfg: ownerConfig,
         });
         const resume = createDeferred<void>();
         const effect = vi.fn();

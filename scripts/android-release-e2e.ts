@@ -236,7 +236,13 @@ export async function main(argv = process.argv.slice(2)) {
     bin: string,
     args: string[],
     timeoutMs = 60_000,
-    extra: { input?: string; cleanup?: boolean; binaryFile?: string; cwd?: string } = {},
+    extra: {
+      input?: string;
+      cleanup?: boolean;
+      binaryFile?: string;
+      cwd?: string;
+      env?: NodeJS.ProcessEnv;
+    } = {},
   ) {
     let stdout = "";
     let stderr = "";
@@ -249,7 +255,7 @@ export async function main(argv = process.argv.slice(2)) {
         bin,
         args,
         cwd: extra.cwd ?? repo,
-        env,
+        env: extra.env ?? env,
         timeoutMs,
         shell: false,
         signal: extra.cleanup ? undefined : abort.signal,
@@ -419,6 +425,15 @@ export async function main(argv = process.argv.slice(2)) {
         throw new Error("dirty-client-source");
       }
     }
+    const gradleLauncher = ["--import", "./scripts/tsx.mjs", "scripts/run-android-gradle.mts"];
+    const gradleOptions = {
+      cwd: clientRoot,
+      env: compatibility ? { ...env, GRADLE_USER_HOME: path.join(root, "gradle") } : env,
+    };
+    if (compatibility) {
+      phase("gradle-bootstrap");
+      await command(process.execPath, [...gradleLauncher, "--version"], 120_000, gradleOptions);
+    }
     phase("build");
     const fixturePaths = compatibility
       ? [
@@ -445,9 +460,7 @@ export async function main(argv = process.argv.slice(2)) {
       await command(
         process.execPath,
         [
-          "--import",
-          "./scripts/tsx.mjs",
-          "scripts/run-android-gradle.mts",
+          ...gradleLauncher,
           ":app:assemblePlayDebug",
           ":app:assemblePlayDebugAndroidTest",
           ":wear:assembleDebug",
@@ -456,7 +469,7 @@ export async function main(argv = process.argv.slice(2)) {
           "--max-workers=2",
         ],
         1_200_000,
-        { cwd: clientRoot },
+        gradleOptions,
       );
     } finally {
       await Promise.all(overlays.map(({ target, frozen }) => writeFile(target, frozen)));
@@ -1154,48 +1167,9 @@ export async function main(argv = process.argv.slice(2)) {
     for (const child of services) {
       child.stop.abort();
     }
-    const observeCleanup = async (
-      operation: "gateway-drain" | "candidate-disposal" | "fixture-services-drain",
-      settle: () => Promise<PromiseSettledResult<void | undefined>[]>,
-      active: boolean,
-    ) => {
-      if (!compatibility || !active) {
-        return settle();
-      }
-      const report = (details: object) => {
-        diagnostic("teardown", details);
-        process.stderr.write("[android-release-teardown] " + JSON.stringify(details) + "\n");
-      };
-      const started = performance.now();
-      report({ operation, event: "start" });
-      const results = await settle();
-      const failures = results.flatMap((entry) =>
-        entry.status === "rejected" ? [androidReleaseErrorFacts(entry.reason)] : [],
-      );
-      report({
-        operation,
-        event: "finish",
-        outcome: failures.length > 0 ? "rejected" : "fulfilled",
-        elapsedMs: Math.round(performance.now() - started),
-        failures,
-      });
-      return results;
-    };
-    const gatewayCleanup = await observeCleanup(
-      "gateway-drain",
-      () => Promise.allSettled([instance?.cleanup()]),
-      Boolean(instance),
-    );
-    const isolatedCleanup = await observeCleanup(
-      "candidate-disposal",
-      () => Promise.allSettled([disposeGateway?.()]),
-      Boolean(disposeGateway),
-    );
-    const cleanup = await observeCleanup(
-      "fixture-services-drain",
-      () => Promise.allSettled(services.map((child) => child.done)),
-      services.length > 0,
-    );
+    const gatewayCleanup = await Promise.allSettled([instance?.cleanup()]);
+    const isolatedCleanup = await Promise.allSettled([disposeGateway?.()]);
+    const cleanup = await Promise.allSettled(services.map((child) => child.done));
     const cleanupFailed =
       gatewayCleanup.some((entry) => entry.status === "rejected") ||
       isolatedCleanup.some((entry) => entry.status === "rejected") ||

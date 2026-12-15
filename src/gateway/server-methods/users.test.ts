@@ -9,7 +9,6 @@ import {
 import { awaitGateBeforeSettlement, createDeferred } from "../../../test/helpers/promise.js";
 import { UserProfileOwnerError } from "../../state/user-profiles-schema.js";
 import type { ProfileDisplayRow } from "../../state/user-profiles.types.js";
-import { gatewayHandlerRequest } from "../request-frame.test-support.js";
 import { usersHandlers } from "./users.js";
 
 const linkEmail = vi.hoisted(() => vi.fn());
@@ -88,9 +87,10 @@ async function runUsersHandler(
     usersHandlers[method],
     `${method} test invariant`,
   )({
+    req: { type: "req", id: "test", method },
     client,
     context: { getRuntimeConfig: () => ({}), ...context },
-    ...gatewayHandlerRequest(method, params),
+    params,
     respond,
     ...options,
   } as never);

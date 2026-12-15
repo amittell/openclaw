@@ -158,11 +158,11 @@ export function installImageRuntimeTestHooks({
         let current = true;
         return {
           snapshot: {
-            isCurrent: () => current,
             agentDir: input.agentDir,
             config: input.config,
             workspaceDir: input.workspaceDir,
             metadataSnapshot,
+            isCurrent: () => current,
             createStores: () => ({
               authStorage: preparedAuthStorage,
               modelRegistry: {},

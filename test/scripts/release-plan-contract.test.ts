@@ -151,4 +151,27 @@ describe("release plan contract", () => {
       expect(() => validateReleasePlan(plan(overrides, mainQualificationPlan))).toThrow(error);
     }
   });
+
+  it("preserves the labels and digest of retained nonpublish plans", () => {
+    const diagnostic = plan({
+      purpose: "diagnostic",
+      tag: null,
+      target_context_ref: sourceFixture.candidate_sha,
+      tooling: { ref: "refs/heads/main" },
+      validation: { ...fullValidation, intent: "diagnostic-full" },
+    });
+    const historicalPostpublish = plan({
+      purpose: "postpublish-confidence",
+      validation: { ...fullValidation, intent: "diagnostic-full" },
+    });
+    for (const retained of [diagnostic, historicalPostpublish]) {
+      const lock = createReleasePlanLock(retained);
+      expect(parseReleasePlanLockJson(canonicalReleasePlanLockJson(lock))).toEqual(lock);
+      expect(lock.plan.purpose).toBe(retained.purpose);
+      expect(lock.plan.validation.intent).toBe("diagnostic-full");
+    }
+    expect(() =>
+      validateReleasePlan(plan({ purpose: "beta-publish" }, historicalPostpublish)),
+    ).toThrow("beta-publish does not allow validation intent");
+  });
 });

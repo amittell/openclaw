@@ -100,6 +100,11 @@ export type CreateChannelIngressDrainOptions<
     storedLaneKey: string,
     derivedLaneKey: string,
   ) => boolean;
+  /** Narrow legacy-lane rows eligible for reconciliation in backlog reads. */
+  getReconciliationLaneReadFilter?: (laneKey: string) => {
+    laneKeyAliases?: readonly string[];
+    laneKeyPrefixes?: readonly string[];
+  };
   ownerId?: string;
   adoptionStallTimeoutMs?: number;
   claimLeaseMs?: number;
@@ -325,13 +330,20 @@ export function createChannelIngressDrainOwner<
   const releaseUnadopted = createIngressUnadoptedRelease(stallSettlements, releaseClaim);
 
   // A release between separate reads can hide a lane's head from both collections.
-  const readUnsettled = async () =>
-    queue.listUnsettled
-      ? await queue.listUnsettled({ orderBy })
+  const readUnsettled = async (laneKey?: string) => {
+    const reconciliationFilter =
+      laneKey === undefined ? undefined : options.getReconciliationLaneReadFilter?.(laneKey);
+    return queue.listUnsettled
+      ? await queue.listUnsettled({
+          orderBy,
+          ...(laneKey === undefined ? {} : { laneKey }),
+          ...reconciliationFilter,
+        })
       : {
           pending: await queue.listPending({ limit: "all", orderBy }),
           claims: await queue.listClaims(),
         };
+  };
 
   const createLifecycle = (
     state: ActiveHandlerState<TPayload, TMetadata>,
@@ -343,7 +355,7 @@ export function createChannelIngressDrainOwner<
     return {
       abortSignal: state.abortController.signal,
       readLaneBacklog: async () => {
-        const { pending, claims } = await readUnsettled();
+        const { pending, claims } = await readUnsettled(state.laneKey);
         const waiting = [
           ...pending.filter((row) => retry.delay(row, options.retryPolicy, now()) <= 0),
           ...claims.filter((claim) => {

@@ -5,22 +5,33 @@ import {
   classifyOAuthRefreshFailureError,
 } from "../../agents/auth-profiles/oauth-refresh-failure.js";
 import { isCompactionFailureError } from "../../agents/embedded-agent-helpers/context-overflow-observation.js";
+import { renderUserFacingText } from "../../agents/embedded-agent-helpers/user-facing-text.js";
 import type { EmbeddedAgentExecutionPhase } from "../../agents/embedded-agent-runner/execution-phase.js";
 import { findCliTimeoutError, isFailoverError } from "../../agents/failover-error.js";
-import { CONTEXT_OVERFLOW_REPLY_CAUSE } from "../../agents/failover/assistant-request-failure-copy.js";
+import {
+  CONTEXT_OVERFLOW_REPLY_CAUSE,
+  SESSION_REPLAY_ADMISSION_CONFLICT_NOTICE,
+} from "../../agents/failover/assistant-request-failure-copy.js";
 import { isClaudeCliAuthError } from "../../agents/failover/classification-rules.js";
 import { isLikelyContextOverflowError } from "../../agents/failover/context-overflow.js";
 import { isCliPartialOutputRejected } from "../../agents/failover/error.js";
 import { findLocalWorkerTaskFailure } from "../../agents/failover/local-preparation-error.js";
 import { resolveReplyFailoverFacts } from "../../agents/failover/request-error-facts.js";
 import {
+  AgentHarnessToolPolicyError,
   isAgentHarnessPreflightError,
   isAgentHarnessThreadBusyRefusal,
 } from "../../agents/harness/errors.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
-import { resolveReplyCompletion, resolveReplyExpectation } from "../../agents/reply-completion.js";
+import {
+  createMissingReplyNotice,
+  resolveReplyCompletion,
+  resolveReplyExpectation,
+} from "../../agents/reply-completion.js";
 import { isChannelRunAuthorizationError } from "../../channels/message-access/run-authorization-error.js";
+import { SessionReplayAdmissionConflictError } from "../../config/sessions/work-start-error.js";
 import { OperatorRefusalError, operatorRefusalText } from "../../gateway/operator-refusal.js";
+import { measureDiagnosticsTimelineSpan } from "../../infra/diagnostics-timeline.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { GatewayDrainingError } from "../../process/command-queue.js";
 import { defaultRuntime } from "../../runtime.js";
@@ -104,6 +115,17 @@ export async function handleAgentExecutionError(params: {
 }): Promise<ErrorAction> {
   const turn = params.turn;
   const err = params.error;
+  const settlementTrace = {
+    config: params.runtimeConfig,
+    attributes: { runId: params.runId },
+    omitErrorMessage: true,
+  };
+  const failModelPatch = () =>
+    measureDiagnosticsTimelineSpan(
+      "reply.failure_settlement.model_patch",
+      () => params.modelPatch.fail(err),
+      settlementTrace,
+    );
   // A failed candidate leaves its backstop pending; settlement takes it before later work.
   // This keeps session-override failures from being mislabeled as model failures.
   const postCompactionModelFailure =
@@ -156,7 +178,7 @@ export async function handleAgentExecutionError(params: {
           },
     );
     turn.replyOperation?.fail("run_failed", err);
-    await params.modelPatch.fail(err);
+    await failModelPatch();
     const replyExpectation = resolveReplyExpectation({
       ...turn.followupRun.run,
       replyOperation: turn.replyOperation,
@@ -168,7 +190,11 @@ export async function handleAgentExecutionError(params: {
       isGenericRunnerFailure,
       visibleReplyDelivered:
         replyExpectation === "optional" && isGenericRunnerFailure
-          ? await params.resolveVisibleReplyDelivery()
+          ? await measureDiagnosticsTimelineSpan(
+              "reply.failure_settlement.visible_reply_delivery",
+              params.resolveVisibleReplyDelivery,
+              settlementTrace,
+            )
           : false,
     });
     return {
@@ -214,6 +240,10 @@ export async function handleAgentExecutionError(params: {
   if (replyOperationAbortAction) {
     return replyOperationAbortAction;
   }
+  if (err instanceof SessionReplayAdmissionConflictError) {
+    defaultRuntime.error(`Embedded agent failed before reply: ${err.code}: ${err.message}`);
+    return settleFailure({ text: SESSION_REPLAY_ADMISSION_CONFLICT_NOTICE, summaryAsTitle: true });
+  }
   if (err instanceof WorkerNodeLostError) {
     const runState = resolveReplyOperationRunState(turn.opts);
     if (
@@ -254,7 +284,7 @@ export async function handleAgentExecutionError(params: {
       errorNotice: operatorRefusalText("channel-access-ended", "start this request"),
     });
     turn.replyOperation?.fail("run_failed", err);
-    await params.modelPatch.fail(err);
+    await failModelPatch();
     defaultRuntime.log("Channel request dropped: source authorization is no longer current.");
     return {
       kind: "final",
@@ -278,7 +308,7 @@ export async function handleAgentExecutionError(params: {
           "The requested model may be temporarily unavailable. Please try again shortly."
         : "⚠️ Model switch could not be completed. The requested model may be temporarily unavailable. Please try again shortly.";
     turn.replyOperation?.fail("run_failed", err);
-    await params.modelPatch.fail(err);
+    await failModelPatch();
     return finalFailure(switchErrorText);
   }
   const message = formatErrorMessage(err);
@@ -315,6 +345,17 @@ export async function handleAgentExecutionError(params: {
   // The exhausted preflight is deliberate, even if its diagnostic cause looks
   // like HTTP/overload. Settle delivery and normal diagnostic policy without replay.
   if (isAgentHarnessPreflightError(err)) {
+    if (turn.followupRun.strandedReplyRetry && err instanceof AgentHarnessToolPolicyError) {
+      const text = renderUserFacingText(
+        `${err.runtimeLabel ?? "The selected model"} couldn't send this reply with the tools allowed in this chat. Use /model to choose a model from another provider, then ask again. To keep this model, ask an admin to review the chat's reply settings.`,
+        { errorContext: true },
+      );
+      const failure = await settleFailure({ text, summaryAsTitle: true });
+      return {
+        ...failure,
+        payload: markAgentRunFailureReplyPayload(createMissingReplyNotice(text)),
+      };
+    }
     return await settleFailure(
       buildExternalRunFailureReply(
         { message, error: err },

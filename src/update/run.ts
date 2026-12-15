@@ -341,13 +341,13 @@ export async function prepareUpdate(params: {
       const firstSwitch = params.firstDevSwitch;
       if (firstSwitch) {
         // After rollback the failed target is not the installation serving the slot.
-        const servingPackage = residentPackage
-          ? trial &&
-            serving.selection &&
-            runningRoot === (await fs.realpath(params.runningRoot)) &&
-            (await resolveUpdateInstallKind(runningRoot, { timeoutMs: remainingMs() })) ===
-              "package"
-          : globalPackage;
+        const servingPackage =
+          residentPackage && serving.selection
+            ? trial &&
+              runningRoot === (await fs.realpath(params.runningRoot)) &&
+              (await resolveUpdateInstallKind(runningRoot, { timeoutMs: remainingMs() })) ===
+                "package"
+            : globalPackage;
         if (
           !servingPackage ||
           params.channel !== "dev" ||
@@ -619,6 +619,9 @@ export async function prepareUpdate(params: {
         env,
         warn: (message) => warnings.push(message),
       });
+      if (target.kind === "git" && target.checkout !== runningRoot) {
+        await markForwarding(target.checkout, launcher, prefix);
+      }
       if (warnings.length > 0) {
         await recordStep({
           step: "service-definition",

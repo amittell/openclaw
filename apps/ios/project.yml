@@ -470,6 +470,8 @@ targets:
         group: Tests
       - path: ../shared/OpenClawKit/Tests/OpenClawKitTests/NativeGatewayWebSocketFixture.swift
         group: Tests
+      - path: ../shared/OpenClawKit/Tests/OpenClawKitTests/GatewayBasicProxyLoginTests.swift
+        group: Tests
       - path: ../shared/OpenClawKit/Tests/OpenClawKitTests/DeepLinksSecurityTests.swift
         group: Tests
       - path: ../shared/OpenClawKit/Tests/OpenClawKitTests/ChatSessionsCodingTests.swift
@@ -537,6 +539,10 @@ targets:
       - path: ShareExtension/ShareContentExtractor.swift
         group: ShareExtension
       - path: ShareExtension/ShareComposeState.swift
+        group: ShareExtension
+      - path: ShareExtension/ShareComposeView.swift
+        group: ShareExtension
+      - path: ShareExtension/ShareType.swift
         group: ShareExtension
       - path: ShareExtension/ShareDestination.swift
         group: ShareExtension

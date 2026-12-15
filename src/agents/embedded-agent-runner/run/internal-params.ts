@@ -53,6 +53,8 @@ export type CompactionAccountingFact = Readonly<
 >;
 
 export type RunEmbeddedAgentInternalParams = RunEmbeddedAgentParams & {
+  /** Host-only reservation for a primary model recovery probe. */
+  releaseUnstartedProbe?: () => void;
   /** The reply owner checkpoints the source before recovery rewrites its context. */
   beforeRecoveryCompaction?: (context: {
     sessionId: string;
@@ -139,6 +141,7 @@ export type EmbeddedRunAttemptInternalParams<
     | "joinObservation"
     | "onMemoryFlushModelProgress"
   > & {
+    resumeAfterEngineCompaction?: true;
     /** Spawn preference from the exact session entry already captured by run admission. */
     toolUsageRankingSeed?: InternalSessionEntry["toolUsageRankingSeed"];
     /** Best-effort, attempt-owned accumulator; never forwarded to other harnesses. */

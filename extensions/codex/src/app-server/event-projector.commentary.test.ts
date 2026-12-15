@@ -923,6 +923,7 @@ it("includes started-item text in the final_answer stream before subsequent delt
   await fixture.start(projector, finalItem("msg-1", "Hello "));
   expect(onAgentEvent).toHaveBeenCalledWith({
     stream: "assistant",
+    assistantAppendBase: "",
     data: expect.objectContaining({ text: "Hello ", delta: "Hello " }),
   });
 
@@ -932,6 +933,7 @@ it("includes started-item text in the final_answer stream before subsequent delt
 
   expect(onAgentEvent).toHaveBeenCalledWith({
     stream: "assistant",
+    assistantAppendBase: "Hello world",
     data: expect.objectContaining({ text: "Hello world!", delta: "!" }),
   });
   expect(onPartialReply.mock.calls.map(([payload]) => payload)).toEqual([

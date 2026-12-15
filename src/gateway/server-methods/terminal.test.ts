@@ -8,7 +8,6 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../../plugins/runtime.js";
 import type { SessionCatalogProvider } from "../../plugins/session-catalog.js";
-import { gatewayHandlerRequest } from "../request-frame.test-support.js";
 import { createTerminalLaunchPolicy } from "../terminal/launch.js";
 import { TerminalSessionManager } from "../terminal/session-manager.js";
 import { makeFakePty } from "../terminal/session-manager.test-helpers.js";
@@ -166,16 +165,20 @@ async function startCatalogLookup() {
 }
 
 function openOwnedTerminal(opts: ReturnType<typeof makeOpts>["opts"], sessionKey: string) {
-  const params = { agentId: "main", sessionKey, cols: 80, rows: 24 };
   return openTerminalSession(
-    { ...opts, ...gatewayHandlerRequest("terminal.open", params) },
-    params,
+    { ...opts, req: { type: "req", id: "test", method: "terminal.open" } },
+    { agentId: "main", sessionKey, cols: 80, rows: 24 },
   );
 }
 
 function runTerminal(method: string, opts: ReturnType<typeof makeOpts>["opts"]) {
-  const handler = expectDefined(terminalHandlers[method], method);
-  return handler({ ...opts, ...gatewayHandlerRequest(method, opts.params) });
+  return expectDefined(
+    terminalHandlers[method],
+    method,
+  )({
+    ...opts,
+    req: { type: "req", id: "test", method },
+  });
 }
 
 function expectFailure(respond: ReturnType<typeof vi.fn>, error: Record<string, unknown>) {

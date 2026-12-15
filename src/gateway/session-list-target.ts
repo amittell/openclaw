@@ -9,7 +9,7 @@ import {
   isSystemCreatedSessionRow,
 } from "../shared/session-list-visibility.js";
 import { isGitHubPublicationTaskSession } from "./session-classification.js";
-import type { materializeSessionRow } from "./session-utils-row.js";
+import type { SessionRowSearchModelFacts } from "./session-row-model-facts.js";
 
 export function readSessionListSelectionFacts(
   key: string,
@@ -68,9 +68,4 @@ export type SessionListTargetLookup = (key: string) =>
   | undefined;
 
 /** Cold rows prepare only the model facts needed by search. */
-export type SessionListModelFactsLookup = (
-  key: string,
-) => Pick<
-  ReturnType<typeof materializeSessionRow>["source"],
-  "selectedModel" | "rowModelIdentity" | "thinkingProjection"
->;
+export type SessionListModelFactsLookup = (key: string) => SessionRowSearchModelFacts;

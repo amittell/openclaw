@@ -361,7 +361,6 @@ export async function createTelegramBotCore(
     accountId: account.accountId,
     ownerAgentId,
     telegramTransport,
-    mediaMaxBytes,
     telegramCfg,
     resolveGroupPolicy,
     shouldSkipUpdate,

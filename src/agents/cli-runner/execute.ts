@@ -10,6 +10,7 @@ import {
 } from "../../infra/installation-target-context.js";
 import { compareValidSemver } from "../../infra/semver.js";
 import type { ImageContent } from "../../llm/types.js";
+import { readRuntimePromptImageFactIndexes } from "../../media/runtime-prompt-image-provenance.js";
 import { enqueueCommandInLane } from "../../process/command-queue.js";
 import { applySkillEnvOverridesFromSnapshot } from "../../skills/runtime/env-overrides.js";
 import { resolveAdmittedRunActiveAssertion } from "../admitted-run-context.js";
@@ -24,6 +25,7 @@ import type { CliNativeReplyCallbacks, CliOutput } from "../cli-output-contracts
 import {
   detectImageReferences,
   hasHydratableMediaImages,
+  buildPromptImageFailureNotice,
 } from "../embedded-agent-runner/run/images.js";
 import { prepareAgentExecScratch } from "../exec-scratch.js";
 import { findCliTimeoutError, recordModelFallbackStop } from "../failover-error.js";
@@ -38,6 +40,10 @@ import {
 } from "./cli-live-session-registry.js";
 import { resolveCliSessionId } from "./cli-run-recovery.js";
 import { cliMcpCatalogDigest } from "./completion-mcp-startup.js";
+import {
+  attachCliMessagingDeliveryEvidence,
+  getCliMessagingDeliveryEvidence,
+} from "./delivery-evidence.js";
 import { createCliEventHandlers } from "./execute-events.js";
 import { NODE_CLAUDE_FORWARD_ENV_KEYS, resolveNodeClaudeAuthEnv } from "./execute-logging.js";
 import { stripGatewayLocalClaudeArgs } from "./execute-node-claude.js";
@@ -61,6 +67,7 @@ import { createClaudeCliModelCallDiagnostics } from "./model-call-diagnostics.js
 import { readCliPromptContext, toCliModelRequestPayload } from "./model-request-hook.js";
 import {
   recallNativeSessionSystemPrompt,
+  rememberNativeReplyPrompt,
   rememberNativeSessionSystemPrompt,
 } from "./native-session-system-prompt.js";
 import { composeCliPromptContext } from "./prompt-context.js";
@@ -85,6 +92,7 @@ function exactToolAvailabilityError(params: {
 type ExecutePreparedCliRunOptions = CliNativeReplyCallbacks & {
   /** Exact current-turn image snapshot approved by before_agent_run, reused on recovery. */
   promptImages?: ImageContent[];
+  promptImageFailedCount?: number;
   forkImages?: ImageContent[];
   freshForkImageContext?: string;
   onPhase?: (phase: "send" | "resolve" | "cleanup") => void;
@@ -128,9 +136,8 @@ export async function executePreparedCliRun(
   const systemPromptArg = resolveSystemPromptUsage({
     backend,
     isNewSession: isNew || resendSystemPromptForSoftResume,
-    // A control operation resends the exact prompt the session's turns cached.
     systemPrompt:
-      (params.controlOperation &&
+      (params.controlOperation === "compact" &&
         resolvedSessionId &&
         recallNativeSessionSystemPrompt(context.backendResolved.id, resolvedSessionId)) ||
       context.systemPrompt,
@@ -153,8 +160,12 @@ export async function executePreparedCliRun(
         params.cliSessionResumeAt === params.cliSessionBinding.resumeCheckpointId
       : !params.cliSessionBinding?.forkNextResume);
   const preparedFresh = !cliSessionIdToUse && !resolveCliSessionId(context.reusableCliSession);
-  const handoff =
-    preparedResume || preparedFresh ? context.resumeContext : options?.freshForkImageContext;
+  const historyImages = cliSessionIdToUse ? undefined : context.historyImages;
+  const handoff = historyImages
+    ? "Screenshots refer to the numbered attachments in the recovered history."
+    : preparedResume || preparedFresh
+      ? context.resumeContext
+      : options?.freshForkImageContext;
   const turnContext = [context.contextEngineSystemPromptAddition, handoff]
     .filter(Boolean)
     .join("\n\n");
@@ -223,12 +234,21 @@ export async function executePreparedCliRun(
     preparedFresh && usePluginOwnedExecution && isClaudeCliBackendId(context.backendResolved.id)
       ? []
       : undefined;
-  if (sentForkHandoff && options?.forkImages) {
-    const current = options.promptImages ?? [];
-    const inherited = selectCliForkImages(prompt, current, options.forkImages);
+  const forkImages = params.controlOperation === "fork" ? historyImages : options?.forkImages;
+  if (sentForkHandoff && forkImages) {
+    const current = options?.promptImages ?? [];
+    const inherited = selectCliForkImages(prompt, current, forkImages);
     promptContext ??= {};
-    if (inherited.length < (context.forkImages?.length ?? 0)) {
-      const notice = "[Some requester images exceeded the fork image budget.]";
+    let notice: string | undefined;
+    if (historyImages) {
+      const numbers = readRuntimePromptImageFactIndexes(historyImages)?.flatMap((index, i) =>
+        index !== null && inherited.includes(historyImages[i]!) ? [index + 1] : [],
+      );
+      notice = `Attached screenshots in order: ${numbers?.join(", ") || "none"}. Other numbered screenshots are unavailable.`;
+    } else if (inherited.length < (context.forkImages?.length ?? 0)) {
+      notice = "[Some requester images exceeded the fork image budget.]";
+    }
+    if (notice) {
       promptContext.appendContext = [promptContext.appendContext, notice]
         .filter(Boolean)
         .join("\n\n");
@@ -256,6 +276,9 @@ export async function executePreparedCliRun(
         ...(imageTurnEntryId ? { imageTurnKey: hashCliImageTurnEntryId(imageTurnEntryId) } : {}),
       });
   prompt = imagePayload.prompt;
+  if (options?.promptImageFailedCount) {
+    prompt = `${prompt.trimEnd()}\n\n${buildPromptImageFailureNotice(options.promptImageFailedCount)}`;
+  }
   const manualCompaction =
     params.controlOperation === "compact" ? context.backendResolved.manualCompaction : undefined;
   const invocationBackend = manualCompaction
@@ -327,13 +350,10 @@ export async function executePreparedCliRun(
     forkSuccessorPersistence = params.persistCliSessionForkSuccessor?.(sessionId);
     void forkSuccessorPersistence?.catch(() => undefined);
   };
-  const finishForkSuccessorPersistence = async () => {
-    try {
-      await forkSuccessorPersistence;
-    } catch (error) {
-      forkSuccessorObserved = false;
-      throw error;
-    }
+  const takeForkSuccessorPersistence = () => {
+    const pending = forkSuccessorPersistence;
+    forkSuccessorPersistence = undefined;
+    return pending;
   };
   const executeAttempt = async (): Promise<CliOutput> => {
     await context.preparedBackend.beforeExecution?.();
@@ -493,6 +513,37 @@ export async function executePreparedCliRun(
             ...(context.authBindingSkipsLocalCredential ? { skipLocalCredential: true } : {}),
             runtimeArtifactFingerprint: context.runtimeArtifactFingerprint,
           });
+        }
+      }
+      const prepareUserSettingsAttempt = context.preparedBackend.prepareUserSettingsAttempt;
+      if (
+        prepareUserSettingsAttempt &&
+        !nodePlacement &&
+        params.cliToolAvailability === undefined &&
+        params.isolatedCompletion !== true
+      ) {
+        const userSettingsAttempt = await prepareUserSettingsAttempt({
+          backendPreparedEnv: context.preparedBackend.backendPreparedEnv,
+          resolvePackageVersion: async () => {
+            const identity = await resolveCliExecutableIdentity({
+              command: backend.command,
+              cwd: context.cwd ?? context.workspaceDir,
+              env,
+              ...(context.backendResolved.runtimeArtifact
+                ? { runtimeArtifact: context.backendResolved.runtimeArtifact }
+                : {}),
+            });
+            const artifact = identity?.runtimeArtifact;
+            return artifact?.kind === "package-tree" ? artifact.packageVersion : undefined;
+          },
+          ...(initialGatewayCaptureKey ? { captureKey: initialGatewayCaptureKey } : {}),
+        });
+        if (userSettingsAttempt) {
+          const cleanupCaptureFiles = cleanupMcpCaptureAttempt;
+          cleanupMcpCaptureAttempt = async () => {
+            await Promise.all([cleanupCaptureFiles?.(), userSettingsAttempt.cleanup()]);
+          };
+          Object.assign(env, userSettingsAttempt.env);
         }
       }
       // Process supervision can add a scope wait after the CLI queue and backend setup.
@@ -715,10 +766,15 @@ export async function executePreparedCliRun(
       },
       { abortSignal: params.abortSignal },
     );
+    const checkpointId =
+      completedOutput.sourceReplyCheckpoint?.resultId ?? completedOutput.resumeCheckpointId;
+    if (!params.controlOperation && !nodePlacement && completedOutput.sessionId && checkpointId) {
+      rememberNativeReplyPrompt(context, completedOutput.sessionId, checkpointId);
+    }
     if (completedOutput.sessionId) {
       observeForkSuccessor(completedOutput.sessionId);
     }
-    await finishForkSuccessorPersistence();
+    await takeForkSuccessorPersistence();
     if (forkResumeClaimed && !forkSuccessorObserved) {
       throw new Error("forked CLI session did not report a successor session id");
     }
@@ -727,7 +783,7 @@ export async function executePreparedCliRun(
     diagnostics?.emitError(error);
     let failure = error;
     try {
-      await finishForkSuccessorPersistence();
+      await takeForkSuccessorPersistence();
     } catch (persistenceError) {
       failure = new AggregateError(
         [error, persistenceError],
@@ -735,7 +791,8 @@ export async function executePreparedCliRun(
         { cause: error },
       );
     }
-    throw failure;
+    const delivery = completedOutput ?? getCliMessagingDeliveryEvidence(error);
+    throw delivery ? attachCliMessagingDeliveryEvidence(failure, delivery) : failure;
   } finally {
     if (openingFork || sentImages) {
       openingCliForks.delete(run);

@@ -87,6 +87,7 @@ type TemplateDetails = {
     | "status-malformed"
     | "dirty"
     | "head-mismatch";
+  checkoutPolicyComponent?: string;
   refreshErrorClass?:
     | "exit-nonzero"
     | "timeout"

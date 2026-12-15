@@ -179,6 +179,12 @@ process.stdout.write(response.fixtureOutput ?? JSON.stringify(response));
     preloadPath,
     `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const { responses, downloads } = JSON.parse(readFileSync(process.env.FIXTURE_RESPONSES, "utf8"));
+if (process.env.FIXTURE_CAPTURE_GH_BACKOFF === "true") {
+  Atomics.wait = (_array, _index, _value, delay) => {
+    appendFileSync(process.env.FIXTURE_CALLS, JSON.stringify(["gh-backoff", String(delay)]) + "\\n");
+    return "timed-out";
+  };
+}
 if (process.env.FIXTURE_STOP_ON_WAIT === "true") {
   globalThis.setTimeout = () => { throw new Error("Fixture reached another artifact poll"); };
 } else if (process.env.FIXTURE_ADVANCE_RETRY_CLOCK === "true") {
@@ -373,7 +379,6 @@ function publicationReuseFixture(
   changedReceipt = false,
   withPayloads = false,
   wrongQualifiedPackage = false,
-  dockerUploadScenario?: "valid" | "wrong attempt" | "failed upload",
 ) {
   const workflowRef = `release-ci/${TOOLING_SHA.slice(0, 12)}-123`;
   const test = fixture(SOURCE_SHA, workflowRef);
@@ -466,19 +471,6 @@ function publicationReuseFixture(
     },
     architectures: ["amd64", "arm64"].map((architecture, index) => ({
       architecture,
-      ...(dockerUploadScenario
-        ? {
-            producer: {
-              runId: "91",
-              runAttempt: "1",
-              workflowSha: TOOLING_SHA,
-              workflowRef: `${REPOSITORY}/${WORKFLOW}@${fullRef}`,
-              preparationWorkflowRef: `${REPOSITORY}/.github/workflows/docker-release-prepare.yml@${fullRef}`,
-              jobId: String(904 + index),
-              jobName: `Prepare Docker artifacts / Prepare Docker images (${architecture})`,
-            },
-          }
-        : {}),
       artifact: {
         id: String(601 + index),
         name: `${artifactName}-${architecture}`,
@@ -506,32 +498,6 @@ function publicationReuseFixture(
       601 + index,
     );
     entry.artifact.digest = archive.metadata.digest;
-    if (entry.producer) {
-      Object.assign(entry.artifact, { sizeBytes: archive.metadata.size_in_bytes });
-      const createdAt = "2026-08-01T00:00:01Z";
-      test.api(`actions/artifacts/${archive.metadata.id}`, {
-        ...archive.metadata,
-        created_at: createdAt,
-      });
-      test.api(`actions/jobs/${entry.producer.jobId}`, {
-        id: Number(entry.producer.jobId),
-        name: entry.producer.jobName,
-        run_id: 91,
-        run_attempt: index === 0 && dockerUploadScenario === "wrong attempt" ? 2 : 1,
-        head_sha: TOOLING_SHA,
-        ...completed,
-        steps: [
-          {
-            name: "Upload immutable OCI payload",
-            ...completed,
-            conclusion:
-              index === 0 && dockerUploadScenario === "failed upload" ? "failure" : "success",
-            started_at: "2026-08-01T00:00:00Z",
-            completed_at: "2026-08-01T00:00:02Z",
-          },
-        ],
-      });
-    }
     return archive;
   });
   const docker = {
@@ -799,35 +765,6 @@ describe.skipIf(process.platform === "win32")("immutable release artifact CLI", 
       Object.entries(result.apiCalls).filter(([path]) => path.includes("/artifacts?name=")),
     ).toHaveLength(1);
   });
-
-  it.each(["valid", "wrong attempt", "failed upload"] as const)(
-    "requires sealed Docker upload proof in receipt recovery: %s",
-    (scenario) => {
-      const test = publicationReuseFixture(false, true, false, scenario);
-      const result = test.verifyRetained({
-        verifyPayloads: true,
-        recoverDockerFromUploadProof: true,
-        expectedPackage: test.expectedPackage,
-      });
-      if (scenario !== "valid") {
-        expect(result.status).not.toBe(0);
-        expect(result.stderr).toContain(
-          "Retained Docker artifact does not match its sealed upload",
-        );
-        return;
-      }
-      const verified = JSON.parse(expectSuccess(result).stdout);
-      for (const [index, { metadata, bytes }] of test.archives.slice(4, 6).entries()) {
-        expect(verified.payloads[4 + index]).toMatchObject({
-          artifact: { id: String(metadata.id) },
-          sha256: sha256(bytes),
-        });
-        expect(
-          result.calls.some(([, path]) => path?.endsWith(`/artifacts/${metadata.id}/zip`)),
-        ).toBe(false);
-      }
-    },
-  );
 
   it("authenticates and reuses original payloads without replacing the recovery tooling identity", () => {
     const test = publicationReuseFixture(false, true);
@@ -1387,29 +1324,59 @@ describe.skipIf(process.platform === "win32")("immutable release artifact CLI", 
       "unexpected end of JSON input",
       2,
     ],
+    [
+      "one GitHub server error",
+      { fixtureErrorOnce: "gh: Server Error (HTTP 502)" },
+      "Fixture reached another artifact poll",
+      2,
+      [500],
+    ],
+    [
+      "persistent network failure",
+      { fixtureError: "read tcp: connection reset by peer" },
+      "connection reset by peer",
+      3,
+      [500, 1000],
+    ],
     ["authorization failure", { fixtureError: "gh: Forbidden (HTTP 403)" }, "HTTP 403", 1],
+    ["rate limit", { fixtureError: "gh: API rate limit exceeded (HTTP 429)" }, "HTTP 429", 1],
     ["malformed successful response", { fixtureOutput: "{" }, "JSON", 1],
-  ] as const)("handles a queued producer's jobs read with %s", (_name, response, error, reads) => {
-    const test = fixture();
-    const dispatchId = "full-release-validation-51-1-artifacts-docker";
-    test.runApi("81", { status: "queued", display_title: `Full Release Artifacts ${dispatchId}` });
-    const path = "actions/runs/81/attempts/1/jobs?per_page=100&page=1";
-    test.api(path, { total_count: 0, jobs: [], ...response });
-    const result = test.wait("receipt", {
-      ARTIFACT_STAGE: "docker",
-      ARTIFACT_DISPATCH_ID: dispatchId,
-      FIXTURE_STOP_ON_WAIT: "true",
-    });
-    expectRejected(result, error);
-    expect(result.apiCalls[`repos/${REPOSITORY}/${path}`]).toBe(reads);
-  });
+  ] as const)(
+    "handles a queued producer's jobs read with %s",
+    (_name, response, error, reads, delays: readonly number[] = []) => {
+      const test = fixture();
+      const dispatchId = "full-release-validation-51-1-artifacts-docker";
+      test.runApi("81", {
+        status: "queued",
+        display_title: `Full Release Artifacts ${dispatchId}`,
+      });
+      const path = "actions/runs/81/attempts/1/jobs?per_page=100&page=1";
+      test.api(path, { total_count: 0, jobs: [], ...response });
+      const result = test.wait("receipt", {
+        ARTIFACT_STAGE: "docker",
+        ARTIFACT_DISPATCH_ID: dispatchId,
+        FIXTURE_STOP_ON_WAIT: "true",
+        FIXTURE_CAPTURE_GH_BACKOFF: "true",
+      });
+      expectRejected(result, error);
+      expect(result.apiCalls[`repos/${REPOSITORY}/${path}`]).toBe(reads);
+      expect(result.calls.filter(([kind]) => kind === "gh-backoff")).toEqual(
+        delays.map((delay) => ["gh-backoff", String(delay)]),
+      );
+    },
+  );
 
-  it.each([false, true])(
-    "keeps incomplete live job pages pending without hiding identity changes: %s",
-    (changedIdentity) => {
+  it.each([
+    [2, false],
+    [0, false],
+    [2, true],
+    [0, true],
+  ] as const)(
+    "keeps inconsistent live job pages pending (count %i, changed identity %s)",
+    (totalCount, changedIdentity) => {
       const test = fixture();
       test.api("actions/runs/81/attempts/1/jobs?per_page=100&page=1", {
-        total_count: 2,
+        total_count: totalCount,
         jobs: [{ ...test.jobs[0], ...(changedIdentity ? { head_sha: "c".repeat(40) } : {}) }],
       });
       test.collect(

@@ -583,14 +583,13 @@ suite.define(() => {
               );
               expect(replacementId).not.toBe(originalId);
 
-              // Session and rollup revisions invalidate the Gateway overview. Keep the
-              // Gateway and its SQLite workers on the same clock while awaiting publication.
+              const overviewParams = initialOverview.params;
               await expect
                 .poll(async () => {
                   const overview = await requestGateway<SessionsUsageResult>(
                     page,
                     "sessions.usage",
-                    initialOverview.params,
+                    overviewParams,
                   );
                   const current = overview.sessions.find((session) => session.key === key);
                   return { sessionId: current?.sessionId, tokens: current?.usage?.totalTokens };

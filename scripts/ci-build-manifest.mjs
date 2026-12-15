@@ -1499,7 +1499,15 @@ const plannedUiRealGatewayShards =
   uiTestGroups &&
   (!frozenTarget || releaseGate) &&
   typeof uiTestPlan.createUiRealGatewayTestShards === "function"
-    ? uiTestPlan.createUiRealGatewayTestShards(uiTestGroups.e2e)
+    ? uiTestPlan.createUiRealGatewayTestShards(
+        uiTestGroups.e2e,
+        process.env,
+        releaseGate ||
+          (workflowEventName === "workflow_dispatch" &&
+            process.env.OPENCLAW_CI_TARGET_CONTEXT_TARGET === "true")
+          ? 3
+          : 2,
+      )
     : selectedTestTargets
       ? []
       : [{ shard: 1, shard_count: 1, run_desktop: true, groups: uiTestGroups?.e2e }];
@@ -1612,7 +1620,7 @@ const nodeTestShards = targetNodeTestShards
       !shard.requiresDist && splitRuntimeJobs
         ? testRuntimePolicy.ciTestShardRuntimes(shard, testRuntimeMode)
         : null;
-    // Node-hosted packaging, retained-import, and native filesystem proofs launch pinned Bun children.
+    // Some Node-hosted proofs launch pinned Bun children.
     const needsBunChild =
       !shard.requiresDist &&
       shardRequiresTests(
@@ -1621,6 +1629,7 @@ const nodeTestShards = targetNodeTestShards
           "test/scripts/bun-standalone-codegen.test.ts",
           "src/infra/update-retained-runtime-imports.process.test.ts",
           "src/agents/worktrees/filesystem-native.test.ts",
+          "src/process/terminal-pty-node.test.ts",
         ],
         (plan) =>
           plan.configs?.some((config) =>
@@ -1628,6 +1637,7 @@ const nodeTestShards = targetNodeTestShards
               goToolingConfig,
               "test/vitest/vitest.infra.config.ts",
               "test/vitest/vitest.agents-support.config.ts",
+              "test/vitest/vitest.process.config.ts",
             ].includes(config),
           ),
       );

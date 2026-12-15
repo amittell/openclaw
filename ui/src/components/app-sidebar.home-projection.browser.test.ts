@@ -414,6 +414,38 @@ it("reuses unchanged off-page pin trees but refreshes their descendants when the
   for (const root of roots) {
     expect(next.get(root.key)).toBe(warm.get(root.key));
   }
+  // A navigation acknowledgement can replace the closure without changing the held roster.
+  // All cold pins still share the roster's already prepared expiry deadline.
+  const navigation = owner.getSessionNavigationState();
+  const readNavigation = vi.spyOn(owner, "getSessionNavigationState").mockImplementation(() => ({
+    ...navigation,
+  }));
+  const status = vi.fn(() => undefined);
+  Object.defineProperty(roster.at(-1)!, "agentStatus", { configurable: true, get: status });
+  try {
+    read();
+    expect(status).not.toHaveBeenCalled();
+    expect(
+      project.mock.calls.filter(([row]) => row.sidebarRoot && roots.some((r) => r.key === row.key)),
+    ).toHaveLength(0);
+  } finally {
+    readNavigation.mockRestore();
+  }
+  const route = vi.spyOn(owner, "getRouteSessionKey").mockReturnValue(roster[1]!.key);
+  try {
+    read();
+    route.mockReturnValue(roster[2]!.key);
+    const selected = owner.getSessionNavigationState();
+    const projectPin = vi.spyOn(selected, "toSidebarSession");
+    read();
+    expect(
+      projectPin.mock.calls.filter(
+        ([row]) => row.sidebarRoot && roots.some((root) => root.key === row.key),
+      ),
+    ).toHaveLength(0);
+  } finally {
+    route.mockRestore();
+  }
   sessions.publishList({
     result: { ...result, sessions: [{ ...child, label: "After" }, ...roster.slice(1)] },
   });
@@ -433,6 +465,37 @@ it("reuses unchanged off-page pin trees but refreshes their descendants when the
     expect(childKeys()).not.toContain(later.key);
     clock.mockReturnValue(now + 101);
     expect(childKeys()).toContain(later.key);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("expires pin visibility when a snooze ends during roster preparation", async () => {
+  const { sidebar, result } = await mountRoster();
+  const host = getAppSidebarOwner(sidebar.hostElement)!;
+  const navigationState = host.getSessionNavigationState();
+  const now = Date.now();
+  const child = pinRow("agent:main:snoozed-child", { snoozedUntil: now + 1 });
+  const parent = pinRow("agent:main:parent", { childSessions: [child.key] });
+  const roster = { ...result, sessions: [parent, child] };
+  const referenceMemo: SidebarReferenceMemo = new SidebarProjectionMemo();
+  const project = () =>
+    projectSidebarSessionReference({
+      host,
+      row: parent,
+      agentId: "main",
+      result: roster,
+      navigationState,
+      resolveAttention: host.resolveSessionAttention,
+      referenceMemo,
+    }).session;
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValueOnce(now)
+    .mockReturnValue(now + 2);
+  try {
+    project();
+    expect(project().childSessionKeys).toContain(child.key);
   } finally {
     clock.mockRestore();
   }
@@ -461,7 +524,7 @@ it.each([false, true])(
       query?.spawnedBy === parent && query.involvingMe ? filtered.promise : list(query),
     );
     sidebar.sidebarEntries = [`session:${parent}`];
-    const pins = ".sidebar-recent-sessions--pinned";
+    const pins = '[data-session-section="pinned"]';
     const toggle = () =>
       sidebar.querySelector<HTMLButtonElement>(`${pins} [data-child-session-toggle="${parent}"]`);
     const childRow = (key: string) => sidebar.querySelector(`${pins} [data-session-key="${key}"]`);
@@ -471,18 +534,20 @@ it.each([false, true])(
     toggle()!.click();
     await vi.waitFor(() => expect(childRow(sibling.key)).not.toBeNull());
     await selectFilter(sidebar, "involving-me");
-    await settleRoster(sidebar);
+    const query = { ...childSessionListQuery(parent), involvingMe: true as const };
+    await vi.waitFor(() => expect(sessions.sessions.listSnapshot(query).loading).toBe(true));
     if (lateFailure) {
       await selectFilter(sidebar, "owner:");
       await vi.waitFor(() => expect(childRow(sibling.key)).not.toBeNull());
     }
     filtered.reject(new Error("Could not load child chats"));
-    await vi.waitFor(() =>
-      expect(
-        sessions.sessions.listSnapshot({ ...childSessionListQuery(parent), involvingMe: true })
-          .error,
-      ).toBeTruthy(),
-    );
+    await vi.waitFor(() => {
+      const snapshot = sessions.sessions.listSnapshot(query);
+      expect(snapshot.loading).toBe(false);
+      if (!lateFailure) {
+        expect(snapshot.error).toBe("Could not load child chats");
+      }
+    });
     if (!lateFailure) {
       expect(childRow(child.key)).toBeNull();
       expect(childRow(sibling.key)).toBeNull();

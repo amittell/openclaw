@@ -55,6 +55,7 @@ async function fixture() {
     ["chunk-1.js", "export const message = 'Deferred Workboard';"],
     ["index.css", ".workboard { color: green; }"],
     ["index.js", "export default { id: 'workboard', load: () => import('./chunk-1.js') };"],
+    // Keep two compressible scripts on opposite sides of the 24 KiB deferred floor.
     ["large.js", `export const message = "${"Large workboard asset ".repeat(1200)}";`],
     ["medium.js", `export const message = "${"Medium workboard asset ".repeat(800)}";`],
     ["small.css", ".workboard { color: green; }\n".repeat(8)],

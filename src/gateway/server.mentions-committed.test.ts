@@ -237,7 +237,6 @@ test("delivers a committed human mention once through authenticated chat.send", 
     excerpt: request.message,
     messageId: expect.stringMatching(/\S/),
   });
-  // Titles reflect current session metadata, not the identity of the committed mention.
   const sessionTitle = "Renamed after mention";
   await sender.request("sessions.patch", { key: target, label: sessionTitle });
   const replay = await sender.request<{ runId: string }>("chat.send", request);

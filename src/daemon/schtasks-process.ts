@@ -33,9 +33,11 @@ import { NODE_SERVICE_KIND } from "./constants.js";
 import { resolveGatewayServiceProbeHosts } from "./gateway-service-probe-hosts.js";
 import { readScheduledTaskCommand, resolveTaskName } from "./schtasks-layout.js";
 import {
+  findForwardedGatewayAncestors,
   findInstalledGatewayChildPid,
   findInstalledProcessPid,
   getSnapshotProcessId,
+  hasInstalledGatewayLauncher,
   isCompleteWindowsProcessSnapshot,
   isNodeHostArgv,
   matchesInstalledGatewayChildArguments,
@@ -51,6 +53,7 @@ import {
   type ScheduledTaskSettlement,
 } from "./schtasks-state-probe.js";
 import { mergeGatewayServiceEnv } from "./service-env-merge.js";
+import { resolveServiceRuntimeArguments } from "./service-layout.js";
 import { resolveServiceManagerEnv } from "./service-process-env.js";
 import type { GatewayServiceCommandConfig, GatewayServiceEnv } from "./service-types.js";
 import { assertGatewayServiceUpdateCurrent } from "./service-update-authority.js";
@@ -127,6 +130,7 @@ async function resolveScheduledTaskGatewayOwnership(
       candidate.host === hostname() &&
       candidate.startedAt !== null &&
       readWindowsProcessStartTimeSync(candidate.pid, 5_000, ownerEnv) === candidate.startedAt);
+  const starts = new Map<number, number | null>();
   const pids = owner
     ? owner.port === port && hasCurrentProcessIdentity(owner) && isTaskSupervisor(owner.supervisor)
       ? [owner.pid]
@@ -141,10 +145,10 @@ async function resolveScheduledTaskGatewayOwnership(
       command,
       port,
       context?.probeHosts,
+      { pid: owner.pid, startedAt: owner.startedAt, starts },
     );
     pids.splice(0, pids.length, ...new Set([...captured, ...pids]));
   }
-  const starts = new Map<number, number | null>();
   const signal = resolveSqliteInspectionSignal(getAsyncWorkSignal());
   const exited = new Error("Captured Gateway task process exited before termination");
   const matchesOwner = (current: NonNullable<typeof owner>, pid?: number) =>
@@ -191,8 +195,11 @@ async function resolveScheduledTaskGatewayOwnership(
     exited,
     assertProcessCurrent,
     acquireTerminationExclusion() {
-      if (process.platform === "win32" && starts.size === 0) {
+      if (process.platform === "win32") {
         for (const pid of pids) {
+          if (starts.has(pid)) {
+            continue;
+          }
           starts.set(
             pid,
             pid === owner?.pid
@@ -252,12 +259,13 @@ async function resolveLegacyScheduledTaskOwnedGatewayPids(
   command: GatewayServiceCommandConfig | null,
   port: number,
   probeHosts?: readonly string[],
+  captured?: { pid: number; startedAt: number | null; starts: Map<number, number | null> },
 ): Promise<number[]> {
   const installedArguments = command?.programArguments;
   if (!installedArguments?.length) {
     return [];
   }
-  const snapshot = readWindowsProcessSnapshot();
+  const snapshot = readWindowsProcessSnapshot(undefined, captured ? "ancestors" : "inspect");
   if (process.platform === "win32" && snapshot) {
     // Cancel the captured supervisor before its child so an intentional stop cannot restart it.
     const supervisorPid = findInstalledProcessPid(
@@ -276,6 +284,13 @@ async function resolveLegacyScheduledTaskOwnedGatewayPids(
     }
     if (supervisorPid) {
       return [supervisorPid];
+    }
+    if (captured) {
+      const ancestors = findForwardedGatewayAncestors(snapshot, installedArguments, captured);
+      for (const [pid, startedAt] of ancestors) {
+        captured.starts.set(pid, startedAt);
+      }
+      return [...ancestors.keys()].toReversed();
     }
     // A listener can be dual-stack or belong to another task; Windows control requires CIM argv proof.
     return [];
@@ -354,8 +369,11 @@ export async function readBoundedScheduledTaskProcess(
     return null;
   }
   const gateway = shouldManageGatewayListenerPort(env);
+  const runtimeArguments = gateway
+    ? resolveServiceRuntimeArguments(command.programArguments)
+    : command.programArguments;
   let pid = gateway
-    ? findInstalledGatewayChildPid(snapshot, port, command.programArguments)
+    ? findInstalledGatewayChildPid(snapshot, port, command.programArguments, runtimeArguments)
     : findInstalledProcessPid(snapshot, port, command.programArguments, isNodeHostArgv);
   if (pid === null && gateway && parseTcpPortFromArgs(command.programArguments) === null) {
     // Identical argv can serve different profiles/ports; an environment port needs its scoped owner.
@@ -366,7 +384,7 @@ export async function readBoundedScheduledTaskProcess(
       const argv = parseWindowsNativeCommandLine(entry.CommandLine ?? "");
       return (
         argv !== null &&
-        (matchesInstalledProgramArguments(argv, command.programArguments) ||
+        (matchesInstalledProgramArguments(argv, runtimeArguments) ||
           matchesInstalledGatewayChildArguments(argv, command.programArguments))
       );
     });
@@ -391,22 +409,7 @@ export async function readBoundedScheduledTaskProcess(
       }
     }
   }
-  if (
-    pid === null &&
-    gateway &&
-    snapshot.some((entry) => {
-      const argv = parseWindowsNativeCommandLine(entry.CommandLine ?? "");
-      return (
-        getSnapshotProcessId(entry) !== null &&
-        argv !== null &&
-        matchesInstalledProgramArguments(argv, [
-          ...command.programArguments,
-          WINDOWS_TASK_SUPERVISOR_FLAG,
-        ])
-      );
-    })
-  ) {
-    // A surviving supervisor can still create a child; neither state nor a free port proves absence.
+  if (pid === null && gateway && hasInstalledGatewayLauncher(snapshot, command.programArguments)) {
     return null;
   }
   // An exact match proves presence; only a complete snapshot can prove absence.

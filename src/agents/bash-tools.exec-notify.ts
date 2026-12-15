@@ -12,7 +12,10 @@ import { runWithoutSessionActorStorage } from "../config/sessions/session-actor-
 import { isMissingOwedExecRequester } from "../config/sessions/session-pending-input-value.js";
 import { captureQueuedOperatorRecoverySource } from "../gateway/operator-run-recovery-source.js";
 import { restoreGatewayQueuedOperatorRecovery } from "../gateway/operator-run-recovery.js";
-import type { GatewayRequestContext } from "../gateway/server-methods/types.js";
+import type {
+  GatewayContextResolver,
+  GatewayRequestContext,
+} from "../gateway/server-methods/types.js";
 import { prepareSessionPrincipalRunAuthority } from "../gateway/session-sharing-authorization-async.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { resolveEventSessionKeyForPolicy } from "../infra/event-session-routing.js";
@@ -25,7 +28,10 @@ import {
   SystemEventQueueFullError,
 } from "../infra/system-events.js";
 import { logWarn } from "../logger.js";
-import { getInProcessGatewayRequestContext } from "../plugins/runtime/gateway-request-scope.js";
+import {
+  bindGatewayContextResolver,
+  getInProcessGatewayRequestContext,
+} from "../plugins/runtime/gateway-request-scope.js";
 import { isGatewayRestartDraining } from "../process/gateway-work-admission.js";
 import { isIncognitoSessionKey, parseAgentSessionKey } from "../routing/session-key.js";
 import { chatRef, type ChatRef } from "../sessions/chat-ref.js";
@@ -77,6 +83,7 @@ export function prepareExecExitNotification(
   if (!owner) {
     return undefined;
   }
+  const { operatorAuthority, gatewayContextResolver } = getGatewayToolCallerIdentity() ?? {};
   // Fork branch-native #190472 (bf164e56334), beside upstream #185476's tool-caller capture. Drop
   // notifyRequester/completionRequester and exec-completion-requester.ts when a tag carries #190472.
   // The completion continues its starting sender's work only on that turn's own route.
@@ -84,7 +91,7 @@ export function prepareExecExitNotification(
   const requester =
     session.notifyRequester && route?.channel ? { ...session.notifyRequester, route } : undefined;
   return captureSessionEventTarget(owner, targetKey, {
-    operatorAuthority: getGatewayToolCallerIdentity()?.operatorAuthority,
+    operatorAuthority,
     retainScheduledOrigin: true,
     runtimePolicySessionKey: targetKey === session.sessionKey ? runtimePolicySessionKey : undefined,
     // The completion continues the requester's own command, not a new sender's request.
@@ -95,6 +102,7 @@ export function prepareExecExitNotification(
       if (oneShot && sessionsYieldAvailable) {
         session.exitWakeAfterYield = true;
       }
+      bindGatewayContextResolver(target, gatewayContextResolver);
       session.notifySessionTarget = target;
     },
     (error: unknown) => {
@@ -272,13 +280,14 @@ export async function maybeNotifyOnExit(
   session: ProcessSession,
   status: "completed" | "failed",
   subagentSession: boolean,
+  resolveGatewayContext: GatewayContextResolver = getInProcessGatewayRequestContext,
 ) {
   const chat = processChat(session);
   clearTimeout(execStallDeadlines.get(session));
   execStallDeadlines.delete(session);
   const resume = chat ? execYieldResumes.get(chat) : undefined;
   if (!resume?.awaited.has(session)) {
-    return notifyOnExit(session, status, subagentSession);
+    return notifyOnExit(session, status, subagentSession, resolveGatewayContext);
   }
   try {
     const eventText = prepareExecExitWake(session, status);
@@ -396,6 +405,7 @@ export async function captureOwedRequesterTarget(
     assertCurrent,
   });
   assertAuthorized = authorized.assertCurrent;
+  bindGatewayContextResolver(target, context.resolveGatewayContext);
   return { target, release: authorized.release };
 }
 
@@ -416,10 +426,11 @@ export function wakeOwedExec(
   try {
     receipt = enqueueSessionEvent(owed.text, {
       ...options,
-      ...(storedRetries !== undefined ? { execResultStored: true } : {}),
+      execResultStored: storedRetries !== undefined,
       agentId: owed.to.agentId,
       sessionKey: owed.to.sessionKey,
       source: "exec",
+      sourceRunId: owed.originFacts?.sourceRunId,
       contextKey: owed.id,
       sourceTurnId: owed.id,
     });
@@ -473,6 +484,7 @@ async function notifyOnExit(
   session: ProcessSession,
   status: "completed" | "failed",
   subagentSession: boolean,
+  resolveGatewayContext: GatewayContextResolver,
 ) {
   const eventText = prepareExecExitWake(session, status);
   const sessionKey = session.sessionKey?.trim();
@@ -516,7 +528,7 @@ async function notifyOnExit(
         kind: "exec",
         text: eventText,
         // Restart recovery replays the requester through admission, not the session principal.
-        originFacts: { operatorSource },
+        originFacts: { operatorSource, sourceRunId: session.startedByRunId },
       };
       // The completion outlives the turn that started the command, so it stores and wakes under
       // its own session actor and work scope: an incognito turn's actor and signal end with it.
@@ -549,7 +561,7 @@ async function notifyOnExit(
               admitted = await captureOwedRequesterTarget(
                 owed.to,
                 session.operatorSource,
-                getInProcessGatewayRequestContext(),
+                resolveGatewayContext(),
                 () => target.assertCurrent?.(),
               );
             } catch (error) {
@@ -569,7 +581,6 @@ async function notifyOnExit(
             owed,
             {
               ...eventOptions,
-              sourceRunId: session.startedByRunId,
               expectedTarget: admitted?.target ?? target,
             },
             (cancel) => recordNotifyOnExitRemoval(session, cancel),

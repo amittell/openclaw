@@ -8283,6 +8283,54 @@ describe("ci workflow guards", () => {
     );
   });
 
+  it("installs pinned Bun for a packed Node PTY proof without installing it for other process tests", () => {
+    const groups = [
+      ["pty", "src/process/terminal-pty-node.test.ts"],
+      ["other", "src/process/terminal-pty-node.failure.test.ts"],
+    ].map(([name, file]) => ({
+      checkName: `checks-node-${name}`,
+      shardName: name,
+      groups: [
+        {
+          configs: ["test/vitest/vitest.process.config.ts"],
+          includePatterns: [file],
+          shard_name: name,
+        },
+      ],
+      requiresDist: false,
+      runner: "ubuntu-24.04",
+    }));
+    const manifest = runCiManifestFixture({
+      bundledPlanner: true,
+      bunTestRuntime: true,
+      runtimeJobs: true,
+      eventName: "workflow_dispatch",
+      scopeEnv: { OPENCLAW_CI_TEST_RUNTIME_POLICY: "dual-all" },
+      nodeTestShards: groups,
+    });
+    expect(manifest.status, manifest.output).toBe(0);
+    const rows = readJsonOutput(manifest.outputs, "checks_node_core_nondist_matrix").include;
+    const job = readCiWorkflow().jobs["checks-node-core-test-nondist-shard"];
+    const setup = requiredWorkflowStep(job.steps, "Setup pinned Bun test runtime");
+    for (const [checkName, needsBun] of [
+      ["checks-node-pty (node)", true],
+      ["checks-node-other (node)", false],
+    ]) {
+      const row = rows.find(
+        (candidate: { check_name: string }) => candidate.check_name === checkName,
+      );
+      expect(row).toMatchObject({ groups_gzip_base64: expect.any(String) });
+      expect(
+        evaluateWorkflowCondition(setup.if, {
+          eventName: "workflow_dispatch",
+          matrix: row,
+          repository: "openclaw/openclaw",
+          runAttempt: 1,
+        }),
+      ).toBe(needsBun);
+    }
+  });
+
   it.each(["bun-all", "dual-all"])("schedules independent required %s runtime jobs", (policy) => {
     const targets = ["src/cli/cli-process-diagnostics.test.ts", "src/utils/fixture.test.ts"];
     const manifest = runCiManifestFixture({
@@ -11536,9 +11584,10 @@ describe("ci workflow guards", () => {
       const root = tempDirs.make("openclaw-production-artifact-command-");
       mkdirSync(path.join(root, "test/vitest"), { recursive: true });
       mkdirSync(path.join(root, "scripts"), { recursive: true });
+      const configPath = "test/vitest/vitest.ui-e2e.config.ts";
       writeFileSync(
-        path.join(root, "test/vitest/vitest.ui-e2e.config.ts"),
-        supported ? "// ui-e2e-production-artifact-contract-v1" : "export default {};",
+        path.join(root, configPath),
+        supported ? readFileSync(configPath) : "export default {};",
       );
       const receipt = path.join(root, "invocation.json");
       writeFileSync(

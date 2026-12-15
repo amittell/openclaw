@@ -104,6 +104,9 @@ async function takeRunSlot(
       // Registered before asking, so a slot handed out in between still wakes this run.
       next = awaitCronRunQueueTurn(state, signal);
       const answer = await settle().catch((error: unknown) => {
+        if (pending.options.streamBatch !== undefined) {
+          throw error;
+        }
         state.deps.log.warn(
           { jobId: run.job.id, err: String(error) },
           "cron: run slot request failed; still waiting",
@@ -232,7 +235,13 @@ export async function launchCronRun(
     executionJob.state.startupCatchupAtMs !== undefined
   ) {
     // Startup staggering changes the wake time, not the occurrence's delivery age.
-    executionJob.state.nextRunAtMs = parseAbsoluteTimeMs(executionJob.schedule.at) ?? undefined;
+    // Re-enabling an attempted one-shot gives it a fresh occurrence at activation.
+    const scheduledAtMs = parseAbsoluteTimeMs(executionJob.schedule.at) ?? undefined;
+    const { lastRunAtMs, scheduleActivatedAtMs } = executionJob.state;
+    executionJob.state.nextRunAtMs =
+      scheduledAtMs !== undefined && lastRunAtMs !== undefined && lastRunAtMs >= scheduledAtMs
+        ? Math.max(scheduledAtMs, scheduleActivatedAtMs ?? scheduledAtMs)
+        : scheduledAtMs;
   }
   const activeJobMarker = manual
     ? markManualCronJobActive(state, entry.job, entry.runReceipt)

@@ -8,7 +8,6 @@ import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../../plugins/runtime.js";
 import { NodeRegistry } from "../node-registry.js";
 import { makeClient, registerNodeSession } from "../node-registry.test-helpers.js";
-import { gatewayHandlerRequest } from "../request-frame.test-support.js";
 import { createDirectChatContext } from "../server-chat.agent-events.test-helpers.js";
 import { createTerminalLaunchPolicy } from "../terminal/launch.js";
 import { TerminalSessionManager } from "../terminal/session-manager.js";
@@ -53,10 +52,8 @@ describe.each(["codex.terminal.start.v1", "anthropic.claude.terminal.resume.v1"]
       });
       const respond = vi.fn();
       const isConnectionActive = vi.fn(() => true);
-      const requireCliAgents = command.includes(".start.");
-      const method = requireCliAgents ? "sessions.catalog.startTerminal" : "terminal.open";
       const opts = {
-        ...gatewayHandlerRequest(method, {}),
+        req: { type: "req", id: "test", method: "terminal.open" },
         client: { connId: "conn-1", connect: {} },
         respond,
         context: {
@@ -69,6 +66,7 @@ describe.each(["codex.terminal.start.v1", "anthropic.claude.terminal.resume.v1"]
           logGateway: { info: vi.fn() },
         },
       } as unknown as Parameters<typeof openTerminalSession>[0];
+      const requireCliAgents = command.includes(".start.");
       const opening = openTerminalSession(opts, {
         agentId: "main",
         cols: 80,

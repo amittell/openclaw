@@ -1,6 +1,5 @@
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { ToolInterruptedByUser } from "../../packages/agent-core/src/tool-interruption.js";
-import { resolveStateDir } from "../config/paths.js";
 import type { ShellCallReceipt } from "../config/sessions/transcript-shell-receipt.js";
 import { createAbortError } from "../infra/abort-signal.js";
 import { captureDiagnosticToolExecutionAwaiting } from "../infra/diagnostic-tool-execution-liveness.js";
@@ -13,10 +12,7 @@ import {
   resolveExecModePolicy,
 } from "../infra/exec-approvals.js";
 import type { ExecAutoReviewer } from "../infra/exec-auto-review.js";
-import {
-  rejectUnsafeExecControlShellCommand,
-  rejectUnsafeExecLiveStateSqliteShellCommand,
-} from "../infra/exec-control-command-guard.js";
+import { rejectUnsafeExecControlShellCommand } from "../infra/exec-control-command-guard.js";
 import { captureExecRequestProcessOwnership } from "../infra/exec-request-context.js";
 import { resolveExecSafeBinRuntimePolicy } from "../infra/exec-safe-bin-runtime-policy.js";
 import { logInfo } from "../logger.js";
@@ -24,6 +20,7 @@ import { parseAgentSessionKey, resolveAgentIdFromSessionKey } from "../routing/s
 import { isSecretEgressProxyActive } from "../secrets/egress-proxy/registry.js";
 import type { SecretStoreExecEnvironment } from "../secrets/store/secret-store.js";
 import { createDeferredCore } from "../shared/deferred.js";
+import { runInDetachedAsyncContext } from "../shared/detached-async-context.js";
 import { captureOpenClawStateReadWorkerContext } from "../state/openclaw-state-worker-context.js";
 import { bindAgentToolAvailability } from "./agent-tool-availability.js";
 import { reserveServiceSlot } from "./bash-process-adopted.js";
@@ -67,6 +64,7 @@ import type { ExecToolDefaults } from "./bash-tools.exec-types.js";
 import { formatUnavailableWorkdirFailure, resolveExecWorkdir } from "./bash-tools.exec-workdir.js";
 import { createExecSchema, execSchema } from "./bash-tools.schemas.js";
 import { clampWithDefault, readEnvInt } from "./bash-tools.shared.js";
+import { isAcceptedTurnHandoff } from "./embedded-agent-runner/run/attempt-sessions-yield.js";
 import {
   createExecToolExecutionTimeoutResolver,
   resolveExecLifetime,
@@ -77,9 +75,19 @@ import { bindShellProcess, markShellCallResult } from "./shell-call-receipt.js";
 import { EXEC_TOOL_DISPLAY_SUMMARY } from "./tool-description-presets.js";
 import { resolveExecTitle } from "./tool-display-exec.js";
 import type { AgentToolWithMeta } from "./tools/common.js";
-import { withoutGatewayToolCallerIdentity } from "./tools/gateway-caller-context.js";
 
 type GatewayApprovalResult = Awaited<ReturnType<typeof processGatewayAllowlist>>;
+
+function waitForExecOutcome(outcome: ExecProcessHandle["promise"]) {
+  return runInDetachedAsyncContext(() => {
+    const backgrounded = createDeferredCore<{ status: "backgrounded" }>();
+    const result = Promise.race([
+      outcome.then((value) => ({ status: "settled" as const, outcome: value })),
+      backgrounded.promise,
+    ]);
+    return { backgrounded, result };
+  });
+}
 
 export function createExecTool(defaults?: ExecToolDefaults) {
   const secretEgressEnabled = isSecretEgressProxyActive();
@@ -331,14 +339,15 @@ export function createExecTool(defaults?: ExecToolDefaults) {
         throw new Error(
           [
             "exec host=sandbox requires a sandbox runtime for this session.",
-            'Enable sandbox mode (`agents.defaults.sandbox.mode="non-main"` or `"all"`) or use host=auto/gateway/node.',
+            "This session is not sandboxed under the current sandbox mode.",
+            'Enable sandbox mode (`agents.defaults.sandbox.mode="all"`, or `agents.entries.<id>.sandbox.mode="all"` for an agent override) or set tools.exec.host to "gateway" with approvals (`tools.exec.mode="ask"`).',
           ].join("\n"),
         );
       }
       if (!params.command) {
         throw new Error("Provide a command to start.");
       }
-      await rejectUnsafeExecControlShellCommand(params.command);
+      await rejectUnsafeExecControlShellCommand(params.command, host);
       let workdir: string | undefined;
       let containerWorkdir = sandbox?.containerWorkdir;
       let discardPreparedSandboxWorkdir: (() => void) | null = null;
@@ -378,12 +387,6 @@ export function createExecTool(defaults?: ExecToolDefaults) {
       } else {
         workdir = workdirResolution.remoteCwd;
       }
-      if (host === "gateway" && workdir) {
-        await rejectUnsafeExecLiveStateSqliteShellCommand(params.command, {
-          stateDir: resolveStateDir(),
-          workdir,
-        });
-      }
       let receipt: ShellCallReceipt | undefined;
       // A deferred approval can dispatch after this tool returns. Admit its owner
       // before handing it work, or admit the synchronous dispatch after preflight.
@@ -401,7 +404,6 @@ export function createExecTool(defaults?: ExecToolDefaults) {
       let run: ExecProcessHandle;
       // A model timeout below the default returns a handle then; the command keeps running.
       let returnAfterMs: number | undefined;
-      let settled = false;
       try {
         if (elevatedRequested) {
           logInfo("exec: elevated command");
@@ -487,6 +489,12 @@ export function createExecTool(defaults?: ExecToolDefaults) {
           return finish(
             await executeNodeHostCommand({
               ...hostApprovalParams(),
+              // Suppress only the source's extra review. The node still prepares
+              // the command and enforces its own policy; no approval is forged.
+              strictInlineEval:
+                defaults?.sessionFullAccessConsent && security === "full" && ask === "off"
+                  ? false
+                  : defaults?.strictInlineEval,
               pty: params.pty,
               workdir,
               executionContext,
@@ -606,6 +614,7 @@ export function createExecTool(defaults?: ExecToolDefaults) {
           ...processOwnership(params.background === true),
           scopeKey: defaults?.scopeKey,
           sessionKey: notifySessionKey,
+          startedByRunId: defaults?.runId,
           // The producing turn's policy key applies only when the notice returns to its own session.
           runtimePolicySessionKey:
             notifySessionKey === (defaults?.runSessionKey ?? defaults?.sessionKey)
@@ -625,12 +634,8 @@ export function createExecTool(defaults?: ExecToolDefaults) {
           approvalTransport,
           initiateSpawn: gatewayApproval?.initiateSpawn,
           releaseSpawn: gatewayApproval?.releaseSpawn,
-          onSettledBeforeNotify: () => {
-            settled = true;
-          },
         });
         bindShellProcess(run.session, receipt);
-        run.session.startedByRunId = defaults?.runId;
         discardPreparedSandboxWorkdir = null;
       } catch (error) {
         gatewayApproval?.releaseSpawn?.();
@@ -642,20 +647,10 @@ export function createExecTool(defaults?: ExecToolDefaults) {
       let yieldTimer: NodeJS.Timeout | null = null;
       let registeredAbortSignal: AbortSignal | null = null;
       let toolAborted = false;
-      // Neither the race nor its losing process promise may retain this turn's
-      // caller context after a background result has returned.
-      const backgrounded = withoutGatewayToolCallerIdentity(() =>
-        createDeferredCore<{ status: "backgrounded" }>(),
-      );
-      const result = withoutGatewayToolCallerIdentity(() =>
-        Promise.race([
-          run.promise.then((outcome) => ({ status: "settled" as const, outcome })),
-          backgrounded.promise,
-        ]),
-      );
+      const { backgrounded, result } = waitForExecOutcome(run.promise);
 
       const onYieldNow = () => {
-        if (yielded || toolAborted || run.session.finalizing || settled) {
+        if (yielded || toolAborted || run.session.finalizing || run.session.exited) {
           return;
         }
         yielded = true;
@@ -678,12 +673,14 @@ export function createExecTool(defaults?: ExecToolDefaults) {
         if (yielded || run.session.backgrounded) {
           return;
         }
-        // A new message ends the wait, not the command: it keeps running and wakes on exit.
-        if (signal?.reason instanceof ToolInterruptedByUser) {
+        const reason: unknown = signal?.reason;
+        if (
+          reason instanceof ToolInterruptedByUser ||
+          (allowBackground && isAcceptedTurnHandoff(reason))
+        ) {
           onYieldNow();
           return;
         }
-        const reason: unknown = signal?.reason;
         if (run.session.durable && isAgentRunRestartAbortReason(reason)) {
           // The launch already has a saved owner. End the invocation even before it yields.
           backgrounded.reject(reason);

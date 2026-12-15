@@ -12,6 +12,7 @@ import { CronAgentSelectionRequiredError } from "../agent-id.js";
 import { resolveCronJobConfigRevision } from "../config-revision.js";
 import type { CronServiceContract } from "../service-contract.js";
 import type { CronJob } from "../types.js";
+import type { DeferredHookAction } from "../wake-contract.js";
 import {
   computeJobNextRunAtMs,
   hasScheduledNextRunAtMs,
@@ -21,12 +22,19 @@ import {
 import {
   resolveCronNotificationQueueOwner,
   resolveCronFailureAlertSessionRoute,
-  type CronFailureAlertRoute,
-  type CronNotificationJob,
+  type CronNotificationIntent,
   type CronNotificationRouting,
 } from "./notification-intents.js";
 import { resolveForcePreservedOneShotAtMs } from "./one-shot-schedule.js";
 import type { CronServiceState } from "./state.js";
+import { preparesCronSessionEvents } from "./timer-session-route.js";
+
+function isRunningOnceReceiver(job: CronJob): boolean {
+  return (
+    job.trigger?.once === true &&
+    (typeof job.state.runningAtMs === "number" || isCronJobActive(job.id))
+  );
+}
 
 export function resolveDeferredReceiverRunAt(
   job: CronJob,
@@ -68,25 +76,27 @@ export function resolveDeferredReceiverRunAt(
 /** Keeps safety notices with their creator and limits failure routes to explicit origins. */
 export async function enqueueCronNotification(
   state: CronServiceState,
-  job: CronNotificationJob,
-  text: string,
-  kind: "auto-disabled" | "failure-alert",
+  notification: Exclude<CronNotificationIntent, { kind: "failure-repair" }>,
   routing: CronNotificationRouting,
-  options?: { failedTransport?: true; failureAlertRoute: CronFailureAlertRoute },
+  options?: { failedTransport: true },
 ): Promise<void> {
+  const { job, kind } = notification;
+  const text = kind === "failure-alert" ? (notification.payload.text ?? "") : notification.text;
+  const failureRoute = kind === "failure-alert" ? notification.route : undefined;
   const owner = resolveCronNotificationQueueOwner(job, kind);
   const agentId = owner.agentId ?? normalizeOptionalAgentId(routing.defaultAgentId);
   if (!agentId) {
     throw new CronAgentSelectionRequiredError();
   }
   const alertSession =
-    options && resolveCronFailureAlertSessionRoute(job, agentId, options.failureAlertRoute);
+    failureRoute && resolveCronFailureAlertSessionRoute(job, agentId, failureRoute);
   const sessionKey = alertSession ? alertSession.sessionKey : owner.sessionKey;
   const privateFallback =
     options?.failedTransport &&
+    failureRoute &&
     (Boolean(alertSession?.conversationKey) ||
-      options.failureAlertRoute.target === "owner" ||
-      options.failureAlertRoute.directPolicy === "block");
+      failureRoute.target === "owner" ||
+      failureRoute.directPolicy === "block");
   const deliveryContext = privateFallback
     ? { channel: INTERNAL_MESSAGE_CHANNEL }
     : sessionKey || (kind === "auto-disabled" && agentId)
@@ -100,6 +110,9 @@ export async function enqueueCronNotification(
     sessionKey,
     contextKey: `cron:${job.id}:${kind}`,
     jobId: job.id,
+    ...(kind === "auto-disabled" && notification.skipRepairAfterPost
+      ? { skipRepairAfterPost: true as const }
+      : {}),
     ...(alertSession?.conversationKey ? { requireExactSessionKey: true as const } : {}),
     ...(privateFallback ? { deliver: false as const } : {}),
     ...(sessionKey ? {} : { createIfMissing: true as const }),
@@ -124,6 +137,7 @@ export async function enqueueCronNotification(
 export async function wake(
   state: CronServiceState,
   opts: Parameters<CronServiceContract["wake"]>[0] & {
+    hookAction?: DeferredHookAction;
     coalescing?: { onOutcome: (outcome: "queued" | "coalesced") => void };
   },
 ): ReturnType<CronServiceContract["wake"]> {
@@ -205,16 +219,17 @@ export async function wake(
   let receiver: Receiver | undefined;
   let inWindow: Receiver | undefined;
   const waiting = new Map<string, Receiver>();
-  const closedCron: Receiver[] = [];
-  let uncertainAtMs = Infinity;
+  const closedRepeating: Receiver[] = [];
   for (const candidate of state.store?.jobs ?? []) {
+    if ((opts.hookAction === "wake" && candidate.trigger) || isRunningOnceReceiver(candidate)) {
+      continue;
+    }
     const runAtMs = resolveDeferredReceiverRunAt(candidate, nowMs, userTimezone);
     if (
       !target?.agentId ||
       !target.sessionKey ||
-      (candidate.payload.kind !== "agentTurn" &&
-        !(candidate.sessionTarget === "main" && candidate.payload.kind === "systemEvent")) ||
-      !(candidate.sessionTarget === "main" || candidate.sessionTarget.startsWith("session:")) ||
+      !preparesCronSessionEvents(candidate) ||
+      (candidate.payload.kind === "systemEvent" && candidate.sessionTarget !== "main") ||
       runAtMs === undefined
     ) {
       continue;
@@ -243,18 +258,16 @@ export async function wake(
       if (earlierThan(slot, waiting.get(key))) {
         waiting.set(key, slot);
       }
-    } else if (candidate.schedule.kind === "cron") {
-      closedCron.push(slot);
     } else {
-      // An interval's next run depends on when its pending slot settles.
-      uncertainAtMs = Math.min(uncertainAtMs, runAtMs);
+      closedRepeating.push(slot);
     }
   }
   if (receiver && receiver !== inWindow && (inWindow || waiting.size > 1)) {
     let best = inWindow;
+    let receiverMayRunAtMs = Infinity;
     // Without an in-window slot, allow the next daily opening to cross a skipped DST hour.
     let bestAtMs = inWindow?.runAtMs ?? Math.max(nowMs, receiver.runAtMs) + 48 * 3_600_000;
-    for (const slot of [...waiting.values(), ...closedCron]) {
+    for (const slot of [...waiting.values(), ...closedRepeating]) {
       const { job, runAtMs } = slot;
       const pendingMs = Math.max(nowMs, runAtMs);
       const cron = job.schedule.kind === "cron";
@@ -271,15 +284,20 @@ export async function wake(
       if (at === undefined || at > bestAtMs) {
         continue;
       }
-      if (cron && at !== opening && !isCronWithinActiveHours(job.activeHours, at, userTimezone)) {
-        // Don't project through more windows when the schedule and active hours still miss.
-        uncertainAtMs = Math.min(uncertainAtMs, at);
+      if (
+        job.schedule.kind === "every" ||
+        (cron && at !== opening && !isCronWithinActiveHours(job.activeHours, at, userTimezone))
+      ) {
+        // Only the original receiver's uncertain timing can justify keeping the notice there.
+        if (slot === receiver) {
+          receiverMayRunAtMs = at;
+        }
       } else if (at < bestAtMs || earlierThan(slot, best)) {
         best = slot;
         bestAtMs = at;
       }
     }
-    if (best && (bestAtMs < uncertainAtMs || receiver.job.schedule.kind === "at")) {
+    if (best && bestAtMs < receiverMayRunAtMs) {
       receiver = best;
     }
   }
@@ -307,6 +325,7 @@ export async function wake(
       !state.deps.cronEnabled ||
       state.stopped ||
       !currentJob ||
+      isRunningOnceReceiver(currentJob) ||
       resolveDeferredReceiverRunAt(currentJob, state.deps.nowMs(), userTimezone) === undefined ||
       resolveCronJobConfigRevision(currentJob) !== revision
     ) {

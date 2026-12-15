@@ -69,13 +69,24 @@ failure to every child that owes a completion, including legacy rows without an
 explicit completion mode. There is no retry ladder, suspension or expiry. The
 entry is not shown as a chat row.
 
-If no requester turn is running, the chat shows a short notice for an
-undelivered result or a child that did not complete successfully. A successful
-child without a result still appears in requester history but does not show a
-chat notice. The notice is chat-only and carries no result, for example:
-`Child "<label>" finished, but its result couldn't reach this chat: <reason>. Send a message to continue.`
-A running requester turn reads the history entry on its next model call and
-gets no chat notice.
+The same fallback preserves a paused child's unanswered request for instructions
+when its pause notice cannot reach the parent. The child stays paused and still
+owes its completion; only the notice is consumed. The parent can answer the
+request with `sessions_send`. The idle notice says the task needs your input and
+prompts you to send a message. It does not repeat internal delivery errors.
+
+If no requester turn is running at that moment, the Control UI shows a **System**
+row for an undelivered result, a failed child, or a paused child that needs
+input. A successful child without a result leaves no notice. The row does not
+include the result. For recognized AI service failures, it gives a plain reason,
+for example `because the AI service reached its usage limit`, and says the
+status is saved for the next turn. It never repeats the raw delivery error;
+that error is in the Gateway log entry `Subagent status appended to requester
+history`. A running requester reads the history entry on its next model call
+and gets no System row.
+
+A result queued for a busy requester is not a delivery failure. The queue
+delivers it when the requester can accept it, without another user message.
 
 The entry names the child label, session and run, and its status:
 
@@ -86,6 +97,9 @@ The entry names the child label, session and run, and its status:
   "If you still need this work, resume it with sessions_send or start a new child
   with sessions_spawn.";
 - `killed`.
+
+A paused request uses `waiting for instructions`, followed by the child's
+acknowledgment and guidance to reply to it.
 
 The parent reads the entry on its next turn and decides whether to tell the user,
 resume the child, start a new child or ignore it. A yielded requester whose
@@ -157,9 +171,13 @@ parent as soon as it and its descendants settle. Siblings that are still running
 or paused on their own `sessions_yield`, keep their completion wake and wake the
 parent again when they finish; a result is delivered once. The wake names the
 siblings that are still working, so the parent can act on the ready results or
-call `sessions_yield` again to wait for the rest. A still-running child from an
-earlier requester turn does not delay that batch's result; the earlier batch
-retains its own completion wake.
+call `sessions_yield` again to wait for the rest. A parent that is not itself a
+subagent may also end that turn with `NO_REPLY` when nothing needs the user's
+attention yet; the remaining results wake it again. In that turn, a reply whose
+last line is `NO_REPLY` is silent as a whole, and so is a turn that ends at an
+`already_pending` re-yield: text written before either stays in the transcript
+but is not delivered. A still-running child from an earlier requester turn does
+not delay that batch's result; the earlier batch retains its own completion wake.
 
 Private results are addressed to the current requester chat by its recorded agent
 and session key, regardless of the session store path recorded at spawn. If a new

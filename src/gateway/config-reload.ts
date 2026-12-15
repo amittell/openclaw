@@ -537,13 +537,7 @@ export function startGatewayConfigReloader(
       ) {
         // The watcher can publish before the writer's notification arrives. Consume
         // that accepted runtime, not the notification's unresolved SecretRefs.
-        await acceptCurrentRuntimeEcho(
-          initialEpoch,
-          sourceSnapshot,
-          true,
-          assertInvokerOwned,
-          candidate,
-        );
+        await acceptCurrentRuntimeEcho(initialEpoch, sourceSnapshot, true, assertInvokerOwned);
         settleRuntimeApplication();
         return completeApplication();
       }
@@ -685,7 +679,6 @@ export function startGatewayConfigReloader(
     snapshot: ConfigFileSnapshot,
     runtimeApplied: boolean,
     assertLeaseOwned: () => void,
-    candidate?: GatewayConfigReloadCandidate,
   ) => {
     const sourceOnly = runtimeApplied ? undefined : lastSourceOnly;
     const runtimeRefresh = runtimeApplied ? currentRuntimeRefresh : sourceOnly?.runtimeRefresh;
@@ -707,29 +700,23 @@ export function startGatewayConfigReloader(
       ...(runtimeRefresh ? { runtimeRefresh } : {}),
       markRuntimeCommitted: () => {},
     };
-    await runAcceptedTransaction(async () => {
-      await appliedRevision.flush(currentConfig);
-      assertLeaseOwned();
-      if (!ownership.isCurrent()) {
-        throw new GatewayConfigReloadSupersededError();
-      }
-      await opts.onConfigAccepted?.(
-        sourceOnly?.config ?? currentConfig,
-        ownership,
-        sourceOnly?.sourceConfig ?? currentSourceConfig,
-        { runtimeApplied },
-      );
-      assertLeaseOwned();
-      if (!ownership.isCurrent()) {
-        throw new GatewayConfigReloadSupersededError();
-      }
-      if (snapshot.valid && typeof snapshot.hash === "string") {
-        await updateAcceptedSnapshot(hashConfigRaw(snapshot.raw), snapshot.parsed);
-      }
-    }, candidate);
-    source.accept(transactionEpoch);
-    if (snapshot.valid) {
-      await source.acceptPaths(snapshot.includedPaths ?? []);
+    await appliedRevision.flush(currentConfig);
+    assertLeaseOwned();
+    if (!ownership.isCurrent()) {
+      throw new GatewayConfigReloadSupersededError();
+    }
+    await opts.onConfigAccepted?.(
+      sourceOnly?.config ?? currentConfig,
+      ownership,
+      sourceOnly?.sourceConfig ?? currentSourceConfig,
+      { runtimeApplied },
+    );
+    assertLeaseOwned();
+    if (!ownership.isCurrent()) {
+      throw new GatewayConfigReloadSupersededError();
+    }
+    if (snapshot.valid && typeof snapshot.hash === "string") {
+      await updateAcceptedSnapshot(hashConfigRaw(snapshot.raw), snapshot.parsed);
     }
   };
 
@@ -870,12 +857,18 @@ export function startGatewayConfigReloader(
         acceptedSourceSnapshot &&
         configSourceSnapshotsMatch(snapshot, acceptedSourceSnapshot)
       ) {
-        await acceptCurrentRuntimeEcho(
-          transactionEpoch,
-          snapshot,
-          snapshot.hash !== lastSourceOnly?.hash,
-          assertLeaseOwned,
+        await runAcceptedTransaction(() =>
+          acceptCurrentRuntimeEcho(
+            transactionEpoch,
+            snapshot,
+            snapshot.hash !== lastSourceOnly?.hash,
+            assertLeaseOwned,
+          ),
         );
+        source.accept(transactionEpoch);
+        if (snapshot.valid) {
+          await source.acceptPaths(snapshot.includedPaths ?? []);
+        }
         return;
       }
       acceptedSourceSnapshot = undefined;
@@ -1018,9 +1011,9 @@ export function startGatewayConfigReloader(
       withPluginLifecycleLeaseAsync(
         { signal: lifecycle.signal, processBound: true },
         async (lease) => {
+          await lease.assertOwned();
           enteredReload = true;
           leaseRetryDelayMs = 0;
-          await lease.assertOwned();
           await runReload(() => lease.assertCurrent());
         },
       ),
@@ -1043,8 +1036,8 @@ export function startGatewayConfigReloader(
         opts.log.warn(`config reload retry in ${leaseRetryDelayMs}ms: ${String(error)}`);
       } else {
         if (!enteredReload) {
-          // The maximum-backoff attempt exhausts admission. Retain writer intent
-          // for a later observation, but release its waiting RPC.
+          // Admission failed before runReload took ownership of the receipt.
+          // Keep the saved intent for a later observation and release the RPC.
           settleCandidateApplications(pendingInProcessConfig, "failed");
           settleCandidateApplications(retryCandidate, "failed");
           pending = false;

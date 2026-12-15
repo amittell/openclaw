@@ -294,6 +294,17 @@ extension OpenClawChatViewModel {
                     }
                 }
             }
+            if !self.reconciledOutboxBranchScopes.isSuperset(of: grouped.keys) {
+                let statuses = await outbox.loadCommandStatusesIfAvailable()
+                guard self.healthOK, self.hasCurrentSessionMetadata, !self.isTransportDetached else { return }
+                let unresolvedIDs = Set(grouped.filter { !self.reconciledOutboxBranchScopes.contains($0.key) }
+                    .values.joined().map(\.id))
+                guard let statuses, !statuses.contains(where: { $0.status != .failed && unresolvedIDs.contains($0.id) })
+                else {
+                    self.scheduleOutboxRetry(afterAttempts: 1)
+                    return
+                }
+            }
             self.flushOutboxIfNeeded()
         }
     }
@@ -579,7 +590,7 @@ extension OpenClawChatViewModel {
         id: String = UUID().uuidString,
         text: String,
         draftInput: String?,
-        draftRevision: UInt64,
+        draftRevision: UInt64?,
         draftComposerKey: String,
         draftAttachments: [OpenClawPendingAttachment] = [],
         queueMode: OpenClawChatQueueMode? = nil,
@@ -665,6 +676,9 @@ extension OpenClawChatViewModel {
             }
             return false
         }
+        if let draftConsumption {
+            self.noteComposerDraftConsumed(draftConsumption)
+        }
         // Acceptance is durable even if the user switched sessions during the
         // await. The caller must still retire that session's draft/history.
         // Bubble render and flush scheduling stay with the displayed session
@@ -673,9 +687,6 @@ extension OpenClawChatViewModel {
         guard self.isCurrentSession(session) else { return true }
         if let draftInput, self.input == draftInput, self.composerRevision(for: session.key) == draftRevision {
             self.input = ""
-        }
-        if let draftConsumption {
-            self.noteComposerDraftConsumed(draftConsumption)
         }
         let capturedAttachmentIDs = Set(draftAttachments.map(\.id))
         self.attachments.removeAll { capturedAttachmentIDs.contains($0.id) }

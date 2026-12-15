@@ -16,7 +16,6 @@ import {
   captureGatewayDeviceRevocation,
   invalidateGatewayDeviceRevocation,
 } from "./device-revocation.js";
-import { gatewayRequest } from "./request-frame.test-support.js";
 import type { GatewayRequestHandlerOptions } from "./server-methods/types.js";
 
 const state = vi.hoisted(() => ({
@@ -115,7 +114,7 @@ const publish = vi.fn();
 let runtime: SessionMcpRuntime;
 function options(method: string, params: Record<string, unknown>, profileId = "alice") {
   return {
-    req: gatewayRequest("test", method, params),
+    req: { type: "req", id: "host-file", method, params },
     params,
     client: {
       connId: profileId,

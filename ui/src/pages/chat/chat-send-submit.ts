@@ -26,7 +26,11 @@ import {
   shouldQueueLocalSlashCommand,
 } from "./chat-commands.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
-import { chatGoalCreationObjective, replaceExistingChatGoal } from "./chat-goals.ts";
+import {
+  chatGoalCreationObjective,
+  currentChatGoalSession,
+  replaceExistingChatGoal,
+} from "./chat-goals.ts";
 import { isInitialChatHistoryUnavailable, setChatError } from "./chat-history-state.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import { chatOutboxOwner } from "./chat-outbox-owner.ts";
@@ -80,7 +84,6 @@ import { foldPastedTextAttachments } from "./pasted-text-card.ts";
 import { activeQueuedMessageEdit, retireEditedQueuedMessageSource } from "./queued-message-edit.ts";
 import {
   handleAbortChat,
-  hasAbortableSessionRun,
   hasDirectSessionRun,
   isChatBusy,
   isChatStopCommand,
@@ -129,7 +132,7 @@ export async function handleSendChat(
   const previousMentions = host.chatMentions?.map((mention) => ({ ...mention }));
   const previousReplyTarget = host.chatReplyTarget ? { ...host.chatReplyTarget } : null;
   const previousGoalDraftMode = host.chatGoalDraftMode;
-  const intent = opts?.intent;
+  let intent = opts?.intent;
   const rawMessage = messageOverride ?? host.chatMessage;
   const draftMentions = messageOverride == null ? previousMentions : opts?.mentionsOverride;
   const attachmentsToSend = snapshotChatAttachments(
@@ -139,7 +142,7 @@ export async function handleSendChat(
   // so commands, recipients and delivery treat the paste exactly like typed text.
   const draft = foldPastedTextAttachments(rawMessage, attachmentsToSend);
   const submitted = trimHumanMentions(draft.text, draftMentions);
-  const userMessage = intent ? draft.text : submitted.text;
+  let userMessage = intent ? draft.text : submitted.text;
   const submittedAtMs = performance.now();
   const createdAt = performance.timeOrigin + submittedAtMs;
   const submittedSessionKey = host.sessionKey;
@@ -183,13 +186,6 @@ export async function handleSendChat(
       setChatError(host, t("chat.goals.offline"));
       return undefined;
     }
-    if (draft.attachments.some((item) => item.browserAnnotation || item.selectionAnnotation)) {
-      setChatError(host, t("chat.goals.annotationUnsupported"));
-      return undefined;
-    }
-    if (!userMessage.trim()) {
-      return undefined;
-    }
   }
   const requestedEditId = opts?.resumeQueuedMessageEditId;
   const inlineEdit = requestedEditId ? activeQueuedMessageEdit(host) : null;
@@ -199,9 +195,8 @@ export async function handleSendChat(
   const isInlineEditSubmission = requestedEditId != null && inlineEdit?.id === requestedEditId;
   const submittedInlineEditRevision = isInlineEditSubmission ? inlineEdit.revision : null;
   // Classify the operator's raw row draft before browser annotation context is
-  // prepended. Otherwise annotation text can hide /stop, /compact, or a stop
-  // alias from the inline-edit command fence.
-  const rawParsedCommand = intent ? null : parseSlashCommand(userMessage);
+  // prepended. Otherwise annotation text can hide /stop or /compact.
+  let rawParsedCommand = intent ? null : parseSlashCommand(userMessage);
   if (
     submitted.mentions?.length &&
     (rawParsedCommand || /^\/(?:btw|side)(?::|\s|$)/i.test(userMessage))
@@ -212,20 +207,38 @@ export async function handleSendChat(
   if (isInlineEditSubmission && (rawParsedCommand || isChatStopCommand(userMessage))) {
     setChatError(
       host,
-      "Queued-row edits cannot run commands or stop aliases. Cancel this edit and send the command from the composer.",
+      "Queued-row edits cannot run commands. Cancel this edit and send the command from the composer.",
     );
     return undefined;
   }
 
-  const goalObjective =
-    intent?.kind === "session-goal-start"
+  const goalObjective = opts?.widgetPrompt
+    ? undefined
+    : intent
       ? userMessage
-      : !intent
-        ? chatGoalCreationObjective(userMessage)
-        : undefined;
+      : chatGoalCreationObjective(userMessage);
+  if (
+    (intent || (goalObjective && currentChatGoalSession(host)?.goal?.status === "complete")) &&
+    draft.attachments.some((item) => item.browserAnnotation || item.selectionAnnotation)
+  ) {
+    setChatError(host, t("chat.goals.annotationUnsupported"));
+    return undefined;
+  }
+  if (intent && !userMessage.trim()) {
+    return undefined;
+  }
   if (goalObjective) {
     const replaced = await replaceExistingChatGoal(host, goalObjective);
-    if (replaced !== undefined) {
+    if (typeof replaced === "object") {
+      intent = {
+        kind: "session-goal-start",
+        version: 1,
+        issuedAtMs: intent?.issuedAtMs ?? Date.now(),
+        expectedCompletedGoal: replaced,
+      };
+      userMessage = goalObjective;
+      rawParsedCommand = null;
+    } else if (replaced !== undefined) {
       if (
         replaced &&
         submitGuardOptions.isCurrent() &&
@@ -243,7 +256,7 @@ export async function handleSendChat(
   // Commands own the raw composer text. Annotation context is model input and must not
   // turn a recognized command into an ordinary message.
   const message =
-    rawParsedCommand || intent
+    rawParsedCommand || intent || isInlineEditSubmission
       ? userMessage
       : [...draft.attachments.map(annotationMessageContext), userMessage]
           .filter(Boolean)
@@ -270,9 +283,7 @@ export async function handleSendChat(
   }
 
   if (!intent) {
-    // Widget-prompt input is conversational text: skip the local stop-alias abort.
-    const stopAliasCommand = !opts?.widgetPrompt && isChatStopCommand(userMessage);
-    if (stopAliasCommand && (userMessage.startsWith("/") || hasAbortableSessionRun(host))) {
+    if (!opts?.widgetPrompt && isChatStopCommand(userMessage)) {
       if (host.connected && !requireChatSessionAction(host, "abort")) {
         return undefined;
       }
@@ -501,7 +512,7 @@ export async function handleSendChat(
     : replyTarget?.sourceMessageId?.trim() || undefined;
   const quotedMessage =
     replyTarget && !replyToId && !intent ? prependReplyQuote(message, replyTarget) : message;
-  const acceptsAmbientContext = acceptsChatAmbientContext(userMessage, quotedMessage, intent);
+  const acceptsAmbientContext = acceptsChatAmbientContext(userMessage, intent);
   const attachedContext = draft.attachments.find((item) => item.workContext)?.workContext;
   const context = acceptsAmbientContext
     ? isInlineEditSubmission

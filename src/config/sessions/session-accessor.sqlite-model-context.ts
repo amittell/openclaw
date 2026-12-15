@@ -65,6 +65,7 @@ import type {
   ModelContextRequest,
   ModelContextPrefix,
 } from "./session-model-context-window.js";
+import { sameSessionTranscriptContextVersion } from "./session-transcript-context-version.js";
 import {
   resolveSqliteSessionTranscriptReadFence,
   runWithSessionTranscriptReadFence,
@@ -114,11 +115,7 @@ function validateContextVersion(
   consistency: "exact" | "prefix",
 ): void {
   const current = readTranscriptContextVersionInTransaction(database, sessionId);
-  if (
-    current.generation === version?.generation &&
-    current.rawSeq === version?.rawSeq &&
-    current.updatedAt === version?.updatedAt
-  ) {
+  if (sameSessionTranscriptContextVersion(current, version)) {
     return;
   }
   const changed = () =>
@@ -427,7 +424,7 @@ function withTranscriptContextSnapshot<T>(
           } = readModelContextNavigationPages({
             database: database.db,
             sessionId: resolved.sessionId,
-            generation: version.generation,
+            version,
             anchorId: through?.entryId,
             maxEvents: limits?.maxEvents,
             through: Math.min(

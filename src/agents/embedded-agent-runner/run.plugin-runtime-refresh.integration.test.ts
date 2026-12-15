@@ -155,9 +155,11 @@ it.each([false, true])(
     }
     acquire.mockRejectedValueOnce(refusal);
     const onAttemptStart = vi.fn();
-    await expect(run({ onAttemptStart })).rejects.toBe(refusal);
+    const releaseUnstartedProbe = vi.fn();
+    await expect(run({ onAttemptStart, releaseUnstartedProbe })).rejects.toBe(refusal);
     expect(acquire).toHaveBeenCalledTimes(committed ? 2 : 1);
     expectCalls(committed ? 1 : 0, onAttemptStart, attempt);
+    expect(releaseUnstartedProbe).toHaveBeenCalledTimes(committed ? 0 : 1);
   },
 );
 
@@ -218,8 +220,11 @@ it.each([
   }
   acquire.mockRejectedValueOnce(refusal);
   const onAttemptStart = vi.fn();
+  const releaseUnstartedProbe = vi.fn();
   await expect(
-    withPreparedModelRuntimePluginGenerationScope(inherited, () => run({ onAttemptStart })),
+    withPreparedModelRuntimePluginGenerationScope(inherited, () =>
+      run({ onAttemptStart, releaseUnstartedProbe }),
+    ),
   ).rejects.toBe(refusal);
   expect(acquire.mock.calls.map(([, options]) => options?.pluginGeneration)).toEqual(
     {
@@ -231,6 +236,7 @@ it.each([
     }[shape],
   );
   expectCalls(shape === "refresh-continuation" ? 1 : 0, onAttemptStart, attempt);
+  expect(releaseUnstartedProbe).toHaveBeenCalledTimes(shape === "owner-refusal" ? 1 : 0);
 });
 
 it("publishes the persisted writer before initial model admission can fail", async () => {

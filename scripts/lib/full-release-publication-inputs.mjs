@@ -39,8 +39,8 @@ export function publicationSourceJson(value) {
   return json;
 }
 
-export function normalizePublicationIntent(purpose, selectionJson = "") {
-  if (!purposes.includes(purpose)) {
+export function normalizePublicationIntent(purpose, selectionJson = "", { retained = false } = {}) {
+  if (!purposes.includes(purpose) && !(retained && purpose === "diagnostic")) {
     throw new Error(`validation_purpose must be explicit: ${purposes.join(", ")}`);
   }
   if (purpose !== "publish") {
@@ -156,6 +156,7 @@ export function publicationIntentInputs(intent) {
   const normalized = normalizePublicationIntent(
     intent.validationPurpose,
     intent.publicationSelection === null ? "" : publicationSourceJson(intent.publicationSelection),
+    { retained: true },
   );
   return {
     validationPurpose: normalized.validationPurpose,
@@ -216,7 +217,7 @@ export function normalizePublicationLaneInputs(value) {
   );
 }
 
-export function decodePublicationDispatchEnvelope(raw) {
+export function decodePublicationDispatchEnvelope(raw, { retained = true } = {}) {
   if (typeof raw !== "string" || !raw || Buffer.byteLength(raw) > maximumBytes) {
     throw new Error("trusted_workflow_json requires a bounded source-admission envelope");
   }
@@ -273,6 +274,7 @@ export function decodePublicationDispatchEnvelope(raw) {
     ...normalizePublicationIntent(
       value.validationPurpose,
       value.publicationSelection === null ? "" : publicationSourceJson(value.publicationSelection),
+      { retained },
     ),
   };
 }
@@ -291,6 +293,7 @@ export function publicationDispatchEnvelope(
         ...(laneInputs ? { laneInputs } : {}),
         ...(qualificationAdmission === undefined ? {} : { qualificationAdmission }),
       }),
+      { retained: false },
     ),
   );
 }
@@ -317,7 +320,9 @@ export function dispatchEnvelopeFromInputs(inputs) {
   ) {
     throw new Error("source intent must use only the trusted_workflow_json envelope");
   }
-  const envelope = decodePublicationDispatchEnvelope(inputs.trusted_workflow_json);
+  const envelope = decodePublicationDispatchEnvelope(inputs.trusted_workflow_json, {
+    retained: false,
+  });
   if (
     envelope.laneInputs?.preflight_first === "true" &&
     (envelope.validationPurpose !== "publish" || inputs.rerun_group !== "all")

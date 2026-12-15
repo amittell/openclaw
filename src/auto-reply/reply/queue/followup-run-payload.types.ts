@@ -109,8 +109,8 @@ export type FollowupRunPayload = ReplyCallbackCustodyBinding & {
   onQueueDisposition?: (disposition: FollowupQueueDisposition) => void;
   /** Keep delivery bound to the source that owned admission, not later runner defaults. */
   queuedFollowupReplyDisposition?:
-    | { kind: "deliver"; deliver: QueuedFollowupReplyDelivery }
-    | { kind: "drop"; reason: "source-unavailable" };
+    | { kind: "deliver"; deliver: QueuedFollowupReplyDelivery; sendPolicy?: "allow" | "deny" }
+    | { kind: "drop"; reason: "source-unavailable" | "completion-retained" };
   /** Run-lifecycle observers bound to the source request; the drain's runner may belong to another turn. */
   runObservers?: Pick<
     GetReplyOptions,
@@ -124,6 +124,8 @@ export type FollowupRunPayload = ReplyCallbackCustodyBinding & {
   };
   /** Provider message ID, when available (for deduplication). */
   messageId?: string;
+  /** Inbound channel that issued messageId, independent of the reply destination. */
+  messageIdChannel?: string | null;
   summaryLine?: string;
   /** Turn-owned tool authority captured before queue ownership transfers. */
   toolsAllow?: string[];

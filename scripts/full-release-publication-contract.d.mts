@@ -21,7 +21,10 @@ export interface PublicationIntent {
   validationPurpose: ValidationPurpose;
   publicationSelection: PublicationSelection | null;
 }
-export interface PublicationDispatchEnvelope extends PublicationIntent {
+interface RecordedPublicationIntent extends Omit<PublicationIntent, "validationPurpose"> {
+  validationPurpose: ValidationPurpose | "diagnostic";
+}
+export interface PublicationDispatchEnvelope extends RecordedPublicationIntent {
   qualificationAdmission?: Record<string, unknown>;
   trustedWorkflow: { ref: string; fullRef: string; sha: string } | null;
   laneInputs?: {
@@ -31,7 +34,7 @@ export interface PublicationDispatchEnvelope extends PublicationIntent {
     preflight_first?: string;
   };
 }
-export interface PublicationSourceRequest extends PublicationIntent {
+export interface PublicationSourceRequest extends RecordedPublicationIntent {
   qualificationAdmission?: Record<string, unknown>;
   qualificationInputs?: Record<string, string | boolean | number>;
   repository: string;
@@ -61,8 +64,13 @@ export function normalizePublicationIntent(
   purpose: unknown,
   selectionJson?: unknown,
 ): PublicationIntent;
-export function publicationIntentInputs(intent: PublicationIntent): {
-  validationPurpose: ValidationPurpose;
+export function normalizePublicationIntent(
+  purpose: unknown,
+  selectionJson: unknown,
+  options: { retained: true },
+): RecordedPublicationIntent;
+export function publicationIntentInputs(intent: RecordedPublicationIntent): {
+  validationPurpose: RecordedPublicationIntent["validationPurpose"];
   publicationSelectionJson: string;
 };
 export function decodePublicationDispatchEnvelope(raw: unknown): PublicationDispatchEnvelope;

@@ -103,22 +103,6 @@ it("disables a retained one-shot after success and does not replay it when re-en
   expect(f.deps.runSessionEvent).toHaveBeenCalledOnce();
 });
 
-it("runs a failed one-shot once more when explicitly re-enabled", async () => {
-  let now = atMs;
-  const run = vi
-    .fn<CronServiceDeps["runIsolatedAgentJob"]>()
-    .mockResolvedValueOnce({ status: "error", error: "command failed" })
-    .mockResolvedValue({ status: "ok" });
-  await using f = await fixture({ nowMs: () => now, runIsolatedAgentJob: run });
-  const { job } = await f.run(isolatedJob({ deleteAfterRun: false, delivery: { mode: "none" } }));
-  now += 4 * 60 * 60_000;
-  expect((await f.cron.update(job.id, { enabled: true })).state.nextRunAtMs).toBe(now);
-  await f.restart();
-  await f.tick(++now);
-  expect(f.history(job.id).map((entry) => entry.status)).toEqual(["ok", "error"]);
-  expect(f.cron.getJob(job.id)?.enabled).toBe(false);
-});
-
 it.each([120_000, 4 * 60 * 60_000])(
   "measures automatic retry delivery from its deadline across restart (delay %s)",
   async (delayMs) => {

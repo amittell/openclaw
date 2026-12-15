@@ -49,7 +49,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
   const explicitlyAddressed =
     prepared.ctxPayload.ChatType === "channel" &&
     isSlackTurnExplicitlyAddressed(prepared.ctxPayload);
-  const beginSessionRun = (activeMention = explicitlyAddressed) =>
+  const beginSessionRun = (addressed = explicitlyAddressed) =>
     registerSlackSessionRun(
       prepared.ctx,
       {
@@ -57,7 +57,9 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
         // First-mode roots publish in a thread even without a status target.
         threadTs: setup.streamThreadHint,
         requestRootTs:
-          prepared.ctxPayload.ChatType === "group" && !setup.isThreadReply
+          (prepared.ctxPayload.ChatType === "group" ||
+            prepared.ctxPayload.ChatType === "channel") &&
+          !setup.isThreadReply
             ? prepared.message.ts
             : undefined,
         eventScope: prepared.eventScope,
@@ -66,7 +68,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
         ...prepared.route,
         sessionKey: prepared.ctxPayload.SessionKey ?? prepared.route.sessionKey,
       },
-      activeMention,
+      addressed,
     );
   const upstreamLifecycle = prepared.turnAdoptionLifecycle;
   let releaseDeferred: (() => void) | undefined;

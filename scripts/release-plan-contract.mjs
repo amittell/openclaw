@@ -162,7 +162,7 @@ function validatePurposeMatrix({ candidateSha, purpose, tag, targetContextRef, v
   if (parsedVersion === null || parsedVersion.version !== version) {
     fail("release plan version must use a supported release version");
   }
-  if (parsedVersion.channel === "alpha") {
+  if (parsedVersion.channel === "alpha" && purpose !== "diagnostic") {
     fail("Alpha releases are retired; use a beta prerelease instead.");
   }
   if (purpose === "beta-publish" && parsedVersion.channel !== "beta") {
@@ -171,7 +171,7 @@ function validatePurposeMatrix({ candidateSha, purpose, tag, targetContextRef, v
   if (purpose === "stable-publish" && parsedVersion.channel !== "stable") {
     fail("stable-publish release plan version must be stable");
   }
-  if (purpose === "main-qualification") {
+  if (purpose === "diagnostic" || purpose === "main-qualification") {
     if (tag !== null || targetContextRef !== candidateSha) {
       fail(`${purpose} release plans require a null tag and candidate SHA context`);
     }
@@ -186,7 +186,7 @@ function validatePurposeMatrix({ candidateSha, purpose, tag, targetContextRef, v
 function validateToolingRoute(purpose, ref, toolingSha) {
   const protectedMatch = /^refs\/tags\/release-publish\/([a-f0-9]{12})-[1-9][0-9]*$/u.exec(ref);
   const protectedRoute = protectedMatch?.[1] === toolingSha.slice(0, 12);
-  if (purpose === "main-qualification") {
+  if (purpose === "diagnostic" || purpose === "main-qualification") {
     if (ref !== "refs/heads/main" && !protectedRoute) {
       fail(`${purpose} tooling must use trusted main or a protected release-publish tag`);
     }
@@ -249,7 +249,7 @@ export function validateReleasePlan(value) {
     "release plan validation",
   );
   const intent = asciiString(value.validation.intent, "release plan validation intent");
-  releaseValidationIntentForPurpose(purpose, intent);
+  releaseValidationIntentForPurpose(purpose, intent, { retained: true });
   const profile = asciiString(value.validation.profile, "release plan validation profile");
   if (typeof value.validation.soak !== "boolean") {
     fail("release plan validation soak must be boolean");
@@ -257,6 +257,7 @@ export function validateReleasePlan(value) {
   const validationPolicy = resolveReleaseValidationIntent(intent, {
     profile,
     soak: value.validation.soak,
+    retained: true,
   });
   if (!isRecord(value.inventory)) {
     fail("release plan inventory must be an object");

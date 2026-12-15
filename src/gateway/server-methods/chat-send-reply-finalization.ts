@@ -175,7 +175,7 @@ export async function finalizeChatSendDispatchedReplies(
      */
     recordCompletedTurn?: () => void;
   },
-): Promise<void> {
+): Promise<ReplyPayload | undefined> {
   const {
     context,
     deliveredReplies,
@@ -214,7 +214,11 @@ export async function finalizeChatSendDispatchedReplies(
       sessionKey,
       agentId,
     });
-    return;
+    return {
+      text: btwResult.text,
+      btw: { question: btwResult.question },
+      isError: btwResult.isError,
+    };
   }
 
   const contextFreeCommand =
@@ -253,7 +257,7 @@ export async function finalizeChatSendDispatchedReplies(
         : undefined;
     const mediaScope = await captureMediaScope();
     if (!mediaScope) {
-      return;
+      return undefined;
     }
     const sourceSession = await loadGatewaySessionEntryReadOnlyInWorker({
       cfg: context.getRuntimeConfig(),
@@ -369,7 +373,7 @@ export async function finalizeChatSendDispatchedReplies(
     // A command turn commits only in the persist above.
     recordCompletedTurn();
     if (!authorizeDelivery("transcript append")) {
-      return;
+      return undefined;
     }
     if (shouldAppendAssistantTranscript) {
       const appended = await appendInjectedAssistantMessageToTranscript({
@@ -437,7 +441,7 @@ export async function finalizeChatSendDispatchedReplies(
       };
     }
     if (!authorizeDelivery("broadcast")) {
-      return;
+      return undefined;
     }
     const run = context.chatRunState.runs.get(clientRunId);
     if (!suppressReplies && run?.bufferIsCurrent?.() !== false) {
@@ -466,4 +470,5 @@ export async function finalizeChatSendDispatchedReplies(
   } finally {
     release();
   }
+  return undefined;
 }

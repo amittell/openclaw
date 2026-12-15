@@ -28,6 +28,7 @@ import {
   isFailedReleaseJob,
   isWaived,
   readReleaseValidationWaiversAsync,
+  RELEASE_VALIDATION_WAIVERS_PATH,
 } from "./release-validation-waivers.mjs";
 
 const MAX_RUNS = 100;
@@ -42,6 +43,16 @@ const DIGEST = /^sha256:[a-f0-9]{64}$/u;
 function requireEvidence(condition, message) {
   if (!condition) {
     throw new Error(`Full release child evidence ${message}`);
+  }
+}
+
+class ChildEvidenceUnavailableError extends Error {}
+
+async function readChildEvidence(operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    throw new ChildEvidenceUnavailableError(error.message, { cause: error });
   }
 }
 
@@ -349,11 +360,24 @@ async function validateEvidence(selection, request, deps) {
     const lineage = await deps.github(
       `compare/${selection.workflowSha}...${lineageTarget}?per_page=1`,
     );
-    requireEvidence(
+    const producerIsAncestor =
       ["ahead", "identical"].includes(lineage?.status) &&
-        lineage.merge_base_commit?.sha === selection.workflowSha,
-      "workflow SHA is not a main ancestor or the candidate SHA",
-    );
+      lineage.merge_base_commit?.sha === selection.workflowSha;
+    if (!producerIsAncestor) {
+      const producerDiff =
+        request.policyTargetVersion && lineage?.merge_base_commit?.sha === request.targetSha
+          ? await deps.github(`compare/${request.targetSha}...${selection.workflowSha}?per_page=1`)
+          : null;
+      requireEvidence(
+        producerDiff?.status === "ahead" &&
+          producerDiff.ahead_by === 1 &&
+          producerDiff.merge_base_commit?.sha === request.targetSha &&
+          producerDiff.files?.length === 1 &&
+          producerDiff.files[0]?.filename === RELEASE_VALIDATION_WAIVERS_PATH &&
+          producerDiff.files[0]?.status === "modified",
+        "workflow SHA is neither an eligible ancestor nor candidate-bound tooling",
+      );
+    }
   }
   // The archive owner returns fresh metadata; validate that one acquisition below.
   const downloaded = await deps.downloadArchive({
@@ -479,12 +503,14 @@ async function validateEvidence(selection, request, deps) {
       jobs: compositeJobs,
     };
     requireEvidence(
-      terminalPolicyPass(
-        child,
-        request.policyTargetVersion,
-        request.targetSha,
-        request.waiverPolicy,
-        request.requiredJobs,
+      await readChildEvidence(() =>
+        terminalPolicyPass(
+          child,
+          request.policyTargetVersion,
+          request.targetSha,
+          request.waiverPolicy,
+          request.requiredJobs,
+        ),
       ),
       "workload does not pass recovery release policy",
     );
@@ -556,7 +582,12 @@ export async function validateReusableReleaseChild(selection, request, deps = {}
 
 export async function discoverReusableReleaseChild(request, deps = {}) {
   const normalized = requestValue(request);
-  const resolved = dependencies(request.repository, deps);
+  const { github, downloadArchive, ...options } = dependencies(request.repository, deps);
+  const resolved = {
+    ...options,
+    github: (...args) => readChildEvidence(() => github(...args)),
+    downloadArchive: (params) => readChildEvidence(() => downloadArchive(params)),
+  };
   if (request.policyTargetVersion) {
     normalized.waiverPolicy = await readReleaseValidationWaiversAsync(async (sourcePath) =>
       decodeReleaseValidationSource(
@@ -585,6 +616,7 @@ export async function discoverReusableReleaseChild(request, deps = {}) {
   let scanned = 0;
   let probed = 0;
   let evaluated = 0;
+  let lookupError;
   const skipped = {};
   const skip = (reason) => {
     skipped[reason] = (skipped[reason] ?? 0) + 1;
@@ -664,11 +696,17 @@ export async function discoverReusableReleaseChild(request, deps = {}) {
       summary(true);
       return verified.selection;
     } catch (error) {
+      if (error instanceof ChildEvidenceUnavailableError) {
+        lookupError ??= error;
+      }
       if (evaluated === previousEvaluated) {
         skip("artifact probe failed");
       }
       report(`${request.role} run ${run.id}: rejected: ${error.message}`);
     }
+  }
+  if (lookupError) {
+    throw lookupError;
   }
   summary(false);
   return null;

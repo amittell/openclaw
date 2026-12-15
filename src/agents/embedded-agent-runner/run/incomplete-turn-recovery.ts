@@ -110,7 +110,10 @@ export async function needsReplyAfterFailedModelStep(
   if (
     hasAttemptTerminalState(attempt) ||
     attempt.keptAnswer !== undefined ||
-    hasComposedVisibleAnswerAfterSettledTools(attempt)
+    hasComposedVisibleAnswerAfterSettledTools({
+      assistantTexts: attempt.assistantTexts.slice(attempt.answerSegments?.at(-1)?.textEnd ?? 0),
+      messagesSnapshot: attempt.messagesSnapshot,
+    })
   ) {
     return false;
   }

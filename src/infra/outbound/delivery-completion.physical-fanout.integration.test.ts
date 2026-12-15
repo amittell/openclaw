@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { expect, it, vi } from "vitest";
 import { chunkText } from "../../auto-reply/chunk.js";
 import { resolvePendingFinalDeliveryCompletion } from "../../auto-reply/reply/pending-final-delivery.js";
+import { createMessageReceiptFromOutboundResults } from "../../channels/message/receipt.js";
 import { loadSessionEntry } from "../../config/sessions/session-accessor.js";
 import type { OutboundDeliveryResult } from "./deliver-types.js";
 import {
@@ -107,12 +108,8 @@ it.each(
     expect(send).toHaveBeenCalledTimes(2);
     const pending = await loadPendingDeliveries(tmpDir);
     if (mode === "recovery" && disposition.startsWith("unidentified")) {
-      expect(pending).toEqual([
-        expect.objectContaining({
-          id: completion.deliveryId,
-          recoveryState: "unknown_after_send",
-          retryCount: 1,
-        }),
+      expect(pending).toMatchObject([
+        { id: completion.deliveryId, recoveryState: "unknown_after_send", retryCount: 1 },
       ]);
       await drainMatrixReconnect({ deliver: runDelivery, stateDir: tmpDir });
       expect(send).toHaveBeenCalledTimes(2);
@@ -123,3 +120,28 @@ it.each(
     }
   },
 );
+
+it("retains an identified pending final when the receipt supplies the primary ID", async () => {
+  const tmpDir = fixtures.tmpDir();
+  const { scope, context, entry } = await seedDeliverySession(tmpDir);
+  const payloads = [{ text: "The provider receipt identifies this final." }];
+  await markFinal(scope, entry, payloads, context);
+  const completion = resolvePendingFinalDeliveryCompletion(payloads);
+  assert(completion, "missing final custody");
+  registerMatrix();
+  const send = vi.fn(async () => ({
+    channel: "matrix",
+    messageId: "unknown",
+    receipt: createMessageReceiptFromOutboundResults({
+      results: [{ channel: "matrix", messageId: "receipt-confirmed" }],
+    }),
+  }));
+  await fixtures.deliverPendingFinal("live", context, payloads, completion, (params) =>
+    deliverOutboundPayloads({ ...params, deps: { matrix: send } }),
+  );
+  expect(send).toHaveBeenCalledOnce();
+  expect(loadSessionEntry(scope)?.pendingFinalDelivery?.deliveries?.[0]?.receipt).toMatchObject({
+    platformMessageId: "receipt-confirmed",
+    resultCount: 1,
+  });
+});

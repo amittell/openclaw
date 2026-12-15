@@ -298,9 +298,12 @@ const readers: Readers & ThisType<ReaderContext> = {
     (input) => ({ kind: "cold-storage-inventory", ...input }),
     (value) => value,
   ),
-  searchTranscripts(params, readIndexStatus, filterCandidates) {
+  searchTranscripts(params, readIndexStatus, filterCandidates, onDispatch) {
     return this.runRequest(
-      () => ({ kind: "transcript-search", params }),
+      () => {
+        onDispatch?.();
+        return { kind: "transcript-search", params };
+      },
       JSON.stringify(params).length * 2,
       (value) => value.result,
       undefined,
@@ -335,6 +338,10 @@ const readers: Readers & ThisType<ReaderContext> = {
   readWatermark: reader(
     (input) => ({ kind: "transcript-watermark", ...input }),
     (value) => value.watermark,
+  ),
+  readLatestReport: reader(
+    (input) => ({ kind: "transcript-report", ...input }),
+    (value) => value.result,
   ),
   readStats: reader(
     (input) => ({ kind: "transcript-stats", ...input }),

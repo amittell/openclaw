@@ -27,8 +27,10 @@ defineDiscordVoiceTests((h) => {
   ) => {
     h.configureVoiceStateGateway(client, states);
     const manager = h.createManager(undefined, client, undefined, "default", botUserId);
-    await manager.join({ guildId: "g1", channelId: "1001" });
-    await vi.waitFor(() => expect(h.enqueueSystemEventMock).toHaveBeenCalledOnce());
+    expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({
+      ok: true,
+    });
+    expect(h.enqueueSystemEventMock).toHaveBeenCalledOnce();
     return manager;
   };
   it("refreshes an active roster from a new gateway guild snapshot", async () => {
@@ -39,7 +41,7 @@ defineDiscordVoiceTests((h) => {
     voiceStates = [voiceState("u-after", "After")];
     manager.refreshGuildRoster("g1");
 
-    await vi.waitFor(() => expect(h.enqueueSystemEventMock).toHaveBeenCalledOnce());
+    expect(h.enqueueSystemEventMock).toHaveBeenCalledOnce();
     const refreshed = eventText(0);
     expect(refreshed).toContain("Discord voice session roster");
     expect(refreshed).toContain('user_id="u-after"');
@@ -418,11 +420,13 @@ defineDiscordVoiceTests((h) => {
           allowedChannels: [{ guildId: "g1", channelId: "1001" }],
         }),
         undefined,
-        undefined,
+        { plugins: { enabled: false } },
         "default",
         "bot-user",
       );
-      expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({ ok: true });
+      expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({
+        ok: true,
+      });
       await h.updateVoiceState(manager, "bot-user", "1002");
       expect(h.joinVoiceChannelMock).toHaveBeenCalledTimes(whenOccupied ? 1 : 2);
       if (whenOccupied) {

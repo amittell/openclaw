@@ -45,7 +45,6 @@ vi.mock("./local-state-owner.js", () => ({
   captureLocalStateMutationGuard: mocks.captureOwnerGuard,
 }));
 
-import { gatewayHandlerRequest } from "../request-frame.test-support.js";
 import { channelPairingHandlers } from "./channel-pairing.js";
 
 const pairingPlugin = {
@@ -108,7 +107,8 @@ async function invoke(
   const respond = vi.fn();
   const handler = expectDefined(channelPairingHandlers[method], `${method} test invariant`);
   await handler({
-    ...gatewayHandlerRequest(method, params),
+    req: { type: "req", id: "pairing-test", method, params },
+    params,
     respond,
     context: { getRuntimeConfig: () => ({}), logGateway: { warn: vi.fn() } },
     client: {

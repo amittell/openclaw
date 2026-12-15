@@ -10,6 +10,7 @@ import { ensureProfileForEmail } from "../state/user-profiles.js";
 import { withOpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import { prepareGatewayRecipientProfile } from "./expected-profile.js";
 import type { GatewayWsClient } from "./server/ws-types.js";
+import { prepareSessionRowSharing } from "./session-row-prepared-read.js";
 import {
   createSessionSharingConsumption,
   prepareSessionSharingProfiles,
@@ -131,7 +132,7 @@ it("refreshes retained sharing facts on profile changes and clears them when ide
     prepareGatewayRecipientProfile(client);
     const stop = onUserProfilesChanged(() => prepareGatewayRecipientProfile(client));
     const cfg = rolePolicyConfig();
-    const share = () => prepareProjectedSessionSharing({ cfg, client, isMember: () => false });
+    const share = () => prepareSessionRowSharing(cfg, client);
     const key = () => share().getCacheKey();
     try {
       const initialKey = key();

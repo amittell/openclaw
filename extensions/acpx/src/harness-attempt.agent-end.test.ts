@@ -1,4 +1,6 @@
+import assert from "node:assert/strict";
 import type { AcpRuntimeEvent } from "acpx/runtime";
+import { IMAGE_BLOCK_TOKENS } from "openclaw/plugin-sdk/agent-core";
 import type {
   AgentHarnessAttemptParamsV2,
   AgentMessage,
@@ -11,6 +13,7 @@ import {
   createMockPluginRegistry,
   runInHarnessToolAuthorityForTest,
 } from "openclaw/plugin-sdk/plugin-test-runtime";
+import { ProviderAuthFailure } from "openclaw/plugin-sdk/provider-auth";
 import { createOpenClawTestState, type OpenClawTestState } from "openclaw/plugin-sdk/test-state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAcpHarnessAttempt } from "./harness-attempt.js";
@@ -143,11 +146,11 @@ function makeRuntime(): CompleteAcpRuntime {
   } as unknown as CompleteAcpRuntime;
 }
 
-async function runAttempt(input: AgentHarnessAttemptParamsV2) {
+async function runAttempt(input: AgentHarnessAttemptParamsV2, runtime = makeRuntime()) {
   return await runInHarnessToolAuthorityForTest(input, "acpx", async (prepared) =>
     runAcpHarnessAttempt({
       input: prepared as AgentHarnessAttemptParamsV2,
-      runtime: makeRuntime(),
+      runtime,
       agent: "fixture",
       harnessId: "acp-fixture",
       label: "Fixture ACP",
@@ -281,6 +284,86 @@ describe("runAcpHarnessAttempt agent_end dispatch", () => {
     const [event] = agentEnd.mock.calls[0] as [Record<string, unknown>];
     expect(event).toMatchObject({ runId: "run-1", success: true });
   });
+});
+
+it("sends saved images to a fresh native session without replaying them on continuation", async () => {
+  const historical: AgentMessage = { role: "user", content: "Earlier screenshot", timestamp: 1 };
+  const savedImage = { type: "image" as const, mimeType: "image/png", data: "saved-image" };
+  const currentImage = { ...savedImage, data: "current-image" };
+  const input = makeInput({
+    images: [currentImage],
+    model: { api: "acp", id: "test-model" },
+  });
+  input.hostCapabilities = {
+    ...input.hostCapabilities,
+    prepareBoundedSeed: async () => [historical],
+    prepareContextMedia: async ({ maxChars }) => {
+      assert(Number.isFinite(maxChars) && maxChars > 0);
+      return { text: "Saved screenshot", images: [savedImage] };
+    },
+  };
+  streamMock.consume.mockResolvedValue({ sawOutput: false, terminalStatus: "completed" });
+  const runtime = makeRuntime();
+  await runAttempt(input, runtime);
+  const first = streamMock.consume.mock.calls[0]?.[0];
+  assert(first, "The first prompt must reach the ACP boundary");
+  expect(first.turn.attachments).toEqual([
+    { data: "saved-image", mediaType: "image/png" },
+    { data: "current-image", mediaType: "image/png" },
+  ]);
+  expect(first.turn.text).toContain("Earlier screenshot");
+
+  vi.mocked(runtime.getStatus).mockResolvedValue({
+    models: { currentModelId: "test-model", availableModelIds: ["test-model"] },
+    lastRequestId: "previous-user:acp:completed",
+  });
+  sessionMock.openModelContext.mockResolvedValue({
+    getBranch: () => [{ type: "message", id: "previous-user", message: historical }],
+    buildSessionContext: () => ({ messages: [historical] }),
+  });
+  await runAttempt(
+    { ...input, images: undefined, userTurnTranscriptRecorder: makeRecorder() },
+    runtime,
+  );
+  const continuation = streamMock.consume.mock.calls[1]?.[0];
+  assert(continuation, "The continuation must reach the ACP boundary");
+  expect(continuation.turn.attachments).toBeUndefined();
+});
+
+it("bounds restored attachments together without a host-bounded seed", async () => {
+  const history: AgentMessage[] = [
+    { role: "user", content: "Older document", timestamp: 1 },
+    { role: "user", content: "Newer document", timestamp: 2 },
+  ];
+  sessionMock.openModelContext.mockResolvedValue({
+    getBranch: () =>
+      history.map((message, index) => ({
+        type: "message",
+        id: `saved-${index}`,
+        parentId: index ? "saved-0" : null,
+        message,
+      })),
+    buildSessionContext: () => ({ messages: history }),
+  });
+  const input = makeInput({ contextTokenBudget: 4_000, prompt: "Question ".repeat(100) });
+  input.hostCapabilities = {
+    ...input.hostCapabilities,
+    prepareContextMedia: async ({ message, maxChars }) => ({
+      text: `FILE_CONTENT_${message.timestamp} `.repeat(300).slice(0, maxChars),
+      images: [{ type: "image", mimeType: "image/png", data: `image-${message.timestamp}` }],
+    }),
+  };
+  streamMock.consume.mockResolvedValue({ sawOutput: false, terminalStatus: "completed" });
+  await runAttempt(input);
+  const first = streamMock.consume.mock.calls[0]?.[0];
+  assert(first, "The bounded prompt must reach the ACP boundary");
+  expect(
+    Buffer.byteLength(first.turn.text) + first.turn.attachments.length * IMAGE_BLOCK_TOKENS * 4,
+  ).toBeLessThanOrEqual(4_000 * 4);
+  expect(first.turn.text).toContain("FILE_CONTENT_2");
+  expect(first.turn.text).not.toContain("FILE_CONTENT_1");
+  expect(first.turn.text).toContain("Earlier attachment contents omitted");
+  expect(first.turn.attachments).toEqual([{ data: "image-2", mediaType: "image/png" }]);
 });
 
 describe("runAcpHarnessAttempt assistant segments", () => {
@@ -492,7 +575,7 @@ describe("runAcpHarnessAttempt native permission requests", () => {
   ])("asks for approval under %s", async (_label, overrides) => {
     const { decision, requestApproval } = await answerPermission(overrides);
     expect(requestApproval).toHaveBeenCalledTimes(1);
-    expect(decision).toEqual({ outcome: "allow_once" });
+    expect(decision).toEqual({ outcome: "selected", optionId: "allow" });
   });
 });
 
@@ -532,6 +615,72 @@ describe("runAcpHarnessAttempt native elicitation", () => {
   });
 });
 
+describe("runAcpHarnessAttempt thinking level", () => {
+  function effortRuntime(values?: string[]) {
+    const effort = (currentValue: string) => ({
+      configOptions: values
+        ? [
+            {
+              id: "effort",
+              category: "thought_level",
+              type: "select",
+              currentValue,
+              options: values.map((value) => ({ value })),
+            },
+          ]
+        : [],
+    });
+    return Object.assign(makeRuntime(), {
+      getStatus: vi.fn(async () => ({
+        models: { currentModelId: "test-model" },
+        details: effort("low"),
+      })),
+      setConfigOption: vi.fn(async ({ value }: { value: string }) => effort(value)),
+    });
+  }
+
+  it("applies the requested level on any agent that advertises thought_level", async () => {
+    streamMock.consume.mockResolvedValue({ sawOutput: true, terminalStatus: "completed" });
+    const runtime = effortRuntime(["low", "high"]);
+    const result = await runAttempt(makeInput({ requestedThinkLevel: "high" }), runtime);
+    expect(result.terminal).toEqual({ kind: "ok" });
+    expect(runtime.setConfigOption).toHaveBeenCalledWith(
+      expect.objectContaining({ key: "effort", value: "high" }),
+    );
+  });
+
+  it.each([
+    ["a level the agent does not list", ["low"], "Choose one of: low."],
+    ["a listed level the session no longer offers", undefined, "Choose a supported"],
+  ])("fails visibly on %s", async (_label, values, choices) => {
+    const runtime = effortRuntime(values);
+    const result = await runAttempt(
+      makeInput({
+        requestedThinkLevel: "high",
+        model: {
+          api: "acp",
+          id: "test-model",
+          compat: { thinkingLevels: ["high"], defaultThinkingLevel: "high" },
+        },
+      }),
+      runtime,
+    );
+    assert.ok(result.terminal.kind === "failed");
+    expect(String(result.terminal.error)).toContain(
+      `does not offer thinking level high for this model. ${choices}`,
+    );
+    expect(streamMock.consume).not.toHaveBeenCalled();
+  });
+
+  it("runs a configured level unchanged on a model without thinking control", async () => {
+    streamMock.consume.mockResolvedValue({ sawOutput: true, terminalStatus: "completed" });
+    const runtime = effortRuntime();
+    const result = await runAttempt(makeInput({ requestedThinkLevel: "medium" }), runtime);
+    expect(result.terminal).toEqual({ kind: "ok" });
+    expect(runtime.setConfigOption).not.toHaveBeenCalled();
+  });
+});
+
 describe("runAcpHarnessAttempt host liveness and continuations", () => {
   it("owns liveness only while its native turn shows ACP activity or waits on the user", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -557,20 +706,20 @@ describe("runAcpHarnessAttempt host liveness and continuations", () => {
     streamMock.consume.mockImplementation(
       async (params: {
         onPromptStarted: (params: { authoritative: boolean }) => void;
-        onEvent: (event: Record<string, unknown>) => Promise<void> | void;
+        onEvent?: (event: Record<string, unknown>) => Promise<void> | void;
         onOutputEvent: (event: Record<string, unknown>) => Promise<void>;
         turn: { onPermissionRequest: (request: unknown, context: unknown) => Promise<unknown> };
       }) => {
         const tool = async (status: string) => {
           const event = { type: "tool_call", toolCallId: "sleep-1", title: "sleep", status };
           await params.onOutputEvent(event);
-          await params.onEvent(event);
+          await params.onEvent?.(event);
         };
         params.onPromptStarted({ authoritative: true });
         record("prompt started");
         elapse(61_000);
         record("silent for a minute");
-        await params.onEvent({ type: "status", text: "usage updated", tag: "usage_update" });
+        await params.onEvent?.({ type: "status", text: "usage updated", tag: "usage_update" });
         record("usage update");
         await tool("in_progress");
         elapse(14 * 60_000);
@@ -646,3 +795,125 @@ it.each([
     expect([result.contextTokens, result.contextTokensSource]).toEqual([contextTokens, source]);
   },
 );
+
+it("shows native tool calls live and records each call and result before the reply", async () => {
+  streamMock.consume.mockImplementation(
+    async (params: {
+      onPromptStarted?: () => void;
+      onOutputEvent: (event: AcpRuntimeEvent) => Promise<void>;
+    }) => {
+      params.onPromptStarted?.();
+      const read = {
+        type: "tool_call" as const,
+        toolCallId: "call-1",
+        kind: "read" as const,
+        title: "File note.txt",
+        rawInput: { Path: "/w/note.txt" },
+      };
+      await params.onOutputEvent({ ...read, text: "File note.txt", status: "in_progress" });
+      await params.onOutputEvent({
+        type: "tool_call",
+        toolCallId: "call-2",
+        kind: "execute",
+        title: "sleep 60",
+        text: "sleep 60",
+        status: "in_progress",
+      });
+      await params.onOutputEvent({
+        ...read,
+        text: "File note.txt (completed)",
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "1: TOOLMARK" } }],
+      });
+      await params.onOutputEvent({ type: "text_delta", stream: "output", text: "TOOLMARK" });
+      return { sawOutput: true, terminalStatus: "completed" };
+    },
+  );
+  const onAgentEvent = vi.fn();
+  const result = await runAttempt(makeInput({ onAgentEvent }));
+  expect(result.terminal.kind).toBe("ok");
+  expect(
+    onAgentEvent.mock.calls
+      .filter(([event]) => event.stream === "tool")
+      .map(([event]) => [event.data.phase, event.data.toolCallId, event.data.isError]),
+  ).toEqual([
+    ["start", "call-1", undefined],
+    ["start", "call-2", undefined],
+    ["result", "call-1", false],
+    ["result", "call-2", true],
+  ]);
+  const written = transcriptMock.appendStrict.mock.calls.map(([call]) => call.message);
+  expect(written).toEqual([
+    expect.objectContaining({
+      role: "assistant",
+      content: [
+        { type: "toolCall", id: "call-1", name: "read", arguments: { Path: "/w/note.txt" } },
+      ],
+    }),
+    expect.objectContaining({
+      role: "toolResult",
+      toolCallId: "call-1",
+      isError: false,
+      content: [{ type: "text", text: "1: TOOLMARK" }],
+    }),
+    expect.objectContaining({ role: "assistant", content: [{ type: "text", text: "TOOLMARK" }] }),
+  ]);
+});
+
+describe("runAcpHarnessAttempt Antigravity account verification", () => {
+  it.each([
+    { chunks: ["\n⚠ Verification Required\n"], regular: false },
+    { chunks: ["\n⚠ Verif", "ication Required\n"], regular: false },
+    { chunks: ["⚠ Verification Required for this example"], regular: true },
+  ])("classifies only the exact notice ($chunks)", async ({ chunks, regular }) => {
+    streamMock.consume.mockImplementation(
+      async (params: {
+        onPromptStarted?: () => Promise<void>;
+        onOutputEvent?: (event: Record<string, unknown>) => Promise<void>;
+      }) => {
+        await params.onPromptStarted?.();
+        for (const text of chunks) {
+          await params.onOutputEvent?.({ type: "text_delta", stream: "assistant", text });
+        }
+        return { sawOutput: true, terminalStatus: "completed" };
+      },
+    );
+    const onPartialReply = vi.fn();
+    const input = makeInput({ onPartialReply });
+
+    const result = await runInHarnessToolAuthorityForTest(input, "acpx", async (prepared) =>
+      runAcpHarnessAttempt({
+        input: prepared as AgentHarnessAttemptParamsV2,
+        runtime: makeRuntime(),
+        agent: "antigravity",
+        harnessId: "acp-antigravity",
+        label: "Antigravity",
+        command: ["agy", "acp"],
+        generationSignal: new AbortController().signal,
+      }),
+    );
+
+    if (regular) {
+      expect(result.terminal.kind).toBe("ok");
+      expect(result.replayMetadata).toMatchObject({ replaySafe: false });
+      expect(onPartialReply).toHaveBeenCalledWith({ text: chunks[0] });
+      return;
+    }
+    expect(result.terminal).toMatchObject({ kind: "failed", source: "prompt" });
+    const error = (result.terminal as { error: Error }).error;
+    expect(error.message).toContain("HTTP 403");
+    expect(error.message).toContain("validation_url");
+    expect(error.cause).toBeInstanceOf(ProviderAuthFailure);
+    const signIn = error.cause as ProviderAuthFailure;
+    expect(signIn.recovery).toBe("wait");
+    expect(signIn.message).toContain(
+      "Antigravity needs its Google account verified before it can answer.",
+    );
+    expect(signIn.message).toContain("choose another model or add a fallback model");
+    expect(signIn.message).toContain("validation link from Antigravity's log");
+    expect(transcriptMock.appendStrict).not.toHaveBeenCalled();
+    expect(onPartialReply).not.toHaveBeenCalled();
+    expect(result.assistantTexts).toEqual([]);
+    expect(result.replayMetadata).toMatchObject({ replaySafe: true });
+  });
+});

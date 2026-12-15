@@ -8,7 +8,6 @@ import type {
 import type { PairedDevice, PairedDeviceNodeSurface } from "../../infra/device-pairing.types.js";
 import type { collectNodeCatalogRuntimeState } from "../node-registry-private.js";
 import { NodeRegistry } from "../node-registry.js";
-import { gatewayHandlerRequest } from "../request-frame.test-support.js";
 import type {
   WorkerEnvironmentServiceContract,
   WorkerEnvironmentServiceRecord,
@@ -89,7 +88,8 @@ export async function invokeEnvironment(
 ) {
   const respond = vi.fn();
   await environmentsHandlers[method]?.({
-    ...gatewayHandlerRequest(method, params),
+    req: { type: "req", id: "test", method },
+    params,
     respond,
     context,
     client,

@@ -4,6 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { tokenizer, tokTypes } from "acorn";
 import {
   CONTROL_UI_ROUTE_PRELOAD_ATTRIBUTE,
   selectControlUiRoutePreloads,
@@ -92,14 +93,23 @@ const controlUiPerformanceBudgets = {
   // Talk status chimes (#204355): measured 1,336,653 B (+469 B over paired base 1,336,184 B at
   // 032a2b33), the synchronous iOS audio unlock plus three persisted cue prefs; lazy-loading
   // the gesture module measured at most -141 B and risks the unlock; plus 64 B headroom.
-  chatBootJsGzipBytes: 1_336_717,
+  // HTTP auth capability ownership: matched chat graph +908 B at e5386c0ca04c.
+  // Preserve existing headroom; the startup growth allowance is unchanged.
+  // No-access state for connections without read scopes: measured +315 B over paired base
+  // 969dd67f (main already over this cap); cap set to main's 1,342,403 B + 315 B + 64 B.
+  // Interrupted dictation recovery: hosted paired build at 80c100cc22c7 measured
+  // 1,344,394 B. Allow 886 B for observed merge-ref drift (math allowance included).
+  chatBootJsGzipBytes: 1_343_002,
   // The same shared lazy signer adds the coordinator-accepted +235 B here.
   // Same member-welcome approval: measured 815,742 B (+1,122 B over main) plus 64 B headroom.
   // Continuation wakes: measured 816,096 B (+390 B over main) plus 64 B.
   // Same popover cache hit rate: measured +408 B over its merge base plus 64 B.
   // Vyctor-approved navigation stack: +5,611 B vs paired base 1d82bed0.
   // Preserve the original main headroom; no additional margin.
-  newBootJsGzipBytes: 822_243,
+  // No-access state: measured +315 B over paired base 969dd67f; main's 828,358 B + 315 B + 64 B.
+  // Vyctor approved the prompt cache popover row (2026-12-10): measured 828,826 B on
+  // 8caef416 over main 26050372, plus 64 B.
+  newBootJsGzipBytes: 828_890,
   startupCssRequests: 1,
   // Solid 2 action/optimistic runtime adoption; offset tracked by HF-STARTUP-BUDGET.
   // Jacob Tomlinson approved +50 B for native inline views (2026-10-22).
@@ -135,13 +145,70 @@ const controlUiPerformanceBudgets = {
   // its stylesheet now counts here. Measured 351,912 B gzip / 1,799,387 B raw, plus 64 B each.
   // Settings → Updates history and debug report styles (2026-12-04): measured
   // 352,885 B gzip / 1,801,055 B raw (+909 B / +1,604 B over the prior ceiling), plus 64 B each.
-  totalCssGzipBytes: 352_949,
-  totalCssRawBytes: 1_801_119,
+  // Vyctor approved the Projects grouped list (2026-12-10):
+  // measured 353,239 B gzip / 1,801,735 B raw, plus 64 B each.
+  // Vyctor approved the Outputs file name row (2026-12-10):
+  // measured 353,313 B gzip on main d1f05be6e939 (+74 B), plus 64 B of headroom.
+  // Vyctor approved the docked side conversation: gzip measured on d6634c3ad750, raw on 9f00e98c91f5.
+  // The prompt cache popover measured 353,646 B gzip / 1,802,164 B raw on b0bbc6595911.
+  // The approved 64 B of headroom fits the existing raw ceiling.
+  totalCssGzipBytes: 353_710,
+  totalCssRawBytes: 1_802_347,
 } satisfies Record<string, number>;
 // Keep the measured math allowance separate from upstream baseline updates.
 // Matched 60a0ffc99ca: 1,298,140 B + 192 B headroom = 1,296,054 B + 2,278 B.
 controlUiPerformanceBudgets.chatBootJsGzipBytes += 2_278;
 export const CONTROL_UI_PERFORMANCE_BUDGETS = Object.freeze(controlUiPerformanceBudgets);
+
+const literal = /["'`][^"'`{}]+["'`]/u.source;
+const assetValue = String.raw`(?:${literal}|new URL\(${literal},import\.meta\.url\)\.href)`;
+const pluginDistribution = new RegExp(
+  /(\{pluginId:["'`]([^"'`]+)["'`],(?:revision:["'`]([a-f0-9]{64})["'`],bundledDistribution:\{[^{}]*\},)?entry:)/u
+    .source +
+    String.raw`(${assetValue},styles:\[(?:${assetValue}(?:,${assetValue})*)?\])(?=,(?:imports|settingsViews):)`,
+  "gu",
+);
+const pluginAsset =
+  /(["'`](?:(?:(?:https?:)?\/\/[^/"'`?#]+)?\/(?:[^/"'`?#]+\/)*assets\/)?plugins\/([\w.%~-]+)\/)([a-f0-9]{64})(?=\/[\w./-]+\.(?:m?js|css)["'`])/gu;
+const normalizedRevision = "0".repeat(64);
+
+function normalizePluginDistributions(source: string) {
+  if (source.search(pluginDistribution) < 0) {
+    return source;
+  }
+  const tokens = tokenizer(source, { ecmaVersion: "latest", sourceType: "module" });
+  let token = tokens.getToken();
+  return source.replace(
+    pluginDistribution,
+    (
+      record,
+      metadata: string,
+      id: string,
+      revision: string | undefined,
+      assets: string,
+      offset: number,
+    ) => {
+      while (token.start < offset) {
+        token = tokens.getToken();
+      }
+      if (token.start !== offset || token.type !== tokTypes.braceL) {
+        return record;
+      }
+      const encodedId = encodeURIComponent(id);
+      const urls = assets.replace(
+        pluginAsset,
+        (url, prefix: string, pluginId: string, digest: string) =>
+          pluginId === encodedId && (!revision || revision === digest)
+            ? prefix + normalizedRevision
+            : url,
+      );
+      if (urls === assets) {
+        return record;
+      }
+      return metadata.replace(/(?<=revision:["'`])[a-f0-9]{64}/u, normalizedRevision) + urls;
+    },
+  );
+}
 
 function readAssetMetrics(
   assetsDir: string,
@@ -168,7 +235,7 @@ function readAssetMetrics(
     servedBrotliBytes,
     ...measureControlUiBudgetAsset(
       fs.readFileSync(sourcePath, "utf8"),
-      normalize,
+      type === "js" ? (source) => normalize(normalizePluginDistributions(source)) : normalize,
       { gzipBytes: servedGzipBytes, brotliBytes: servedBrotliBytes },
       {
         eligible: shouldPrecompressControlUiAsset(file, rawBytes, bootAssets.has(file)),

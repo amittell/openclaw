@@ -118,16 +118,34 @@ internal class ReleaseValidationUi(
       } catch (_: StaleObjectException) {
         // Read-only viewport observations can disappear during Compose layout.
       }
-      // Follow the product's latest-message control before searching the viewport.
-      val latest = device.findObject(By.pkg(candidatePackage).desc("Jump to latest")) ?: device.findObject(By.pkg(candidatePackage).text("New ↓"))
-      if (latest != null && index == 0) {
-        latest.click()
+      if (index == 0 && jumpToLatestIfAvailable()) {
         device.waitForIdle(500)
       } else {
         swipe(forward = index < 6 || index >= 22)
       }
     }
     return requireObject(selector, label, 5_000)
+  }
+
+  private fun jumpToLatestIfAvailable(): Boolean {
+    val description = By.pkg(candidatePackage).desc("Jump to latest").enabled(true)
+    val text = By.pkg(candidatePackage).text("New ↓").enabled(true)
+    var clicked = false
+    device.wait(
+      Condition<UiDevice, Boolean> {
+        try {
+          val latest = device.findObject(description) ?: device.findObject(text) ?: return@Condition true
+          if (latest.visibleBounds.isEmpty) return@Condition false
+          latest.click()
+          clicked = true
+          true
+        } catch (_: StaleObjectException) {
+          false
+        }
+      },
+      1_500,
+    )
+    return clicked
   }
 
   fun clickRevealed(
@@ -472,6 +490,8 @@ internal class ReleaseValidationUi(
     }
 
     fun currentPager(): AccessibilityNodeInfo? {
+      // Refreshing individual Compose nodes can leave their parent/children cached at
+      // different layout generations. Observe each transition from one fresh tree.
       if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
       return automation.rootInActiveWindow?.let(::outerPager)
     }

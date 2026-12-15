@@ -229,19 +229,12 @@ describeLive("embedded Responses output-limit recovery live", () => {
           .getBranch()
           .flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
         // Distinguish a bad prerequisite call from truncation/recovery failures.
-        const execArgs = events.find(
-          (event) =>
-            event.stream === "tool" && event.data.name === "exec" && event.data.phase === "start",
-        )?.data.args;
-        expect(execArgs).toMatchObject({ workdir: state.workspaceDir });
-        // The model may indent the shell command. Keep the executable and args exact.
-        const execCommand =
-          execArgs && typeof execArgs === "object" && "command" in execArgs
-            ? execArgs.command
-            : undefined;
         expect(
-          typeof execCommand === "string" ? execCommand.replace(/^[ 	]+/u, "") : execCommand,
-        ).toBe(command);
+          events.find(
+            (event) =>
+              event.stream === "tool" && event.data.name === "exec" && event.data.phase === "start",
+          )?.data.args,
+        ).toMatchObject({ command, workdir: state.workspaceDir });
         expect(
           messages.filter(
             (message) => message.role === "toolResult" && message.toolName === "exec",

@@ -3,6 +3,7 @@ import { CHARS_PER_TOKEN_ESTIMATE } from "@openclaw/normalization-core/cjk-chars
 import { asOptionalRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
 import { isTranscriptArtifactProvider } from "../../packages/agent-core/src/harness/session/transcript-model.js";
 import { normalizeThinkLevel } from "../auto-reply/thinking.js";
+import { resolveCollapsedSessionAuthPinSource } from "../config/sessions/auth-profile-override-provenance.js";
 import { resolveInternalSessionEffectsIdentity } from "../config/sessions/internal-session-key.js";
 import { retainPreparedSessionEntryPredicate } from "../config/sessions/session-accessor.sqlite-entry-cache-publication-state.js";
 import { isIndexedSessionEntry } from "../config/sessions/session-entry-codec.js";
@@ -13,12 +14,13 @@ import {
   type PreparedSessionSourceAuthority,
 } from "../config/sessions/session-source-authority.js";
 import { readSessionTranscriptAnchorsAsync } from "../config/sessions/session-transcript-anchor-read.js";
+import type { SessionTranscriptAnchorEntry } from "../config/sessions/session-transcript-anchor-read.types.js";
 import { retainCompletedTurnTranscriptAnchor } from "../config/sessions/session-transcript-authority.js";
 import { prepareSessionTranscriptHydration } from "../config/sessions/session-transcript-hydration.js";
 import { SessionTranscriptReadFenceError } from "../config/sessions/session-transcript-read-fence.js";
 import { withSessionTranscriptReadSource } from "../config/sessions/session-transcript-read-source.js";
 import type { TranscriptEntryAnchor } from "../config/sessions/transcript-entry-anchor.js";
-import type { InternalSessionEntry, SessionEntry } from "../config/sessions/types.js";
+import type { SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { clearAgentRunContext, registerAgentRunContext } from "../infra/agent-run-registry.js";
 import {
@@ -28,6 +30,7 @@ import {
 } from "../infra/sqlite-database-admission.js";
 import { assertExistingDatabaseIdentity } from "../infra/sqlite-worker-identity.js";
 import type { AssistantHistoryMessage } from "../llm/types.js";
+import { resolveRuntimeCliBackends } from "../plugins/cli-backends.runtime.js";
 import type { RuntimePluginToolGrant } from "../plugins/runtime/tool-grant.js";
 import { getBackgroundOwnerLane } from "../process/background-work.js";
 import { isExpectedRunCancellation } from "../process/expected-run-cancellation.js";
@@ -42,6 +45,7 @@ import {
   prepareAgentRunAdmission,
 } from "./admitted-run-context.js";
 import { resolveAgentDir } from "./agent-scope-config.js";
+import { resolveBundledCliBackendAuthPolicy } from "./cli-runner/cli-backend-auth-policy.js";
 import { resolveContextTokensForModel } from "./context.js";
 import type { EmbeddedAgentExecutionPhaseInfo } from "./embedded-agent-runner/execution-phase.js";
 import {
@@ -59,7 +63,7 @@ import {
   type SessionForkRequester,
 } from "./session-fork-requester.js";
 import { assertSessionForkRunSucceeded } from "./session-fork-result.js";
-import { resolveSessionModelRef } from "./session-model-ref.js";
+import { resolveSessionModelRef, resolveSessionSpeedModelRef } from "./session-model-ref.js";
 import {
   compactionEstimateLimit,
   estimateCompactionHistoryTokens,
@@ -192,10 +196,20 @@ export function resolveSessionForkModel(params: {
 }) {
   const sessionModel = resolveSessionModelRef(params.cfg, params.entry, params.agentId);
   const turnModel = params.turnModel ?? sessionModel;
+  const pinnedCliBackend =
+    resolveCollapsedSessionAuthPinSource(params.entry) === "user" &&
+    turnModel &&
+    resolveBundledCliBackendAuthPolicy(turnModel.provider)?.strictSelectedProfile
+      ? resolveRuntimeCliBackends("metadata").find((backend) => backend.id === turnModel.provider)
+      : undefined;
   const sessionProfile =
     turnModel && sessionModel && turnModel.provider === sessionModel.provider
       ? params.entry.authProfileOverride?.trim()
-      : undefined;
+      : sessionModel &&
+          pinnedCliBackend?.subscriptionAuthDispatch &&
+          pinnedCliBackend.modelProvider === sessionModel.provider
+        ? params.entry.authProfileOverride?.trim()
+        : undefined;
   return {
     sessionModel,
     turnModel,
@@ -345,8 +359,10 @@ export async function readSessionForkPin(
   return {
     prefix: data.prefix,
     tools,
+    ...(typeof route.personalProfile === "string"
+      ? { personalProfile: route.personalProfile }
+      : {}),
     sessionId: scope.sessionId,
-    boundaryCount: typeof data.boundaryCount === "number" ? data.boundaryCount : undefined,
   };
 }
 
@@ -509,9 +525,7 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
       }
     }
     // Deleting, replacing, or resetting the source session must not revive its captured evidence.
-    let sourceEntry:
-      | Pick<InternalSessionEntry, "sessionId" | "lifecycleRevision" | "permissionMode">
-      | undefined;
+    let sourceEntry: SessionTranscriptAnchorEntry | undefined;
     await readSessionTranscriptAnchorsAsync(
       scoped,
       { entryIds: [], contextAuthority: true, contextValidation: { through: source } },
@@ -683,6 +697,7 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
     model: params.model.model,
     agentId,
     sessionEntry: entry,
+    sessionModel: resolveSessionSpeedModelRef(config, entry, agentId),
   });
   const live = readLiveSessionForkRequest({ sessionKey, model: params.model });
   // A live parent's request is replayed byte for byte; the pin makes the fork's own rebuilt
@@ -759,6 +774,10 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
       // Every session tool stays listed for the provider's cached prefix; the run gates execution.
       toolExecutionAllow: [...params.tools],
       sessionForkRequest: {
+        cliHistorySource: {
+          sessionId: sourceEntry.sessionId,
+          cliHistoryBoundary: sourceEntry.cliHistoryBoundary,
+        },
         ...(live?.preparedRequest ? { preparedRequest: live.preparedRequest } : {}),
         ...(pin ? { pin } : {}),
         ownOutputLimit: params.maxTokens !== undefined,
