@@ -228,6 +228,19 @@ export function registerMemoryRefreshTool(params: {
             };
           }
 
+          // Recall and the preview skip blank rows, so a blank replacement would erase the fact.
+          if (!text.trim()) {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: `Memory ${memoryId} was not replaced: the new text is blank. Pass the full replacement text, or use memory_forget to delete the memory.`,
+                },
+              ],
+              details: { operation: "error", error: "empty_text", memoryId },
+            };
+          }
+
           // Avoid a remote embedding call for a stale ID, then embed outside
           // the lock so another refresh for the same row is not blocked on I/O.
           const precheck = await db.getById(agentId, memoryId, scope);

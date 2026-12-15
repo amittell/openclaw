@@ -748,4 +748,71 @@ describe("memory plugin e2e", () => {
       vi.resetModules();
     }
   });
+
+  test("memory_refresh replace refuses blank text and keeps the memory", async () => {
+    vi.stubEnv("OPENCLAW_STATE_DIR", `${getTmpDir()}/.openclaw`);
+    const unit = Array.from({ length: 1536 }, (_, index) => (index === 0 ? 1 : 0));
+    const embeddingsCreate = vi.fn(async () => ({ data: [{ embedding: unit }] }));
+    vi.resetModules();
+    vi.doMock("openai", () => ({
+      default: class MockOpenAI {
+        post = vi.fn((_path: string, opts: { body?: unknown }) =>
+          invokeEmbeddingCreate(embeddingsCreate, opts.body),
+        );
+      },
+    }));
+
+    const seed = new MemoryDB(getDbPath(), unit.length);
+    const original = await seed.store("main", {
+      text: "original fact",
+      vector: unit,
+      importance: 0.7,
+      category: "fact",
+    });
+    await seed.close();
+    const connection = await lancedb.connect(getDbPath());
+    const table = await connection.openTable("memories");
+    const before = await table.version();
+    const registeredTools: Array<{ tool: unknown; opts?: { name?: string } }> = [];
+    const mockApi = buildMockApiForRefresh({
+      dbPath: getDbPath(),
+      embeddingsCreate,
+      vectorSearch: vi.fn(),
+      queryWhere: vi.fn(),
+      tableAdd: vi.fn(),
+      tableDelete: vi.fn(),
+      registeredTools,
+    });
+
+    try {
+      const { default: memoryPluginUnderTest } = await import("./index.js");
+      registerTestPlugin(memoryPluginUnderTest, mockApi);
+      const refreshTool = materializeRegisteredTool(
+        registeredTools.find((t) => t.opts?.name === "memory_refresh")?.tool,
+      );
+      const result = await refreshTool.execute("refresh-blank", {
+        text: " \n\t ",
+        memoryId: original.id,
+      });
+
+      // Recall hides a blank row, so replacing with one would erase the fact.
+      expect(result.details).toEqual({
+        operation: "error",
+        error: "empty_text",
+        memoryId: original.id,
+      });
+      expect(embeddingsCreate).not.toHaveBeenCalled();
+      await table.checkoutLatest();
+      expect(await table.version()).toBe(before);
+      const rows = await table.query().where(`id = '${original.id}'`).select(["text"]).toArray();
+      expect(rows.map((row) => row.text)).toEqual(["original fact"]);
+    } finally {
+      const service = (mockApi.registerService as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0];
+      await service?.stop?.();
+      table.close();
+      connection.close();
+      vi.doUnmock("openai");
+      vi.resetModules();
+    }
+  });
 });

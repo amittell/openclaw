@@ -447,6 +447,10 @@ Replace mode (`memoryId` provided):
   and the original entry is unchanged.
 - A non-existent `memoryId` returns `details.error: "not_found"` without
   writing or deleting anything.
+- Blank or whitespace-only `text` returns `details.error: "empty_text"`
+  before any embedding call and leaves the entry unchanged. Recall skips blank
+  rows, so such a replace would erase the fact; use `memory_forget` to delete
+  a memory.
 
 Each successful replace appends one JSON line to
 `~/.openclaw/memory/refresh-audit.jsonl`. The audit record contains only
