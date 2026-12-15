@@ -257,6 +257,28 @@ describe("monitorTelegramProvider", () => {
       expect(mocks.sessions[0]?.getCommittedUpdateId()).toBeNull();
     });
   });
+
+  it("discards a local Bot API server's offset when the account returns to the cloud API", async () => {
+    await withOffsetStore("telegram-cloud-return-", async (state) => {
+      await state.store.writeTelegramUpdateOffset({
+        accountId: "default",
+        botToken: "111111:token-a",
+        updateId: 592_426_393,
+        apiRoot: "http://localhost:8081",
+      });
+
+      // The account config no longer sets apiRoot, so polling uses the cloud API again.
+      await startMonitor({ token: "111111:token-a" }).task;
+
+      expect(mocks.sessions[0]?.getCommittedUpdateId()).toBeNull();
+      expect(state.offsets.get("default")).toMatchObject({
+        botId: "111111",
+        lastUpdateId: null,
+        apiRoot: "https://api.telegram.org",
+      });
+    });
+  });
+
   it("refuses a second live monitor for the same token", async () => {
     const first = await startLiveMonitor();
     await expect(startMonitor().task).rejects.toThrow("refusing duplicate poller");

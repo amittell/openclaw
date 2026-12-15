@@ -177,15 +177,19 @@ export async function readTelegramUpdateOffset(params: {
 export async function prepareTelegramAccount(params: {
   accountId: string;
   botToken: string;
+  /** The account's configured Bot API root; absent means Telegram's cloud API. */
   apiRoot?: string;
   abortSignal?: AbortSignal;
   onRotationDetected: (info: TelegramAccountRotationInfo) => void;
 }): Promise<number | null> {
   const accountId = normalizeTelegramStateAccountId(params.accountId);
   try {
+    // The poller always talks to an effective root, so removing a custom root is a
+    // change back to the cloud API and must not keep the local server's offset.
+    const apiRoot = normalizeTelegramApiRoot(params.apiRoot);
     const store = openUpdateOffsetStore();
     const parsed = safeParseState(await store.lookup(accountId));
-    const rotation = parsed ? rotationForToken(parsed, params.botToken, params.apiRoot) : null;
+    const rotation = parsed ? rotationForToken(parsed, params.botToken, apiRoot) : null;
     if (rotation) {
       params.onRotationDetected(rotation);
       if (rotation.previousBotId !== null && rotation.previousBotId !== rotation.currentBotId) {
@@ -201,7 +205,7 @@ export async function prepareTelegramAccount(params: {
     if (!parsed || rotation) {
       // Keep the old identity until purge commits, then replace it without an absent-marker window.
       // Webhook-only accounts need this marker even though they have no polling cursor.
-      await store.register(accountId, updateOffsetState(null, params.botToken, params.apiRoot));
+      await store.register(accountId, updateOffsetState(null, params.botToken, apiRoot));
     }
     return rotation ? null : (parsed?.lastUpdateId ?? null);
   } catch (err) {
