@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ChannelIngressMonitorLifecycle } from "openclaw/plugin-sdk/channel-outbound";
 import { createDeferred } from "openclaw/plugin-sdk/concurrency-runtime";
+import { parseStrictPositiveInteger } from "openclaw/plugin-sdk/number-runtime";
 import { isRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
 
 export type TelegramMessageProcessingResult =
@@ -15,13 +16,38 @@ export type TelegramMessageProcessingResult =
 type TelegramUpdateProcessingFrame = {
   result?: TelegramMessageProcessingResult;
   /**
-   * Chats this attempt has put a message in front of. A retryable failure after
-   * a reply reached the update's own chat is NOT safely retryable: the spool
-   * would replay a turn that already spoke, and the user sees the answer twice.
-   * A send to another chat does not answer this update.
+   * Conversations (chat plus topic) this attempt has put a message in front of.
+   * A retryable failure after a reply reached the update's own conversation is
+   * NOT safely retryable: the spool would replay a turn that already spoke, and
+   * the user sees the answer twice. A send to another chat, or to another topic
+   * of the same forum, does not answer this update.
    */
-  visibleReplyChatIds?: Set<string>;
+  visibleReplyDestinations?: Set<string>;
 };
+
+/**
+ * The topic part of a Telegram send address, in request-param form. Inbound
+ * updates use the params their reply would carry (buildTelegramThreadParams);
+ * sends use the params Telegram accepted, so both sides compare one encoding.
+ */
+export type TelegramReplyThreadParams = {
+  message_thread_id?: unknown;
+  direct_messages_topic_id?: unknown;
+};
+
+function resolveTelegramReplyDestinationKey(
+  chatId: string | number,
+  threadParams?: Readonly<TelegramReplyThreadParams>,
+): string {
+  // An address that does not decode stays distinct, so a mismatch replays
+  // (a duplicate) instead of committing an unanswered update (a drop).
+  const directTopicId = parseStrictPositiveInteger(threadParams?.direct_messages_topic_id);
+  if (directTopicId !== undefined) {
+    return `${chatId}:direct-topic:${directTopicId}`;
+  }
+  const topicId = parseStrictPositiveInteger(threadParams?.message_thread_id);
+  return topicId === undefined ? String(chatId) : `${chatId}:topic:${topicId}`;
+}
 
 type TelegramSpooledReplayLifecycle = Omit<
   ChannelIngressMonitorLifecycle,
@@ -107,15 +133,21 @@ export function ensureTelegramMessageProcessingResult(
 }
 
 /**
- * Records that this attempt delivered a user-visible message to `chatId`, from
- * the points that know a send actually landed (the prepared-send acceptance
- * ledger, finalized previews, location sends). A no-op outside an update frame,
- * so sends with no turn in flight never set it.
+ * Records that this attempt delivered a user-visible message to `chatId` and
+ * the topic its accepted send params address, from the points that know a send
+ * actually landed (the prepared-send acceptance ledger, finalized previews,
+ * location sends). A no-op outside an update frame, so sends with no turn in
+ * flight never set it.
  */
-export function markTelegramVisibleReplyDelivered(chatId: string | number): void {
+export function markTelegramVisibleReplyDelivered(
+  chatId: string | number,
+  threadParams?: Readonly<TelegramReplyThreadParams>,
+): void {
   const frame = telegramUpdateProcessingFrames.getStore();
   if (frame) {
-    (frame.visibleReplyChatIds ??= new Set()).add(String(chatId));
+    (frame.visibleReplyDestinations ??= new Set()).add(
+      resolveTelegramReplyDestinationKey(chatId, threadParams),
+    );
   }
 }
 
@@ -125,13 +157,17 @@ export function markTelegramVisibleReplyDelivered(chatId: string | number): void
  * attempt does not own (the reply queue's retained `onAbandoned`, the ingress
  * drain chain); reading ambiently there resolves whichever update's frame is
  * current, so it both misses this attempt's own reply and can read another
- * attempt's reply and drop a message that was never answered. `chatId` is the
- * update's own chat: only a message delivered there answers it.
+ * attempt's reply and drop a message that was never answered. `chatId` and
+ * `threadParams` address the update's own conversation: only a message
+ * delivered there answers it.
  */
-export function captureTelegramVisibleReplyDelivered(chatId: string | number): () => boolean {
+export function captureTelegramVisibleReplyDelivered(
+  chatId: string | number,
+  threadParams?: Readonly<TelegramReplyThreadParams>,
+): () => boolean {
   const frame = telegramUpdateProcessingFrames.getStore();
-  const key = String(chatId);
-  return () => frame?.visibleReplyChatIds?.has(key) === true;
+  const key = resolveTelegramReplyDestinationKey(chatId, threadParams);
+  return () => frame?.visibleReplyDestinations?.has(key) === true;
 }
 
 export function recordTelegramMessageProcessingResult(

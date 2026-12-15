@@ -30,6 +30,39 @@ describe("Telegram visible-reply delivery fact", () => {
     });
   });
 
+  it.each([
+    { name: "another topic", inbound: { message_thread_id: 7 }, sent: { message_thread_id: 9 } },
+    { name: "General from a topic", inbound: { message_thread_id: 7 }, sent: {} },
+    { name: "a topic from General", inbound: undefined, sent: { message_thread_id: 9 } },
+    {
+      name: "another channel direct-messages topic",
+      inbound: { direct_messages_topic_id: 3 },
+      sent: { direct_messages_topic_id: 4 },
+    },
+  ])("does not count a send to $name of the same chat", async ({ inbound, sent }) => {
+    // Forum topics share one chat id; only the topic tells the conversations apart.
+    await runWithTelegramUpdateProcessingFrame(async () => {
+      const hasDelivered = captureTelegramVisibleReplyDelivered(UPDATE_CHAT_ID, inbound);
+      markTelegramVisibleReplyDelivered(UPDATE_CHAT_ID, sent);
+      expect(hasDelivered()).toBe(false);
+      return undefined;
+    });
+  });
+
+  it.each([
+    { name: "its own topic", inbound: { message_thread_id: 7 }, sent: { message_thread_id: 7 } },
+    { name: "General, which sends without a topic", inbound: undefined, sent: {} },
+  ])("counts a send to $name", async ({ inbound, sent }) => {
+    await runWithTelegramUpdateProcessingFrame(async () => {
+      const hasDelivered = captureTelegramVisibleReplyDelivered(UPDATE_CHAT_ID, inbound);
+      // Accepted send params also carry reply and markup fields; only the topic counts.
+      const accepted: Record<string, unknown> = { ...sent, reply_parameters: { message_id: 1 } };
+      markTelegramVisibleReplyDelivered(UPDATE_CHAT_ID, accepted);
+      expect(hasDelivered()).toBe(true);
+      return undefined;
+    });
+  });
+
   it("shares the fact with nested middleware, which is the ingress owner's frame", async () => {
     await runWithTelegramUpdateProcessingFrame(async () => {
       const hasDelivered = captureTelegramVisibleReplyDelivered(UPDATE_CHAT_ID);

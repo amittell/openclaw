@@ -31,6 +31,7 @@ import {
 } from "./bot-processing-outcome.js";
 import { buildTelegramMediaScope, resolveMedia } from "./bot/delivery.resolve-media.js";
 import {
+  buildTelegramThreadParams,
   describeReplyTarget,
   resolveTelegramMessageThreadSpec,
   resolveTelegramPrimaryMedia,
@@ -252,7 +253,11 @@ export function createTelegramMessagePipeline({
     // Settlement below is also invoked from contexts this dispatch does not own
     // (the reply queue's retained onAbandoned runs on the followup drain chain),
     // so bind the visible-reply fact here while this attempt's frame is current.
-    const hasDeliveredVisibleReply = captureTelegramVisibleReplyDelivered(params.msg.chat.id);
+    // Address the update's conversation as its reply would: chat plus forum topic.
+    const hasDeliveredVisibleReply = captureTelegramVisibleReplyDelivered(
+      params.msg.chat.id,
+      buildTelegramThreadParams(resolveTelegramMessageThreadSpec(params.msg)),
+    );
     // Callback-submit retries also set options.spooledReplay without durable ingress.
     // Media aborts retry only when the update frame or a buffered participant owns replay.
     const durableMediaReplay =

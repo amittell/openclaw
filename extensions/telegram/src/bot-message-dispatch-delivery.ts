@@ -47,7 +47,7 @@ import {
   deliverStructuredReplies,
   emitTelegramMessageSentHooks,
 } from "./bot/delivery.js";
-import { resolveTelegramReplyId } from "./bot/helpers.js";
+import { buildTelegramThreadParams, resolveTelegramReplyId } from "./bot/helpers.js";
 import type { TelegramInlineButtons } from "./button-types.js";
 import { failPromptContextSequence, mergeTelegramPartialDeliveryError } from "./chunk-delivery.js";
 import { prepareTelegramFinalDeliveryConfig } from "./final-delivery-config.js";
@@ -621,6 +621,8 @@ export function createDeliveryState(
   const deliveryState = createLaneDeliveryStateTracker();
   const deliverLaneText = createLaneTextDeliverer({
     chatId: context.chatId,
+    // The lanes' draft streams post to this context's thread spec.
+    threadParams: buildTelegramThreadParams(context.threadSpec),
     lanes: config.lanes,
     sendPayload: async (payload, options) => await sendPayload(getTurn(), payload, options),
     editStreamMessage: async ({ messageId, text, textMode, buttons }) => {

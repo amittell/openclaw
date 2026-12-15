@@ -112,8 +112,8 @@ export function createTelegramPreparedSender(config: {
     // fallible and cannot retroactively turn an accepted part into a rejection.
     parts.push(accepted);
     // Both funnels accept here, so a streamed reply also blocks a duplicate replay.
-    // The replay guard counts only the update's own chat, so record where it landed.
-    markTelegramVisibleReplyDelivered(part.result.chat?.id ?? config.chatId);
+    // The replay guard counts only the update's own chat and topic, so record where it landed.
+    markTelegramVisibleReplyDelivered(part.result.chat?.id ?? config.chatId, part.acceptedParams);
     return accepted;
   };
   const acceptMany = async (

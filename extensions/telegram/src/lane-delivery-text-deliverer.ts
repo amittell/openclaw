@@ -15,7 +15,10 @@ import {
   type ReplyPayload,
 } from "openclaw/plugin-sdk/reply-payload";
 import { asOptionalRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
-import { markTelegramVisibleReplyDelivered } from "./bot-processing-outcome.js";
+import {
+  markTelegramVisibleReplyDelivered,
+  type TelegramReplyThreadParams,
+} from "./bot-processing-outcome.js";
 import { resolveTelegramReplyId } from "./bot/helpers.js";
 import type { TelegramInlineButtons } from "./button-types.js";
 import type { TelegramDraftStream } from "./draft-stream.js";
@@ -66,8 +69,9 @@ export type TelegramSendPayloadOptions = {
 };
 
 type CreateLaneTextDelivererParams = {
-  /** The chat every lane streams into: the inbound update's own chat. */
+  /** The chat and topic every lane streams into: the inbound update's own conversation. */
   chatId: string | number;
+  threadParams?: TelegramReplyThreadParams;
   lanes: Record<LaneName, DraftLaneState>;
   sendPayload: (
     payload: ReplyPayload,
@@ -367,7 +371,7 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams): 
       lane.finalized = true;
       // A finalized answer preview is the reply, and no send funnel confirmed it.
       if (laneName === "answer") {
-        markTelegramVisibleReplyDelivered(params.chatId);
+        markTelegramVisibleReplyDelivered(params.chatId, params.threadParams);
       }
       const delivery = {
         content: previewText,

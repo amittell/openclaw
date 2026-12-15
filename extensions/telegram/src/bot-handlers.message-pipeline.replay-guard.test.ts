@@ -30,6 +30,24 @@ type SettleSpooledReplay = (
 
 const BOT_USER_ID = 99;
 const OTHER_CHAT_ID = -1001234567890;
+const FORUM_TOPIC_MESSAGE = {
+  message_id: 3105,
+  message_thread_id: 7,
+  is_topic_message: true,
+  date: 1736380800,
+  chat: { id: -1009876543210, type: "supergroup", title: "Ops", is_forum: true },
+  from: { id: 77, is_bot: false, first_name: "Operator" },
+  text: "status for this topic?",
+} as Message;
+// Telegram sets message_thread_id on reply chains in non-forum groups too.
+const REPLY_CHAIN_MESSAGE = {
+  message_id: 3106,
+  message_thread_id: 3000,
+  date: 1736380800,
+  chat: { id: -1005555555555, type: "supergroup", title: "Team" },
+  from: { id: 77, is_bot: false, first_name: "Operator" },
+  text: "and this reply?",
+} as Message;
 const SPOOLED_MESSAGE = {
   message_id: 12949,
   date: 1736380800,
@@ -67,13 +85,13 @@ function createPipelineUnderTest(): {
   pipeline: TelegramMessagePipeline;
   dispatched: Promise<SettleSpooledReplay>;
   replyDuringDispatch: { enabled: boolean };
-  sendDuringDispatch: { chatId?: number };
+  sendDuringDispatch: { chatId?: number; messageThreadId?: number };
   turnResult: ReturnType<typeof createDeferred<TelegramMessageProcessingResult>>;
 } {
   const dispatched = createDeferred<SettleSpooledReplay>();
   const turnResult = createDeferred<TelegramMessageProcessingResult>();
   const replyDuringDispatch = { enabled: false };
-  const sendDuringDispatch: { chatId?: number } = {};
+  const sendDuringDispatch: { chatId?: number; messageThreadId?: number } = {};
   const cfg = { channels: { telegram: { dmPolicy: "open", allowFrom: ["*"] } } } as OpenClawConfig;
   // The pipeline reads the published runtime config, as the Gateway's turn does.
   setRuntimeConfigSnapshot(cfg);
@@ -82,7 +100,10 @@ function createPipelineUnderTest(): {
       markTelegramVisibleReplyDelivered(SPOOLED_MESSAGE.chat.id);
     }
     if (sendDuringDispatch.chatId !== undefined) {
-      await sendThroughPreparedSender(sendDuringDispatch.chatId);
+      await sendThroughPreparedSender(
+        sendDuringDispatch.chatId,
+        sendDuringDispatch.messageThreadId,
+      );
     }
     dispatched.resolve(args.turnContext?.finalizeSpooledReplayResult as SettleSpooledReplay);
     return await turnResult.promise;
@@ -114,12 +135,16 @@ function createPipelineUnderTest(): {
 }
 
 /** Sends one text message through the prepared sender both Telegram send funnels share. */
-async function sendThroughPreparedSender(chatId: number): Promise<void> {
+async function sendThroughPreparedSender(chatId: number, messageThreadId?: number): Promise<void> {
+  const threadParams = messageThreadId === undefined ? {} : { message_thread_id: messageThreadId };
   const api = {
-    sendMessage: async (target: string, text: string) => ({
+    sendMessage: async (target: string, text: string, params?: Record<string, unknown>) => ({
       message_id: 501,
       date: 1736380801,
       chat: { id: Number(target), type: "supergroup", title: "Ops" },
+      ...(params?.message_thread_id === undefined
+        ? {}
+        : { message_thread_id: params.message_thread_id, is_topic_message: true }),
       text,
     }),
   } as unknown as TelegramApi;
@@ -132,7 +157,7 @@ async function sendThroughPreparedSender(chatId: number): Promise<void> {
   await sender.sendText({
     pages: [{ plainText: "deploy done", sourceText: "deploy done", sourceTextMode: "markdown" }],
     context: "replay-guard-test",
-    preparePage: () => ({ requestParams: () => ({}) }),
+    preparePage: () => ({ requestParams: () => threadParams }),
     observe: async () => {},
     tracking: { invalidate: () => {}, onRejected: () => {} },
   });
@@ -141,12 +166,13 @@ async function sendThroughPreparedSender(chatId: number): Promise<void> {
 function dispatchSpooledAttempt(
   pipeline: TelegramMessagePipeline,
   claims: Awaited<ReturnType<TelegramMessagePipeline["claimMessageDispatchDedupe"]>>,
+  message: Message = SPOOLED_MESSAGE,
 ) {
   return runWithTelegramUpdateProcessingFrame(
     async () =>
       await pipeline.processMessageWithReplyChain({
-        ctx: { message: SPOOLED_MESSAGE, update: { update_id: 991 } } as unknown as TelegramContext,
-        msg: SPOOLED_MESSAGE,
+        ctx: { message, update: { update_id: 991 } } as unknown as TelegramContext,
+        msg: message,
         allMedia: [],
         storeAllowFrom: [],
         options: { spooledReplay: true, channelIngressResolvers: [] },
@@ -225,20 +251,55 @@ describe("Telegram spooled ingress replay guard", () => {
   });
 
   it.each([
-    { target: "another chat", chatId: OTHER_CHAT_ID, redelivered: true },
-    { target: "the message's own chat", chatId: SPOOLED_MESSAGE.chat.id, redelivered: false },
+    {
+      target: "another chat",
+      message: SPOOLED_MESSAGE,
+      chatId: OTHER_CHAT_ID,
+      messageThreadId: undefined,
+      redelivered: true,
+    },
+    {
+      target: "the message's own chat",
+      message: SPOOLED_MESSAGE,
+      chatId: SPOOLED_MESSAGE.chat.id,
+      messageThreadId: undefined,
+      redelivered: false,
+    },
+    {
+      target: "another topic of the message's forum",
+      message: FORUM_TOPIC_MESSAGE,
+      chatId: FORUM_TOPIC_MESSAGE.chat.id,
+      messageThreadId: 9,
+      redelivered: true,
+    },
+    {
+      target: "the message's own forum topic",
+      message: FORUM_TOPIC_MESSAGE,
+      chatId: FORUM_TOPIC_MESSAGE.chat.id,
+      messageThreadId: 7,
+      redelivered: false,
+    },
+    {
+      target: "the chat of a non-forum reply chain, which replies without a topic",
+      message: REPLY_CHAIN_MESSAGE,
+      chatId: REPLY_CHAIN_MESSAGE.chat.id,
+      messageThreadId: undefined,
+      redelivered: false,
+    },
   ])(
     "decides the redelivery of an abandoned attempt by where its send landed: $target",
-    async ({ chatId, redelivered }) => {
-      // A turn can message another chat (or an approver's DM) and then fail before
-      // replying here. Only a send to this message's chat answered it.
+    async ({ message, chatId, messageThreadId, redelivered }) => {
+      // A turn can message another chat, another topic of its forum, or an
+      // approver's DM, then fail before replying here. Only a send to this
+      // message's own chat and topic answered it.
       const trace: string[] = [];
       const { pipeline, dispatched, sendDuringDispatch, turnResult } = createPipelineUnderTest();
-      const claimed = await pipeline.claimMessageDispatchDedupe(SPOOLED_MESSAGE, BOT_USER_ID);
+      const claimed = await pipeline.claimMessageDispatchDedupe(message, BOT_USER_ID);
       trace.push(`claim attempt=1 process=${claimed.process}`);
 
       sendDuringDispatch.chatId = chatId;
-      const dispatch = dispatchSpooledAttempt(pipeline, claimed);
+      sendDuringDispatch.messageThreadId = messageThreadId;
+      const dispatch = dispatchSpooledAttempt(pipeline, claimed, message);
       const settleFromQueueChain = await dispatched;
 
       const settled = await settleFromQueueChain({
@@ -249,7 +310,7 @@ describe("Telegram spooled ingress replay guard", () => {
       await dispatch;
       trace.push(`settled kind=${settled.kind}`);
 
-      const redelivery = await pipeline.claimMessageDispatchDedupe(SPOOLED_MESSAGE, BOT_USER_ID);
+      const redelivery = await pipeline.claimMessageDispatchDedupe(message, BOT_USER_ID);
       trace.push(`claim attempt=2 process=${redelivery.process}`);
 
       expect(trace).toEqual([
