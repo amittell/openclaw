@@ -346,7 +346,7 @@ it
       agentWorkspaceDir = localDir,
       cfg: CreateSandboxBackendParams["cfg"] = sandboxCfg,
     ) =>
-      createOpenShellSandboxBackendFactory({ pluginConfig: config })({
+      createOpenShellSandboxBackendFactory({ config: {}, pluginConfig: config })({
         sessionKey: key,
         scopeKey: key,
         workspaceDir: localDir,
@@ -383,6 +383,7 @@ it
       for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
         vi.stubEnv(key, env[key]);
       }
+      vi.stubEnv("OPENCLAW_CONFIG_PATH", path.join(rootDir, "openclaw.json"));
       vi.stubEnv("OPENCLAW_INTERNAL_WORKER_TMPDIR", path.join(rootDir, "mirror-tmp"));
       hostPolicyServer = await startHostPolicyServer(gatewayName);
       for (const directory of [

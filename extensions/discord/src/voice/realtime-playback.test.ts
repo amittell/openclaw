@@ -33,7 +33,11 @@ defineDiscordVoiceTests(
   }) => {
     it("uses agent-proxy realtime voice by default", async () => {
       agentCommandMock.mockResolvedValueOnce({ payloads: [{ text: "agent proxy answer" }] });
-      const cfg = { auth: { order: { openai: ["openai:codex-cli"] } } } as never;
+      // Keep the mocked voice test from discovering installed media providers during join.
+      const cfg = {
+        auth: { order: { openai: ["openai:codex-cli"] } },
+        plugins: { enabled: false },
+      };
       const manager = createManager(
         {
           groupPolicy: "open",
@@ -142,7 +146,10 @@ defineDiscordVoiceTests(
         suppress: false,
       });
       const { bridgeParams, entry } = await createJoinedAgentProxyFixture({
-        cfg: { commands: { ownerAllowFrom: ["user:u-owner"] } },
+        cfg: {
+          plugins: { enabled: false },
+          commands: { ownerAllowFrom: ["user:u-owner"] },
+        },
       });
       beginSpeakerTurn(entry, { realAdmission: true });
 
@@ -209,7 +216,11 @@ defineDiscordVoiceTests(
       "revokes a pending provider control's effect after %s",
       async (transition) => {
         const { bridgeParams, entry, manager } = await createJoinedAgentProxyFixture({
-          cfg: { commands: { ownerAllowFrom: ["user:u-owner"] } },
+          // Keep the mocked join from discovering installed media providers.
+          cfg: {
+            plugins: { enabled: false },
+            commands: { ownerAllowFrom: ["user:u-owner"] },
+          },
         });
         const resume = createDeferred<void>();
         const effect = vi.fn();

@@ -1,4 +1,5 @@
 import {
+  getReplyPayloadMetadata,
   isReplyPayloadTerminalContent,
   markReplyPayloadForSourceSuppressionDelivery,
   setReplyPayloadMetadata,
@@ -419,7 +420,10 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
   }
   // Only a real finalizer answer may cross source-reply suppression.
   finalizedPrepared.payloadsWithToolMedia?.forEach((payload) => {
-    if (finalizationOutcome === "answered") {
+    if (
+      finalizationOutcome === "answered" &&
+      getReplyPayloadMetadata(payload)?.precedingInputAnswer !== true
+    ) {
       markReplyPayloadForSourceSuppressionDelivery(payload);
     }
     if (sessionWriterDeliveryAuthority) {
@@ -435,7 +439,9 @@ export async function prepareTerminalWithSettledTurnFinalization(input: {
       finalizedPrepared.sourceReplyDeliveryState === "missing"
         ? finalizedPrepared.payloadsWithToolMedia
         : finalizedPrepared.payloadsWithToolMedia?.filter(
-            (payload) => !isReplyPayloadTerminalContent(payload),
+            (payload) =>
+              getReplyPayloadMetadata(payload)?.precedingInputAnswer === true ||
+              !isReplyPayloadTerminalContent(payload),
           ),
     // A failed recovery has no authored answer for stranded-reply recovery.
     ...(finalizationOutcome !== "answered" &&
@@ -548,6 +554,10 @@ async function runPreparedSettledTurnFinalization(input: {
     const { settledAttempt, prompt } = input;
     const { agentHarnessId, runtimePlan } = input.attempt;
     const { preparedTerminalReply } = result;
+    const precedingSegments = settledAttempt.answerSegments;
+    const precedingTextEnd = precedingSegments?.at(-1)?.textEnd ?? 0;
+    const precedingAssistantTexts =
+      precedingTextEnd > 0 ? settledAttempt.assistantTexts.slice(0, precedingTextEnd) : [];
     // Finalization replaces terminal ownership, not host-private facts from settled tools.
     // Its response model does not replace the original runtime-owned selection.
     // Replay, abort, and lifecycle state remain finalizer-local.
@@ -570,8 +580,12 @@ async function runPreparedSettledTurnFinalization(input: {
         systemPromptReport: settledAttempt.systemPromptReport,
         finalPromptText: prompt,
         ...copyAttemptDeliveryState(settledAttempt),
+        ...(precedingSegments?.length ? { answerSegments: precedingSegments } : {}),
         messagesSnapshot: [...settledAttempt.messagesSnapshot, result.assistant],
-        assistantTexts: preparedTerminalReply.text ? [preparedTerminalReply.text] : [],
+        assistantTexts: [
+          ...precedingAssistantTexts,
+          ...(preparedTerminalReply.text ? [preparedTerminalReply.text] : []),
+        ],
         assistantTranscriptOwned: result.assistantTranscriptOwned,
         assistantTranscriptIdempotencyKey: result.assistantTranscriptIdempotencyKey,
         lastAssistantTextMessageIndex: result.assistantMessageIndex,

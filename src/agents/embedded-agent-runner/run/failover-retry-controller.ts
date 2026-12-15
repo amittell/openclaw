@@ -23,6 +23,7 @@ import {
   renderRateLimitRecoveryStopped,
   renderRateLimitRetryExhaustion,
 } from "../../failover/user-copy.js";
+import { OAUTH_ACCESS_HASH } from "../../model-auth-runtime-shared.js";
 import { isConfigBackedInlineProviderApiKey } from "../../model-auth.js";
 import { log } from "../logger.js";
 import type { TraceAttempt } from "../types.js";
@@ -118,6 +119,7 @@ export function createEmbeddedRunFailoverRetryController(input: {
   const advanceAttemptAuthProfile = preparedRuntime.advanceAttemptAuthProfile;
   const overloadBackoffPolicy = resolveOverloadFailoverBackoffPolicy(params.config);
   let overloadFailoverAttempts = 0;
+  let attemptedAuth: ReturnType<PreparedRuntime["getApiKeyInfo"]> = null;
   let rateLimitProfileRotations = 0;
   let transientRetryCount = 0;
   let outputLimitRetryCount = 0;
@@ -178,7 +180,15 @@ export function createEmbeddedRunFailoverRetryController(input: {
       retryAfterMs: failure.retryAfterMs,
     };
     if (profileId) {
-      await markAuthProfileFailure({ ...failureParams, profileId, message });
+      await markAuthProfileFailure({
+        ...failureParams,
+        profileId,
+        message,
+        rejectedOAuthAccessHash:
+          reason === "auth" && attemptedAuth?.profileId === profileId
+            ? attemptedAuth[OAUTH_ACCESS_HASH]
+            : undefined,
+      });
       return;
     }
     const apiKeyInfo = preparedRuntime.getApiKeyInfo();
@@ -266,6 +276,9 @@ export function createEmbeddedRunFailoverRetryController(input: {
         "providerRetryMaxRetries" | "providerRequestTimeoutExplicit" | "hasSuccessfulModelResponse"
       >,
     ) => {
+      attemptedAuth = preparedRuntime.snapshot().pluginHarnessOwnsTransport
+        ? null
+        : preparedRuntime.getApiKeyInfo();
       transientRetryBudget = attempt.providerRetryMaxRetries;
       providerRequestTimeoutExplicit = attempt.providerRequestTimeoutExplicit === true;
       rateLimitRetriesExhausted = undefined;

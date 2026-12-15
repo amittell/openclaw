@@ -1900,6 +1900,7 @@ src/plugins/plugin-metadata-provider-facts.ts
 src/plugins/plugin-metadata-readers.runtime.ts
 src/plugins/plugin-metadata-snapshot-input.ts
 src/plugins/plugin-metadata-snapshot-readers.ts
+src/plugins/provider-endpoint-match.ts
 src/plugins/plugin-metadata-snapshot-required.ts
 src/plugins/plugin-metadata-snapshot.runtime.ts
 src/plugins/plugin-metadata-snapshot.ts
@@ -2118,6 +2119,7 @@ src/sessions/session-key-utils.ts
 src/sessions/session-row-changes.ts
 src/sessions/session-state-events.ambient-read.ts
 src/sessions/session-state-events.prune.ts
+src/sessions/session-state-notice-text.ts
 src/sessions/session-title-source.ts
 src/sessions/session-upstream-links-publication.ts
 src/sessions/session-upstream-links.kernel.ts

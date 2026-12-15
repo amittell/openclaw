@@ -46,11 +46,16 @@ let candidateSha: string;
 const originalExitCode = process.exitCode;
 const uiHelper =
   "apps/android/release-validation/src/main/java/ai/openclaw/releasevalidation/ReleaseValidationUi.kt";
+const phoneTest =
+  "apps/android/app/src/androidTest/java/ai/openclaw/app/AndroidReleasePhoneTest.kt";
 function checkout(root: string) {
   initGit(root, { name: "Fixture", email: "fixture@example.invalid" });
   const helper = path.join(root, uiHelper);
   mkdirSync(path.dirname(helper), { recursive: true });
   writeFileSync(helper, path.basename(root));
+  const phone = path.join(root, phoneTest);
+  mkdirSync(path.dirname(phone), { recursive: true });
+  writeFileSync(phone, path.basename(root));
   writeFileSync(path.join(root, ".gitignore"), "apps/android/**/build/\n");
   writeFileSync(path.join(root, "identity.txt"), path.basename(root));
   return commit(root, "fixture");
@@ -70,13 +75,15 @@ afterEach(() => {
   mocks.rpc.mockReset();
 });
 const tag = "v2026.11.17";
-function argv(output: string, root?: string, sha?: string) {
+function argv(output: string, root?: string, sha?: string, releaseTag = tag) {
   return [
     "--target-sha",
     candidateSha,
     "--output",
     output,
-    ...(root ? ["--client-root", root, "--client-sha", sha!, "--client-release-tag", tag] : []),
+    ...(root
+      ? ["--client-root", root, "--client-sha", sha!, "--client-release-tag", releaseTag]
+      : []),
   ];
 }
 it.each([
@@ -114,10 +121,13 @@ it.each([
   "compatibility",
   "default",
   "build-failure",
+  "phone-review-v2026.12.9-build-failure",
+  "phone-review-v2026.12.10-build-failure",
   "dirty-client",
   "wrong-client-head",
   "changed-client",
   "separate-candidate",
+  "candidate-disposal-failure",
   "candidate-mismatch",
   "candidate-missing",
   "rpc-before-auth",
@@ -135,7 +145,9 @@ it.each([
         : candidateSha;
     const client = path.join(root, "stable");
     const clientSha = checkout(client);
-    git(client, "tag", tag);
+    const clientTag = /^phone-review-(v[\d.]+)-build-failure$/u.exec(scenario)?.[1] ?? tag;
+    const needsPhoneReviewFixture = clientTag !== tag;
+    git(client, "tag", clientTag);
     const sdk = path.join(root, "sdk");
     mkdirSync(path.join(sdk, "build-tools/36"), { recursive: true });
     vi.stubEnv("ANDROID_HOME", sdk);
@@ -157,6 +169,7 @@ it.each([
     const counters = new Map<string, number>();
     const launchedFrom: string[] = [];
     const helpersAtBuild: string[] = [];
+    const phoneTestsAtBuild: string[] = [];
     const apkPaths: string[] = [];
     mocks.gateway.mockImplementation(async (options) => {
       if (separateCandidate) {
@@ -167,6 +180,11 @@ it.each([
           cwd: mocks.repo,
           entrypoint: ["isolated-fixture.mjs"],
           identity: { kind: "candidate-source", targetSha, sourceSha: targetSha },
+          dispose: async () => {
+            if (scenario === "candidate-disposal-failure") {
+              throw Object.assign(new Error("private-disposal-details"), { code: "ETIMEDOUT" });
+            }
+          },
         };
       }
       return {
@@ -232,7 +250,8 @@ it.each([
       } else if (args.includes("scripts/run-android-gradle.mts")) {
         launchedFrom.push(options.cwd);
         helpersAtBuild.push(readFileSync(path.join(options.cwd, uiHelper), "utf8"));
-        if (scenario === "build-failure") {
+        phoneTestsAtBuild.push(readFileSync(path.join(options.cwd, phoneTest), "utf8"));
+        if (scenario.endsWith("build-failure")) {
           return 1;
         }
         for (const relative of [
@@ -345,6 +364,7 @@ it.each([
         output,
         scenario === "default" ? undefined : client,
         scenario === "wrong-client-head" ? "0".repeat(40) : clientSha,
+        clientTag,
       ),
       ...(scenario === "dirty-client" ? ["--allow-dirty"] : []),
       ...(separateCandidate
@@ -381,7 +401,7 @@ it.each([
       expect(proof.status).toBe("failed");
       expect(proof.failure).toBe("gateway-install");
       expect(counters.size).toBe(0);
-    } else if (scenario === "build-failure") {
+    } else if (scenario.endsWith("build-failure")) {
       expect(proof).toMatchObject({ status: "failed", failure: "build", cleanupConfirmed: true });
       expect(launchedFrom).toEqual([client]);
       expect(mocks.gateway).not.toHaveBeenCalled();
@@ -396,20 +416,61 @@ it.each([
         });
       }
     } else {
+      const disposalFailed = scenario === "candidate-disposal-failure";
       expect(launchedFrom).toEqual([buildRoot]);
       expect(apkPaths.length).toBeGreaterThan(0);
       expect(apkPaths.every((apk) => apk.startsWith(buildRoot + path.sep))).toBe(true);
-      expect(proof.status).toBe(scenario === "changed-client" ? "failed" : "passed");
+      expect(proof.status).toBe(
+        scenario === "changed-client" || disposalFailed ? "failed" : "passed",
+      );
       if (scenario === "changed-client") {
         expect(proof.failure).toBe("provider-evidence");
       }
-      expect(proof.cleanupConfirmed).toBe(true);
+      expect(proof.cleanupConfirmed).toBe(!disposalFailed);
+      if (disposalFailed) {
+        expect(proof.phases).toHaveLength(7);
+        expect(
+          proof.diagnostics
+            .filter((entry) => entry.kind === "teardown")
+            .map((entry) => entry.details),
+        ).toEqual([
+          { operation: "gateway-drain", event: "start" },
+          {
+            operation: "gateway-drain",
+            event: "finish",
+            outcome: "fulfilled",
+            elapsedMs: expect.any(Number),
+            failures: [],
+          },
+          { operation: "candidate-disposal", event: "start" },
+          {
+            operation: "candidate-disposal",
+            event: "finish",
+            outcome: "rejected",
+            elapsedMs: expect.any(Number),
+            failures: [{ class: "Error", code: "ETIMEDOUT" }],
+          },
+          { operation: "fixture-services-drain", event: "start" },
+          {
+            operation: "fixture-services-drain",
+            event: "finish",
+            outcome: "fulfilled",
+            elapsedMs: expect.any(Number),
+            failures: [],
+          },
+        ]);
+        expect(JSON.stringify(proof)).not.toContain("private-disposal-details");
+      }
       const options = mocks.gateway.mock.calls[0]![0];
       expect(options.targetSha).toBe(targetSha);
       expect(options.candidateDir).toBe(scenario === "default" ? undefined : candidateRoot);
     }
     expect(helpersAtBuild).toEqual(launchedFrom.map(() => "candidate"));
     expect(readFileSync(path.join(client, uiHelper), "utf8")).toBe("stable");
+    expect(phoneTestsAtBuild).toEqual(
+      launchedFrom.map(() => (needsPhoneReviewFixture ? "candidate" : path.basename(buildRoot))),
+    );
+    expect(readFileSync(path.join(client, phoneTest), "utf8")).toBe("stable");
     expect(proof.targetSha).toBe(scenario === "candidate-mismatch" ? "0".repeat(40) : targetSha);
     expect(proof.harnessSha).toBe(candidateSha);
     if (scenario === "separate-candidate") {
@@ -426,7 +487,7 @@ it.each([
         : {
             kind: "stable-release-source-rebuild",
             clientSha: scenario === "wrong-client-head" ? "0".repeat(40) : clientSha,
-            releaseTag: tag,
+            releaseTag: clientTag,
             source:
               scenario === "dirty-client"
                 ? { clean: false, diffSha256: expect.any(String) }

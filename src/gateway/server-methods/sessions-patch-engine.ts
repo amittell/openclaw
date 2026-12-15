@@ -23,6 +23,7 @@ import {
   resolveCanonicalSessionEntryFromStoreKeys,
 } from "../session-utils.js";
 import { gatewayClientSessionCreator } from "./gateway-client-identity.js";
+import { isSyntheticGatewayCaller } from "./gateway-personal-caller.js";
 import { createSessionModelCatalogWait } from "./session-model-catalog-wait.js";
 import * as sessionUnreadAck from "./session-unread-ack.js";
 import {
@@ -460,7 +461,7 @@ export async function executeSessionPatchMutations(params: ExecuteSessionPatchMu
                           patch: target.fullPatch,
                           entry: projected.entry,
                           expectedEntry: existingEntry,
-                          callerCanConsent: callerIsAdmin,
+                          callerCanConsent: callerIsAdmin && !isSyntheticGatewayCaller(client),
                           operatorAuthority,
                           catalog: (await catalogs.available(target.targetAgentId))?.entries,
                           validateModelSelection: projected.validateModelSelection,

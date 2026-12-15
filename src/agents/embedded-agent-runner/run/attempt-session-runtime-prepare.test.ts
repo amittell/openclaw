@@ -292,6 +292,10 @@ function createFixture() {
     toolBase: {
       codeModeControlsEnabledForRun: false,
       toolSearchConfig: resolveToolSearchConfig({ tools: { toolSearch: false } }),
+      runtimeCapabilityProfile: resolveConversationCapabilityProfile({
+        config: {},
+        agentId: "main",
+      }),
     },
     toolCatalog: {
       installToolListingPin: vi.fn(async () => false),

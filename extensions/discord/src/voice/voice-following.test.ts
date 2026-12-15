@@ -26,7 +26,7 @@ defineDiscordVoiceTests((h) => {
     botUserId?: string,
   ) => {
     h.configureVoiceStateGateway(client, states);
-    const manager = h.createManager(undefined, client, {}, "default", botUserId);
+    const manager = h.createManager(undefined, client, undefined, "default", botUserId);
     await manager.join({ guildId: "g1", channelId: "1001" });
     await vi.waitFor(() => expect(h.enqueueSystemEventMock).toHaveBeenCalledOnce());
     return manager;
@@ -418,11 +418,11 @@ defineDiscordVoiceTests((h) => {
           allowedChannels: [{ guildId: "g1", channelId: "1001" }],
         }),
         undefined,
-        {},
+        undefined,
         "default",
         "bot-user",
       );
-      await manager.join({ guildId: "g1", channelId: "1001" });
+      expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({ ok: true });
       await h.updateVoiceState(manager, "bot-user", "1002");
       expect(h.joinVoiceChannelMock).toHaveBeenCalledTimes(whenOccupied ? 1 : 2);
       if (whenOccupied) {
