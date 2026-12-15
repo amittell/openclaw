@@ -164,15 +164,19 @@ export type ManagedMediaGrounding = {
 };
 
 export type ManagedMediaGroundingRoot = Omit<ManagedMediaGrounding, "authorizedAliases"> & {
-  readonly mediaDir: string;
+  /** The configured media root and its real path, both spellings `rootAliases` match. */
+  readonly mediaDirs: readonly string[];
 };
 
 async function resolveManagedMediaPath(
   candidate: string,
-  mediaDir: string,
+  mediaDirs: readonly string[],
 ): Promise<string | undefined> {
-  const relative = path.relative(mediaDir, candidate);
-  if (!relative || relativePathEscapesRoot(relative)) {
+  // The store hands out real paths, so a reference can name the root by either spelling.
+  const relative = mediaDirs
+    .map((mediaDir) => path.relative(mediaDir, candidate))
+    .find((fromRoot) => fromRoot && !relativePathEscapesRoot(fromRoot));
+  if (!relative) {
     return undefined;
   }
   const subdir = path.dirname(relative);
@@ -250,8 +254,9 @@ export async function prepareManagedMediaGroundingRoot(): Promise<ManagedMediaGr
   const rootAliases = new Set<string>();
   const mediaDir = getMediaDir();
   const realMediaDir = await fs.realpath(mediaDir).catch(() => mediaDir);
+  const mediaDirs = [...new Set([mediaDir, realMediaDir])];
   const homeDir = resolveUserPath("~");
-  for (const dir of [mediaDir, realMediaDir]) {
+  for (const dir of mediaDirs) {
     prepareManagedMediaPathAliases(dir, rootAliases);
     const fromHome = path.relative(homeDir, dir);
     if (fromHome && !relativePathEscapesRoot(fromHome)) {
@@ -262,7 +267,7 @@ export async function prepareManagedMediaGroundingRoot(): Promise<ManagedMediaGr
   return {
     caseInsensitivePaths: await probeCaseInsensitivePath(realMediaDir),
     homeDir,
-    mediaDir,
+    mediaDirs,
     rootAliases: [...rootAliases].toSorted(byLength),
     uriRoots: [INBOUND_MEDIA_URI_ROOT],
   };
@@ -278,7 +283,7 @@ async function verifiedManagedPath(
     return inbound.physicalPath;
   }
   const localPath = maybeLocalPathFromSource(source);
-  return localPath ? await resolveManagedMediaPath(localPath, root.mediaDir) : undefined;
+  return localPath ? await resolveManagedMediaPath(localPath, root.mediaDirs) : undefined;
 }
 
 /**

@@ -950,6 +950,24 @@ describe("prepareManagedMediaGrounding", () => {
     expect(prepared.authorizedAliases).not.toContain(path.join(directoryLink, "secret.jpg"));
   });
 
+  it("verifies a managed file named by the real path of a symlinked state dir", async () => {
+    const realStateDir = fs.realpathSync(tempDirs.make("grounding-real-state-"));
+    const stateDir = path.join(tempDirs.make("grounding-linked-state-"), "state");
+    fs.symlinkSync(realStateDir, stateDir, process.platform === "win32" ? "junction" : "dir");
+    process.env.OPENCLAW_STATE_DIR = stateDir;
+    // The store returns this spelling (its real path) for a file saved under the link.
+    const real = path.join(realStateDir, "media", "generated", "real.png");
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, "image");
+
+    const prepared = await prepareManagedMediaGrounding(await prepareManagedMediaGroundingRoot(), [
+      real,
+    ]);
+
+    expect(prepared.authorizedAliases).toContain(real);
+    expect(invalidateUngroundedMediaPrefixes(`saved ${real}`, prepared)).toBe(`saved ${real}`);
+  });
+
   it("retains all 64 trusted paths independently of the derived alias cap", async () => {
     const stateDir = tempDirs.make("grounding-path-cap-");
     process.env.OPENCLAW_STATE_DIR = stateDir;
