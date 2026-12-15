@@ -9,9 +9,14 @@ import type { Embeddings } from "./embeddings.js";
 import { memoryVisibilityScopeForCaller } from "./lancedb-schema.js";
 import type { MemoryDB, MemoryEntry } from "./lancedb-store.js";
 import { MEMORY_CATEGORIES } from "./memory-policy-data.js";
+import { cleanMemorySearchResults } from "./memory-policy.js";
 
 // Keep conflict previews aligned with MemoryDB.search's default threshold.
 const REFRESH_CONFLICT_MIN_SCORE = 0.5;
+const REFRESH_CONFLICT_LIMIT = 3;
+// The preview drops what recall drops (stored system-turn prompts, envelope rows), so it
+// reads past them, as automatic recall does, to still list up to three memories.
+const REFRESH_CONFLICT_SEARCH_LIMIT = 10;
 
 // Raw UUID keys are globally unique, so agent namespaces cannot collide.
 const memoryLocks = new Map<string, Promise<void>>();
@@ -169,7 +174,15 @@ export function registerMemoryRefreshTool(params: {
 
           if (!memoryId) {
             const vector = await embeddings.embed(agentId, text, resolveCurrentConfig().embedding);
-            const results = await db.search(agentId, vector, 3, REFRESH_CONFLICT_MIN_SCORE, scope);
+            const results = cleanMemorySearchResults(
+              await db.search(
+                agentId,
+                vector,
+                REFRESH_CONFLICT_SEARCH_LIMIT,
+                REFRESH_CONFLICT_MIN_SCORE,
+                scope,
+              ),
+            ).slice(0, REFRESH_CONFLICT_LIMIT);
             const matches = results.map((result) => ({
               id: result.entry.id,
               text: result.entry.text,

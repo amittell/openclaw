@@ -421,7 +421,8 @@ revise facts without losing the prior entry on a partial failure.
 Search-only mode (omit `memoryId`):
 
 - Embeds the proposed new `text` and returns up to three nearest LanceDB
-  matches.
+  matches. Like `memory_recall`, it skips stored OpenClaw system-turn prompts
+  and envelope rows, and searches past them to fill the three.
 - Each candidate carries `id`, `text`, `category`, `importance`, and a
   `similarity` score using the same `1 / (1 + L2)` metric as `memory_recall`,
   so scores are directly comparable across the two tools.
