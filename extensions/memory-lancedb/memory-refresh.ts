@@ -317,7 +317,8 @@ export function registerMemoryRefreshTool(params: {
               };
             }
             if (!newEntry) {
-              // Another writer removed the row, or moved it out of this turn's scope, after the read.
+              // Another writer removed the row, retagged it, or moved it out of this turn's scope,
+              // after the read.
               return {
                 content: [{ type: "text", text: `Memory ${memoryId} not found.` }],
                 details: { operation: "error", error: "not_found", memoryId },

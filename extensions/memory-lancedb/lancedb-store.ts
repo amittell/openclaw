@@ -109,6 +109,19 @@ function scopedPredicate(
   return clauses.length === 1 ? clauses[0]! : clauses.map((clause) => `(${clause})`).join(" AND ");
 }
 
+// The rows that carry this tag; null on a table without the column, where every row is `team`.
+function sameVisibilityClause(
+  visibility: MemoryVisibility | undefined,
+  qualifier: string,
+): string | null {
+  if (visibility === undefined) {
+    return null;
+  }
+  return visibility === "owner"
+    ? `${qualifier}${MEMORY_VISIBILITY_COLUMN} = ${quoteLanceSqlString("owner")}`
+    : memoryVisibilityPredicate("team", true, qualifier);
+}
+
 // A NULL tag, or a table without the column, leaves the field off: the row is `team`.
 function addVisibility(entry: { visibility?: MemoryVisibility }, value: unknown): void {
   if (isMemoryVisibility(value)) {
@@ -417,8 +430,10 @@ export class MemoryDB {
 
   /**
    * memory_refresh's replace: one merge commit rewrites the row under its id, so every
-   * committed table version holds the old row or the new one, never neither. Returns null
-   * when no row with this id is in the caller's scope.
+   * committed table version holds the old row or the new one, never neither. The row keeps
+   * its tag: the merge writes only over a row that still carries the tag in `entry`, so an
+   * operator's `ltm visibility` between the caller's read and this merge is not undone.
+   * Returns null when no row with this id and that tag is in the caller's scope.
    */
   async replace(
     agentId: string,
@@ -438,12 +453,14 @@ export class MemoryDB {
         ...this.storedVisibility(visibility),
       };
       const target = "target.";
+      const scope = this.visibilityClause(options.visibilityScope, target);
+      const tag = sameVisibilityClause(fullEntry.visibility, target);
       const result = await table
         .mergeInsert("id")
         .whenMatchedUpdateAll({
           where: scopedPredicate(
             agentId,
-            this.visibilityClause(options.visibilityScope, target),
+            scope && tag ? `(${scope}) AND (${tag})` : (scope ?? tag),
             undefined,
             target,
           ),

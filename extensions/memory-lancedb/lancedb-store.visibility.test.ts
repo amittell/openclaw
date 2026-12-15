@@ -86,6 +86,35 @@ describe("memory visibility in the store", () => {
     }
   });
 
+  test("a replace does not undo a tag set after the caller read the row", async () => {
+    const db = new MemoryDB(getDbPath(), 2);
+    const owner = { visibilityScope: "owner" } as const;
+    const refreshed = { text: "personal fact, refreshed", vector: [1, 0], ...fact };
+    try {
+      const row = await db.store("main", { text: "personal fact", vector: [1, 0], ...fact });
+      expect((await db.getById("main", row.id, owner))?.visibility).toBe("team");
+      // The operator tags the row owner between memory_refresh's read and its replace.
+      expect(await db.setVisibility("main", [row.id], "owner")).toBe(1);
+
+      expect(await db.replace("main", row.id, { ...refreshed, visibility: "team" }, owner)).toBe(
+        null,
+      );
+      expect(await db.getById("main", row.id, owner)).toMatchObject({
+        text: "personal fact",
+        visibility: "owner",
+      });
+      expect(await db.getById("main", row.id)).toBeNull();
+
+      // A replace carrying the tag the row has now goes through and keeps it.
+      expect(
+        await db.replace("main", row.id, { ...refreshed, visibility: "owner" }, owner),
+      ).toMatchObject({ text: refreshed.text, visibility: "owner" });
+      expect(await db.getById("main", row.id)).toBeNull();
+    } finally {
+      await db.close();
+    }
+  });
+
   test("an owner tag stays inside its agent's rows", async () => {
     const db = new MemoryDB(getDbPath(), 2);
     try {
