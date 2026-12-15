@@ -43,7 +43,8 @@ vi.mock("./polling-session.js", () => ({
     }
   },
 }));
-vi.mock("./update-offset-store.js", () => ({
+vi.mock("./update-offset-store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof OffsetStore>()),
   prepareTelegramAccount: mocks.prepareAccount,
   writeTelegramUpdateOffset: mocks.writeOffset,
 }));
@@ -85,6 +86,7 @@ async function createOffsetState(stateDir: string) {
     register: vi.fn(async (key: string, value: unknown) => {
       offsets.set(key, value);
     }),
+    delete: vi.fn(async (key: string) => offsets.delete(key)),
   };
   mocks.runtime.mockReturnValue({
     state: {
@@ -276,6 +278,30 @@ describe("monitorTelegramProvider", () => {
         lastUpdateId: null,
         apiRoot: "https://api.telegram.org",
       });
+    });
+  });
+
+  it("keeps the bot identity when a rejected polling offset is reset", async () => {
+    await withOffsetStore("telegram-offset-reset-", async (state) => {
+      const { store, queue } = state;
+      await store.writeTelegramUpdateOffset({
+        accountId: "default",
+        botToken: "111111:token-a",
+        updateId: 7,
+      });
+      mocks.runSession.mockImplementationOnce(async (options) => {
+        // The session resets when the Bot API server answers below the requested offset.
+        await options.resetUpdateOffset?.();
+        await queue.enqueue("8", { text: "bot A pending" });
+      });
+      await startMonitor({ token: "111111:token-a" }).task;
+
+      // Another bot takes the account before bot A persisted a replacement offset.
+      await startMonitor({ token: "222222:token-b" }).task;
+
+      expect(await queue.listPending()).toEqual([]);
+      expect(state.offsets.get("default")).toMatchObject({ botId: "222222", lastUpdateId: null });
+      expect(mocks.sessions[1]?.getCommittedUpdateId()).toBeNull();
     });
   });
 

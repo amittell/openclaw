@@ -233,6 +233,22 @@ export async function writeTelegramUpdateOffset(params: {
   );
 }
 
+/**
+ * Forgets the polling cursor but keeps the bot identity marker. Preparation needs
+ * that marker to purge the old bot's ingress if the account changes bots before a
+ * replacement offset is persisted; account removal uses deleteTelegramUpdateOffset.
+ */
+export async function clearTelegramUpdateOffset(params: {
+  accountId: string;
+  botToken: string;
+  apiRoot?: string;
+}): Promise<void> {
+  await openUpdateOffsetStore().register(
+    normalizeTelegramStateAccountId(params.accountId),
+    updateOffsetState(null, params.botToken, params.apiRoot),
+  );
+}
+
 export async function deleteTelegramUpdateOffset(params: {
   accountId?: string;
   env?: NodeJS.ProcessEnv;

@@ -16,7 +16,7 @@ import {
   normalizeTelegramUpdateId,
 } from "./update-offset-persistence.js";
 import {
-  deleteTelegramUpdateOffset,
+  clearTelegramUpdateOffset,
   prepareTelegramAccount,
   writeTelegramUpdateOffset,
   type TelegramOffsetRotationReason,
@@ -178,7 +178,11 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
       persistUpdateId: offsetPersistence.persistUpdateId,
       resetUpdateOffset: async () => {
         offsetPersistence.reset();
-        await deleteTelegramUpdateOffset({ accountId: account.accountId });
+        await clearTelegramUpdateOffset({
+          accountId: account.accountId,
+          botToken: token,
+          apiRoot: account.config.apiRoot,
+        });
       },
       log,
       telegramTransport,
