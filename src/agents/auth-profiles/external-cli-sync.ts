@@ -11,7 +11,7 @@ import {
   isSafeToAdoptBootstrapOAuthIdentity,
   type RuntimeExternalOAuthProfile,
 } from "./oauth-shared.js";
-import type { AuthProfileStore, OAuthCredential } from "./types.js";
+import type { AuthProfileCredential, AuthProfileStore, OAuthCredential } from "./types.js";
 
 type ExternalCliAuthProfileOptions = {
   allowKeychainPrompt?: boolean;
@@ -21,6 +21,7 @@ type ExternalCliAuthProfileOptions = {
 };
 
 type PersistedExternalCliAuthProfile = RuntimeExternalOAuthProfile & { persistence: "persisted" };
+type TokenCredential = Extract<AuthProfileCredential, { type: "token" }>;
 
 const PERSISTED_EXTERNAL_CLI_AUTH_FLOW = "external-cli";
 const MINIMAX_PROVIDER = "minimax-portal";
@@ -158,7 +159,8 @@ function backfillExternalCliIdentity(params: {
  * `anthropic:me.com` -> `ANTHROPIC_ME_COM_TOKEN`, `anthropic:work-acct` ->
  * `ANTHROPIC_WORK_ACCT_TOKEN`), so every profile id maps to a name a shell can
  * set. The earlier rule replaced only `:` and `.`; its name is still read as a
- * fallback so an environment set under it keeps syncing. Profiles whose token is backed by a secret ref
+ * fallback so an environment set under it keeps syncing. A name that more than one profile maps to
+ * is not synced into any of them. Profiles whose token is backed by a secret ref
  * (explicit `tokenRef` or `${ENV}` template) are resolved by the credential
  * pipeline and are never touched here.
  */
@@ -167,7 +169,9 @@ export function syncEnvBackedTokenCredentials(
   options?: ExternalCliAuthProfileOptions & { env?: NodeJS.ProcessEnv },
 ): AuthProfileStore | null {
   const env = options?.env ?? process.env;
-  let next: AuthProfileStore | undefined;
+  const candidates: Array<{ profileId: string; credential: TokenCredential; envVarName: string }> =
+    [];
+  const profilesPerEnvVarName = new Map<string, number>();
   for (const [profileId, credential] of Object.entries(store.profiles)) {
     if (credential.type !== "token") {
       continue;
@@ -182,8 +186,23 @@ export function syncEnvBackedTokenCredentials(
       env[portableEnvVarName] === undefined && env[legacyEnvVarName] !== undefined
         ? legacyEnvVarName
         : portableEnvVarName;
+    candidates.push({ profileId, credential, envVarName });
+    profilesPerEnvVarName.set(envVarName, (profilesPerEnvVarName.get(envVarName) ?? 0) + 1);
+  }
+  let next: AuthProfileStore | undefined;
+  for (const { profileId, credential, envVarName } of candidates) {
     const envValue = env[envVarName]?.trim();
     if (!envValue || credential.token === envValue) {
+      continue;
+    }
+    // Distinct ids can map to one name (`anthropic:work-acct` and `anthropic:work_acct`, or
+    // ids that differ only in case). The variable cannot say which account it belongs to,
+    // so none of the profiles sharing it is overwritten.
+    if (profilesPerEnvVarName.get(envVarName) !== 1) {
+      authProfilesLog.warn(
+        `skipped token sync from env var ${envVarName}: more than one auth profile maps to it`,
+        { profileId },
+      );
       continue;
     }
     next ??= cloneAuthProfileStore(store);

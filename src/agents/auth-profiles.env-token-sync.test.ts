@@ -110,6 +110,33 @@ describe("syncEnvBackedTokenCredentials", () => {
     expect((both?.profiles?.[profileId] as TokenCredential | undefined)?.token).toBe("portable");
   });
 
+  it("syncs no profile from an env name that two profile ids share", () => {
+    const store: AuthProfileStore = {
+      version: 1,
+      profiles: {
+        "anthropic:work-acct": {
+          type: "token",
+          provider: "anthropic",
+          token: "a",
+        } as TokenCredential,
+        "anthropic:work_acct": {
+          type: "token",
+          provider: "anthropic",
+          token: "b",
+        } as TokenCredential,
+        [PROFILE_ID]: { type: "token", provider: "anthropic", token: "stale" } as TokenCredential,
+      },
+    };
+    const next = syncEnvBackedTokenCredentials(store, {
+      env: { ANTHROPIC_WORK_ACCT_TOKEN: "shared", [ENV_KEY]: "fresh" },
+    });
+    const tokenOf = (id: string) => (next?.profiles?.[id] as TokenCredential | undefined)?.token;
+    expect(tokenOf("anthropic:work-acct")).toBe("a");
+    expect(tokenOf("anthropic:work_acct")).toBe("b");
+    // An unambiguous name in the same store still syncs.
+    expect(tokenOf(PROFILE_ID)).toBe("fresh");
+  });
+
   it("skips sync when the env var is not set", () => {
     const store = tokenStore("existing-token");
     expect(syncEnvBackedTokenCredentials(store, { env: {} })).toBeNull();
