@@ -839,7 +839,6 @@
 ["extensions/telegram/src/monitor.test.ts","./fetch.js","8d74fb228a131f8454476099906daf4fb8291596ae6b30d3aab2668806b6261c",1]
 ["extensions/telegram/src/monitor.test.ts","./polling-session.js","854bfb820bff3ae3d3d94fc277108e5a617ac63fc6366febc0f8fb06a0e433bc",1]
 ["extensions/telegram/src/monitor.test.ts","./runtime.js","b033b8ab2238ef0760595a5a5f6b6da6d1ec84bed0c1a96da06a919d0b771925",1]
-["extensions/telegram/src/monitor.test.ts","./update-offset-store.js","ca2448eb860252be8a795daed678ed8256896656e6d45f703239e22b4ef182c9",1]
 ["extensions/telegram/src/monitor.test.ts","./webhook.js","c8475929226056ee6a07b52d0eb40e735a9fba2bd3433db2362da7ae75e9e109",1]
 ["extensions/telegram/src/monitor.webhook-identity.test.ts","./bot.js","d1d34ddc2bb357379d3f89b414d68d27bc43871adf7a59d840a407ddeea34434",1]
 ["extensions/telegram/src/monitor.webhook-identity.test.ts","./fetch.js","8609cfbeec1077c495592c2698db4e0ce148797563cffcbee071dc4e5724a3a9",1]
