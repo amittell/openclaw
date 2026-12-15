@@ -290,7 +290,8 @@ capture, even when the plugin-level `autoRecall`/`autoCapture` flags are on.
 
 Incognito sessions skip automatic recall and capture. Their prompts are not
 sent to the embedding provider for automatic recall, and `memory_store` refuses
-to save them. Explicit tool calls still follow their normal data-handling rules.
+to save them. A `memory_refresh` replace is refused too. Explicit tool calls
+still follow their normal data-handling rules.
 
 ## Commands
 
@@ -447,6 +448,11 @@ Replace mode (`memoryId` provided):
   and the original entry is unchanged.
 - A non-existent `memoryId` returns `details.error: "not_found"` without
   writing or deleting anything.
+- Runs the same write checks as `memory_store` before any lookup or embedding
+  call. An incognito session, `text` longer than `captureMaxChars`, or `text`
+  that looks like prompt instructions returns `details.error`
+  `incognito_session`, `text_too_long`, or `prompt_injection_detected` with
+  `details.status: "blocked"`, and the entry is unchanged.
 - Blank or whitespace-only `text` returns `details.error: "empty_text"`
   before any embedding call and leaves the entry unchanged. Recall skips blank
   rows, so such a replace would erase the fact; use `memory_forget` to delete

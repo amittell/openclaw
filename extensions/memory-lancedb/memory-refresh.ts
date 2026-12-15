@@ -3,13 +3,19 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
+import { isIncognitoSessionKey } from "openclaw/plugin-sdk/routing";
 import { Type } from "typebox";
 import type { MemoryConfig } from "./config.js";
 import type { Embeddings } from "./embeddings.js";
 import { memoryVisibilityScopeForCaller, type MemoryVisibilityScope } from "./lancedb-schema.js";
 import type { MemoryDB, MemoryEntry } from "./lancedb-store.js";
 import { MEMORY_CATEGORIES } from "./memory-policy-data.js";
-import { cleanMemorySearchResults } from "./memory-policy.js";
+import {
+  cleanMemorySearchResults,
+  describeMemoryWriteRefusal,
+  findMemoryTextRefusal,
+  type MemoryWriteRefusal,
+} from "./memory-policy.js";
 
 // Keep conflict previews aligned with MemoryDB.search's default threshold.
 const REFRESH_CONFLICT_MIN_SCORE = 0.5;
@@ -225,6 +231,28 @@ export function registerMemoryRefreshTool(params: {
             return {
               content: [{ type: "text", text: summaryText }],
               details: { operation: "search_only", matches },
+            };
+          }
+
+          // A replace is a durable write, so memory_store's checks run before any memory I/O.
+          const refusal: MemoryWriteRefusal | undefined = isIncognitoSessionKey(ctx.sessionKey)
+            ? { reason: "incognito_session" }
+            : findMemoryTextRefusal(text, resolveCurrentConfig().captureMaxChars);
+          if (refusal) {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: describeMemoryWriteRefusal(refusal, `Memory ${memoryId} was not replaced`),
+                },
+              ],
+              details: {
+                operation: "error",
+                error: refusal.reason,
+                ...(refusal.reason === "text_too_long" ? { maxChars: refusal.maxChars } : {}),
+                status: "blocked",
+                memoryId,
+              },
             };
           }
 

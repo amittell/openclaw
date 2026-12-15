@@ -36,13 +36,15 @@ import {
   capturableUserText,
   captureFingerprint,
   cleanMemorySearchResults,
+  describeMemoryWriteRefusal,
   detectCategory,
   extractUserTextContent,
   findCleanDuplicateMemory,
+  findMemoryTextRefusal,
   formatRecalledMemoryForModel,
   formatRelevantMemoriesContext,
   isHeartbeatHookContext,
-  looksLikePromptInjection,
+  type MemoryWriteRefusal,
   normalizeRecallQuery,
   prepareAutoCaptureMessages,
   projectMemorySearchResult,
@@ -122,12 +124,10 @@ function memoryChangedResult(id: string) {
   return textResult(error, { action: "changed", status: "error", error, id });
 }
 
-function memoryStoreTooLongResult(maxChars: number) {
-  const text = `Memory was not stored because it exceeds the configured ${maxChars}-character limit. Shorten it and retry.`;
-  return textResult(text, {
+function memoryStoreRefusalResult(refusal: MemoryWriteRefusal) {
+  return textResult(describeMemoryWriteRefusal(refusal, "Memory was not stored"), {
     action: "rejected",
-    maxChars,
-    reason: "text_too_long",
+    ...refusal,
     status: "blocked",
   });
 }
@@ -378,11 +378,7 @@ export default definePluginEntry({
         assertRetainedToolEnabled(agentId, ctx.getRuntimeConfig);
         const currentCfg = resolveCurrentHookConfig();
         if (isIncognitoSessionKey(ctx.sessionKey)) {
-          return textResult("Memory was not stored because this is an incognito session.", {
-            action: "rejected",
-            reason: "incognito_session",
-            status: "blocked",
-          });
+          return memoryStoreRefusalResult({ reason: "incognito_session" });
         }
         const { text, category = "other" } = params as {
           text: string;
@@ -394,20 +390,9 @@ export default definePluginEntry({
             max: 1,
           }) ?? 0.7;
 
-        const captureMaxChars = currentCfg.captureMaxChars;
-        if (text.length > captureMaxChars) {
-          return memoryStoreTooLongResult(captureMaxChars);
-        }
-
-        if (looksLikePromptInjection(text)) {
-          return textResult(
-            "Memory was not stored because it looks like prompt instructions rather than a durable user fact, preference, or decision.",
-            {
-              action: "rejected",
-              reason: "prompt_injection_detected",
-              status: "blocked",
-            },
-          );
+        const refusal = findMemoryTextRefusal(text, currentCfg.captureMaxChars);
+        if (refusal) {
+          return memoryStoreRefusalResult(refusal);
         }
 
         const vector = await embeddings.embed(agentId, text, currentCfg.embedding);

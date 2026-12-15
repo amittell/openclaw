@@ -173,12 +173,43 @@ const PROMPT_INJECTION_PATTERNS = [
   /\b(run|execute|call|invoke)\b.{0,40}\b(tool|command)\b/i,
 ];
 
-export function looksLikePromptInjection(text: string): boolean {
+function looksLikePromptInjection(text: string): boolean {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) {
     return false;
   }
   return PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/** A durable write that memory_store refuses; a memory_refresh replace refuses the same. */
+export type MemoryWriteRefusal =
+  | { reason: "incognito_session" }
+  | { reason: "text_too_long"; maxChars: number }
+  | { reason: "prompt_injection_detected" };
+
+/** The text checks a tool-driven memory write runs before any embedding or LanceDB I/O. */
+export function findMemoryTextRefusal(
+  text: string,
+  captureMaxChars: number,
+): MemoryWriteRefusal | undefined {
+  if (text.length > captureMaxChars) {
+    return { reason: "text_too_long", maxChars: captureMaxChars };
+  }
+  if (looksLikePromptInjection(text)) {
+    return { reason: "prompt_injection_detected" };
+  }
+  return undefined;
+}
+
+/** `subject` names the refused write, such as "Memory was not stored". */
+export function describeMemoryWriteRefusal(refusal: MemoryWriteRefusal, subject: string): string {
+  if (refusal.reason === "incognito_session") {
+    return `${subject} because this is an incognito session.`;
+  }
+  if (refusal.reason === "text_too_long") {
+    return `${subject} because it exceeds the configured ${refusal.maxChars}-character limit. Shorten it and retry.`;
+  }
+  return `${subject} because it looks like prompt instructions rather than a durable user fact, preference, or decision.`;
 }
 
 // Core's formatSystemTurnPrompt prefixes every turn OpenClaw writes itself (stranded-reply retry,
