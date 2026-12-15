@@ -29,6 +29,7 @@
   },
   "toolMetadata": {
     "memory_forget": { "sideEffecting": true },
+    "memory_refresh": { "sideEffecting": true },
     "memory_store": { "sideEffecting": true }
   },
   "uiHints": {
