@@ -35,7 +35,8 @@ export function createDiagnosticsTraceRuntime(
     string,
     { span: ReturnType<typeof tracer.startSpan>; spanId: string; owner: string }
   >();
-  // Keeps a completed lifecycle span's real OTel context for late children.
+  // Keeps a completed lifecycle span's real OTel context for late children, and a
+  // materialized scope span's once the watchdog ends it.
   // Ended contexts remain valid parents without changing their span duration.
   // Entries live until capacity eviction or service stop.
   const retainedTrustedSpanContexts = new Map<string, SpanContext>();
@@ -48,26 +49,43 @@ export function createDiagnosticsTraceRuntime(
   // threshold so the parent chain always closes and the span is exported.
   const STALE_TRUSTED_SPAN_LIFETIME_MS = 15 * 60 * 1000;
   const STALE_TRUSTED_SPAN_CHECK_INTERVAL_MS = 60 * 1000;
-  const activeTrustedSpanStartTimes = new Map<string, number>();
-  const forceEndedStaleSpanIds = new Set<string>();
+  // Keyed by span, so an entry goes with its span once nothing tracks it.
+  const activeTrustedSpanStartTimes = new WeakMap<ReturnType<typeof tracer.startSpan>, number>();
+  const forceEndedStaleSpans = new WeakSet<ReturnType<typeof tracer.startSpan>>();
+  // A materialized scope span's diagnostic trace id, which keys its retained context.
+  const materializedScopeTraceIds = new WeakMap<ReturnType<typeof tracer.startSpan>, string>();
   let staleSpanWatchdog: ReturnType<typeof setInterval> | null = null;
   const runStaleSpanWatchdog = () => {
     const now = Date.now();
     for (const [spanId, span] of activeTrustedSpans) {
-      const startedAt = activeTrustedSpanStartTimes.get(spanId);
+      const startedAt = activeTrustedSpanStartTimes.get(span);
       if (startedAt === undefined || now - startedAt <= STALE_TRUSTED_SPAN_LIFETIME_MS) {
         continue;
       }
-      // Force-end and log once per span: the span stays tracked so late children
-      // can resolve its context and the watchdog keeps ticking, so re-logging would
-      // spam the gateway log for every abandoned turn, every minute, forever.
-      if (forceEndedStaleSpanIds.has(spanId)) {
+      // Force-end and log once per span: a lifecycle span stays tracked and the
+      // watchdog keeps ticking, so re-logging would spam the gateway log for every
+      // abandoned turn, every minute, forever.
+      if (forceEndedStaleSpans.has(span)) {
         continue;
       }
-      forceEndedStaleSpanIds.add(spanId);
-      // span.end() is idempotent; keep the span tracked so late completion
-      // events and children can still resolve its (now-ended) context.
+      // span.end() is idempotent.
       span.end(now);
+      const scopeTraceId = materializedScopeTraceIds.get(span);
+      if (scopeTraceId === undefined) {
+        // A lifecycle span stays tracked so its late completion event and children
+        // still resolve its (now-ended) context.
+        forceEndedStaleSpans.add(span);
+      } else {
+        // A bare scope has no completion event, so tracking it would hold it until
+        // service stop. Its context moves to the bounded retained cache, where late
+        // children still find it.
+        activeTrustedSpans.delete(spanId);
+        retainedTrustedSpanContexts.set(
+          retainedTrustedSpanContextKey(scopeTraceId, spanId),
+          span.spanContext(),
+        );
+        pruneMapToMaxSize(retainedTrustedSpanContexts, MAX_RETAINED_TRUSTED_SPAN_CONTEXTS);
+      }
       logger.info(
         `diagnostics-otel: stale-span watchdog force-ended span ${spanId} (age ${Math.round(
           (now - startedAt) / 1000,
@@ -92,7 +110,6 @@ export function createDiagnosticsTraceRuntime(
     const stopAt = Date.now();
     stopStaleSpanWatchdog();
     retainedTrustedSpanContexts.clear();
-    forceEndedStaleSpanIds.clear();
     for (const span of new Set([
       ...activeTrustedSpans.values(),
       ...Array.from(activeTrustedSpanAliases.values(), (entry) => entry.span),
@@ -101,7 +118,6 @@ export function createDiagnosticsTraceRuntime(
     }
     activeTrustedSpans.clear();
     activeTrustedSpanAliases.clear();
-    activeTrustedSpanStartTimes.clear();
   };
   const spanWithDuration = (
     name: string,
@@ -209,7 +225,8 @@ export function createDiagnosticsTraceRuntime(
   // lookup now resolves to this real span's spanContext(). First-wins: a scope
   // may be materialized by multiple racing children; only the first creates it.
   // Ended by the stale-span watchdog (no completion event exists for a bare
-  // scope), or by stopActiveTrustedSpans on shutdown.
+  // scope), which then keeps only its retained context, or by
+  // stopActiveTrustedSpans on shutdown.
   const materializeScopeSpan = (
     traceContext: DiagnosticTraceContext,
     scopeSpanId: string,
@@ -249,7 +266,8 @@ export function createDiagnosticsTraceRuntime(
       },
     );
     activeTrustedSpans.set(scopeSpanId, span);
-    activeTrustedSpanStartTimes.set(scopeSpanId, evt.ts);
+    activeTrustedSpanStartTimes.set(span, evt.ts);
+    materializedScopeTraceIds.set(span, traceContext.traceId);
     startStaleSpanWatchdog();
     return span.spanContext();
   };
@@ -344,7 +362,7 @@ export function createDiagnosticsTraceRuntime(
     const spanId = internalOrTrustedTraceContext(evt, metadata)?.spanId;
     if (spanId) {
       activeTrustedSpans.set(spanId, span);
-      activeTrustedSpanStartTimes.set(spanId, evt.ts);
+      activeTrustedSpanStartTimes.set(span, evt.ts);
       startStaleSpanWatchdog();
     }
     return span;
@@ -402,7 +420,6 @@ export function createDiagnosticsTraceRuntime(
     }
     if (activeTrustedSpans.get(spanId) === span) {
       activeTrustedSpans.delete(spanId);
-      activeTrustedSpanStartTimes.delete(spanId);
     }
     span.end(endTimeMs);
     for (const retainedKey of retainedKeys) {
