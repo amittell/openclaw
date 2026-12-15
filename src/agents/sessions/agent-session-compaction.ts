@@ -68,6 +68,13 @@ const unselectedCheckpoint = {
   reason: "The stored checkpoint is outside the selected branch view",
 } as const;
 
+// A named value like unselectedCheckpoint: a second inline literal would widen the committed
+// receipt's type with an optional status and defeat the `"status" in committed` narrowing.
+const leafMovedCheckpoint = {
+  status: "skipped",
+  reason: "Session leaf moved during compaction; nothing committed",
+} as const;
+
 type CompactionReason = "manual" | "threshold";
 // onSummaryReady marks the end of summary generation; later waits are persistence, not summary.
 // itemId: a caller that already announced this compaction keeps one identity for events and entry.
@@ -628,10 +635,7 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
       // moved leaf would shadow entries this summary never covered. Complementary to the
       // owner revalidation above, which proves liveness but not leaf identity.
       if (this.sessionManager.getLeafId() !== preparedLeafId) {
-        return {
-          status: "skipped",
-          reason: "Session leaf moved during compaction; nothing committed",
-        } as const;
+        return leafMovedCheckpoint;
       }
       const replacementMessages = sanitizeCompactionReplayMessages(
         projectReplacement(completedCompaction, completedCompaction.summary),
