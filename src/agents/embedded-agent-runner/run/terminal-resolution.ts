@@ -419,6 +419,8 @@ export async function resolveEmbeddedRunTerminal(input: {
       retryState,
       sessionPromptState,
       harnessEnforcesToolPolicy: input.harnessEnforcesToolPolicy,
+      terminalReplySilent:
+        input.prepared.preparedTerminalReply.terminalReply.disposition === "silent",
       attemptEnded:
         terminalAborted ||
         Boolean(promptError) ||

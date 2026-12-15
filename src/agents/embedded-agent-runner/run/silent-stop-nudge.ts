@@ -44,15 +44,18 @@ export function startSilentStopNudge(params: {
     "activateInternalPrompt"
   >;
   harnessEnforcesToolPolicy: boolean;
+  /** Terminal preparation classified the turn's final reply as authored silence (NO_REPLY). */
+  terminalReplySilent: boolean;
   /** The attempt ended by abort, timeout, prompt error or a terminal tool state. */
   attemptEnded: boolean;
 }): boolean {
   const { runParams, attempt, retryState } = params;
   // Key on the raw assistant text (payloads are already suppressed here), excluding an
-  // intentional NO_REPLY.
-  const undeliveredText = attempt.assistantTexts.some(
-    (text) => text.trim().length > 0 && !isSilentReplyText(text),
-  );
+  // intentional NO_REPLY. assistantTexts also holds commentary written before a tool call,
+  // so a final NO_REPLY decides: that commentary was not an answer owed to the user.
+  const undeliveredText =
+    !params.terminalReplySilent &&
+    attempt.assistantTexts.some((text) => text.trim().length > 0 && !isSilentReplyText(text));
   // A `sessions_send` target answers its caller inline through the tool result, so its
   // text is not an undelivered user reply. An announce back to the user still is.
   const answersCallerInline =

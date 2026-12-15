@@ -102,6 +102,57 @@ describe("silent-stop nudge guards", () => {
   });
 });
 
+// The final reply decides whether an answer is owed: assistantTexts also holds text written
+// before a tool call, and that commentary must not override a NO_REPLY the turn ended with.
+describe("silent-stop nudge after commentary", () => {
+  it.each([
+    { final: "NO_REPLY", nudged: false },
+    { final: "Done: the report is ready.", nudged: true },
+  ])("commentary, a tool, then $final -> nudged=$nudged", async ({ final, nudged }) => {
+    const commentary = "I will read the report first.";
+    const toolCalls = buildEmbeddedRunnerAssistant({
+      stopReason: "toolUse",
+      content: [
+        { type: "text", text: commentary },
+        { type: "toolCall", id: "call", name: "read", arguments: {} },
+      ],
+    });
+    const assistant = buildEmbeddedRunnerAssistant({ content: [{ type: "text", text: final }] });
+    const input = makeTerminalInput({
+      attemptAssistant: assistant,
+      runParams: { sourceReplyDeliveryMode: "message_tool_only" },
+      attempt: makeEmbeddedRunnerAttempt({
+        lastAssistant: assistant,
+        currentAttemptAssistant: assistant,
+        assistantTexts: [commentary, final],
+        messageToolCallable: true,
+        toolMetas: [{ toolName: "read", toolCallId: "call", isError: false, replaySafe: true }],
+        itemLifecycle: { startedCount: 1, completedCount: 1, activeCount: 0 },
+        messagesSnapshot: [
+          { role: "user", content: "Read the report.", timestamp: 0 },
+          toolCalls,
+          makeTextToolResult("call", "read", "ok", false, 0),
+          assistant,
+        ],
+        replayMetadata: { hadPotentialSideEffects: false, replaySafe: true },
+        currentAttemptReplayMetadata: { hadPotentialSideEffects: false, replaySafe: true },
+      }),
+    });
+    input.prepared = await prepareAttempt({
+      attempt: input.attempt,
+      currentAttemptCompletedAssistant: assistant,
+      terminalState: input.terminalState,
+    });
+
+    const resolved = await resolveEmbeddedRunTerminal(input);
+
+    expect(vi.mocked(input.sessionPromptState.activateInternalPrompt).mock.calls).toEqual(
+      nudged ? [[SILENT_STOP_DELIVERY_RETRY_INSTRUCTION, { retryToolsAllow: ["message"] }]] : [],
+    );
+    expect(resolved.action).toBe(nudged ? "retry" : "complete");
+  });
+});
+
 // Each attempt starts with no tool error, so the fact must ride on the attempts after it.
 describe("possibly-landed send carryover", () => {
   it.each([
