@@ -252,7 +252,7 @@ export function createTelegramMessagePipeline({
     // Settlement below is also invoked from contexts this dispatch does not own
     // (the reply queue's retained onAbandoned runs on the followup drain chain),
     // so bind the visible-reply fact here while this attempt's frame is current.
-    const hasDeliveredVisibleReply = captureTelegramVisibleReplyDelivered();
+    const hasDeliveredVisibleReply = captureTelegramVisibleReplyDelivered(params.msg.chat.id);
     // Callback-submit retries also set options.spooledReplay without durable ingress.
     // Media aborts retry only when the update frame or a buffered participant owns replay.
     const durableMediaReplay =

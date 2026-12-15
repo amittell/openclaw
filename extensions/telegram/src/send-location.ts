@@ -88,7 +88,7 @@ export async function sendLocationTelegram(
     });
     // Location sends bypass the prepared-send acceptance ledger, so they record
     // the replay guard's "already spoke to the user" fact themselves.
-    markTelegramVisibleReplyDelivered();
+    markTelegramVisibleReplyDelivered(delivery.result.chat?.id ?? prepared.chatId);
     const acceptedParams = toAcceptedThreadScopedParams(delivery.acceptedParams);
     return finalizeTelegramOutbound({
       context,

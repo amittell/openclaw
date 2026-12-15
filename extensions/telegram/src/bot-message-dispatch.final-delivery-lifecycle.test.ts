@@ -782,7 +782,8 @@ function replayedMessage(messageId: number): Message {
   return {
     message_id: messageId,
     date: 1736380800,
-    chat: { id: 4242, type: "private" },
+    // The dispatched turn answers in its own chat, so the update must come from it.
+    chat: { id: privateChat.id, type: "private" },
     from: { id: 77, is_bot: false, first_name: "Operator" },
     text: "does this answer twice?",
   } as Message;

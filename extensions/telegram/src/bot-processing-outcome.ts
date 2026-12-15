@@ -15,11 +15,12 @@ export type TelegramMessageProcessingResult =
 type TelegramUpdateProcessingFrame = {
   result?: TelegramMessageProcessingResult;
   /**
-   * Set once this attempt has put a reply in front of the user. A retryable
-   * failure after that point is NOT safely retryable: the spool would replay a
-   * turn that already spoke, and the user sees the answer twice.
+   * Chats this attempt has put a message in front of. A retryable failure after
+   * a reply reached the update's own chat is NOT safely retryable: the spool
+   * would replay a turn that already spoke, and the user sees the answer twice.
+   * A send to another chat does not answer this update.
    */
-  visibleReplyDelivered?: boolean;
+  visibleReplyChatIds?: Set<string>;
 };
 
 type TelegramSpooledReplayLifecycle = Omit<
@@ -106,15 +107,15 @@ export function ensureTelegramMessageProcessingResult(
 }
 
 /**
- * Records that this attempt delivered a user-visible reply, from the points that
- * know a send actually landed (the prepared-send acceptance ledger, finalized
- * previews, location sends). A no-op outside an update frame, so sends with no
- * turn in flight never set it.
+ * Records that this attempt delivered a user-visible message to `chatId`, from
+ * the points that know a send actually landed (the prepared-send acceptance
+ * ledger, finalized previews, location sends). A no-op outside an update frame,
+ * so sends with no turn in flight never set it.
  */
-export function markTelegramVisibleReplyDelivered(): void {
+export function markTelegramVisibleReplyDelivered(chatId: string | number): void {
   const frame = telegramUpdateProcessingFrames.getStore();
   if (frame) {
-    frame.visibleReplyDelivered = true;
+    (frame.visibleReplyChatIds ??= new Set()).add(String(chatId));
   }
 }
 
@@ -124,11 +125,13 @@ export function markTelegramVisibleReplyDelivered(): void {
  * attempt does not own (the reply queue's retained `onAbandoned`, the ingress
  * drain chain); reading ambiently there resolves whichever update's frame is
  * current, so it both misses this attempt's own reply and can read another
- * attempt's reply and drop a message that was never answered.
+ * attempt's reply and drop a message that was never answered. `chatId` is the
+ * update's own chat: only a message delivered there answers it.
  */
-export function captureTelegramVisibleReplyDelivered(): () => boolean {
+export function captureTelegramVisibleReplyDelivered(chatId: string | number): () => boolean {
   const frame = telegramUpdateProcessingFrames.getStore();
-  return () => frame?.visibleReplyDelivered === true;
+  const key = String(chatId);
+  return () => frame?.visibleReplyChatIds?.has(key) === true;
 }
 
 export function recordTelegramMessageProcessingResult(

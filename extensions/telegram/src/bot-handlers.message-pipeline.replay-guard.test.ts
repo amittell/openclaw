@@ -21,12 +21,15 @@ import {
   type TelegramMessageProcessingResult,
 } from "./bot-processing-outcome.js";
 import type { TelegramContext } from "./bot/types.js";
+import type { TelegramApi } from "./send-context.js";
+import { createTelegramPreparedSender } from "./send-prepared.js";
 
 type SettleSpooledReplay = (
   result: TelegramMessageProcessingResult,
 ) => Promise<TelegramMessageProcessingResult>;
 
 const BOT_USER_ID = 99;
+const OTHER_CHAT_ID = -1001234567890;
 const SPOOLED_MESSAGE = {
   message_id: 12949,
   date: 1736380800,
@@ -64,17 +67,22 @@ function createPipelineUnderTest(): {
   pipeline: TelegramMessagePipeline;
   dispatched: Promise<SettleSpooledReplay>;
   replyDuringDispatch: { enabled: boolean };
+  sendDuringDispatch: { chatId?: number };
   turnResult: ReturnType<typeof createDeferred<TelegramMessageProcessingResult>>;
 } {
   const dispatched = createDeferred<SettleSpooledReplay>();
   const turnResult = createDeferred<TelegramMessageProcessingResult>();
   const replyDuringDispatch = { enabled: false };
+  const sendDuringDispatch: { chatId?: number } = {};
   const cfg = { channels: { telegram: { dmPolicy: "open", allowFrom: ["*"] } } } as OpenClawConfig;
   // The pipeline reads the published runtime config, as the Gateway's turn does.
   setRuntimeConfigSnapshot(cfg);
   const processMessage = vi.fn(async (args: { turnContext?: Record<string, unknown> }) => {
     if (replyDuringDispatch.enabled) {
-      markTelegramVisibleReplyDelivered();
+      markTelegramVisibleReplyDelivered(SPOOLED_MESSAGE.chat.id);
+    }
+    if (sendDuringDispatch.chatId !== undefined) {
+      await sendThroughPreparedSender(sendDuringDispatch.chatId);
     }
     dispatched.resolve(args.turnContext?.finalizeSpooledReplayResult as SettleSpooledReplay);
     return await turnResult.promise;
@@ -100,8 +108,34 @@ function createPipelineUnderTest(): {
     pipeline: createTelegramMessagePipeline(params),
     dispatched: dispatched.promise,
     replyDuringDispatch,
+    sendDuringDispatch,
     turnResult,
   };
+}
+
+/** Sends one text message through the prepared sender both Telegram send funnels share. */
+async function sendThroughPreparedSender(chatId: number): Promise<void> {
+  const api = {
+    sendMessage: async (target: string, text: string) => ({
+      message_id: 501,
+      date: 1736380801,
+      chat: { id: Number(target), type: "supergroup", title: "Ops" },
+      text,
+    }),
+  } as unknown as TelegramApi;
+  const sender = createTelegramPreparedSender({
+    api,
+    chatId: String(chatId),
+    request: async (send) => await send(),
+    warn: () => {},
+  });
+  await sender.sendText({
+    pages: [{ plainText: "deploy done", sourceText: "deploy done", sourceTextMode: "markdown" }],
+    context: "replay-guard-test",
+    preparePage: () => ({ requestParams: () => ({}) }),
+    observe: async () => {},
+    tracking: { invalidate: () => {}, onRejected: () => {} },
+  });
 }
 
 function dispatchSpooledAttempt(
@@ -168,7 +202,7 @@ describe("Telegram spooled ingress replay guard", () => {
     const settleFromQueueChain = await dispatched;
 
     const foreign = await runWithTelegramUpdateProcessingFrame(async () => {
-      markTelegramVisibleReplyDelivered();
+      markTelegramVisibleReplyDelivered(SPOOLED_MESSAGE.chat.id);
       trace.push("outbound send ok update=other-attempt");
       return await settleFromQueueChain({
         kind: "failed-retryable",
@@ -189,4 +223,40 @@ describe("Telegram spooled ingress replay guard", () => {
       "claim attempt=2 process=true",
     ]);
   });
+
+  it.each([
+    { target: "another chat", chatId: OTHER_CHAT_ID, redelivered: true },
+    { target: "the message's own chat", chatId: SPOOLED_MESSAGE.chat.id, redelivered: false },
+  ])(
+    "decides the redelivery of an abandoned attempt by where its send landed: $target",
+    async ({ chatId, redelivered }) => {
+      // A turn can message another chat (or an approver's DM) and then fail before
+      // replying here. Only a send to this message's chat answered it.
+      const trace: string[] = [];
+      const { pipeline, dispatched, sendDuringDispatch, turnResult } = createPipelineUnderTest();
+      const claimed = await pipeline.claimMessageDispatchDedupe(SPOOLED_MESSAGE, BOT_USER_ID);
+      trace.push(`claim attempt=1 process=${claimed.process}`);
+
+      sendDuringDispatch.chatId = chatId;
+      const dispatch = dispatchSpooledAttempt(pipeline, claimed);
+      const settleFromQueueChain = await dispatched;
+
+      const settled = await settleFromQueueChain({
+        kind: "failed-retryable",
+        error: new Error("turn-abandoned"),
+      });
+      turnResult.resolve(settled);
+      await dispatch;
+      trace.push(`settled kind=${settled.kind}`);
+
+      const redelivery = await pipeline.claimMessageDispatchDedupe(SPOOLED_MESSAGE, BOT_USER_ID);
+      trace.push(`claim attempt=2 process=${redelivery.process}`);
+
+      expect(trace).toEqual([
+        "claim attempt=1 process=true",
+        "settled kind=failed-retryable",
+        `claim attempt=2 process=${redelivered}`,
+      ]);
+    },
+  );
 });

@@ -66,6 +66,8 @@ export type TelegramSendPayloadOptions = {
 };
 
 type CreateLaneTextDelivererParams = {
+  /** The chat every lane streams into: the inbound update's own chat. */
+  chatId: string | number;
   lanes: Record<LaneName, DraftLaneState>;
   sendPayload: (
     payload: ReplyPayload,
@@ -365,7 +367,7 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams): 
       lane.finalized = true;
       // A finalized answer preview is the reply, and no send funnel confirmed it.
       if (laneName === "answer") {
-        markTelegramVisibleReplyDelivered();
+        markTelegramVisibleReplyDelivered(params.chatId);
       }
       const delivery = {
         content: previewText,

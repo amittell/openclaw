@@ -41,6 +41,7 @@ export function createHarness({
     markDelivered: vi.fn(),
   };
   const deliverLaneText = createLaneTextDeliverer({
+    chatId: 123,
     ...mocks,
     lanes,
     createPromptContextSequence: () =>

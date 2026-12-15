@@ -620,6 +620,7 @@ export function createDeliveryState(
       : undefined;
   const deliveryState = createLaneDeliveryStateTracker();
   const deliverLaneText = createLaneTextDeliverer({
+    chatId: context.chatId,
     lanes: config.lanes,
     sendPayload: async (payload, options) => await sendPayload(getTurn(), payload, options),
     editStreamMessage: async ({ messageId, text, textMode, buttons }) => {
