@@ -359,7 +359,9 @@ export function readPluginSdkSurfaceBudgets(env: NodeJS.ProcessEnv = process.env
       // +7: approved channel command-source types and projection helpers (#214012).
       // +2: resolveVendorModelRow and VendorModelRow on vendor-model-row-runtime.
       // +3: findTruncatedSecret, getLongestRegisteredSecretLength and hasConfiguredRedactPatterns bound diagnostics-otel content-capture redaction (#158145).
-      3976,
+      // +1: INGRESS_SESSION_RESTART_REQUIRED_REASON, so a channel can tell an operator that a session
+      // needs a Gateway restart (pending owner approval).
+      3977,
       env,
     ),
     publicFunctionExports: readPluginSdkSurfaceBudgetEnv(
