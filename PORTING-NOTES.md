@@ -7603,3 +7603,324 @@ The second and third were stopped by hand. The fork changes no `ui/` file. The U
   like 12.8 -> 12.10: there are 2,017 upstream commits since its merge base with 12.11. It is not a patch on 12.11.
   Deploying 12.11 first still leaves that merge to do. `v2026.12.15-beta.1` is a prerelease (13:53:21Z).
 - The 12.10 notes still apply: the three 12.6 open decisions, mac-mini's ~8 GB Doctor capture, and the #214571 pick.
+
+## 12.12: the carry moves to the v2026.12.12 tag (2026-12-15)
+
+Upstream v2026.12.12 (`7ee53dbe2ecd`, tag object `6eeab6a9d44c`, both matching `git ls-remote upstream`) is GitHub's
+latest stable release, published 2026-12-15T13:08:53Z (read again at 21:50Z; `v2026.12.15-beta.1` is a prerelease).
+It is a new release line, not a patch on 12.11: neither 12.10 nor 12.11 is its ancestor. Its merge base with 12.11 is
+`d7e9bc36bcb5`, with 2,017 commits on 12.12's side and 753 on 12.11's, and the two tags differ in 6,612 files. Alex
+asked for it on 2026-12-15 at about 20:33Z: the 12.12 branch with every fork PR, patch and fix that 12.12 does not ship,
+and a check of his PRs and of upstream main for relevant commits. The base is the 12.11 carry, `upgrade-v2026.12.11` at
+`208a662b94fa`. The final 12.11 notes (`9d492cee2b1f`, the same code) came in later as a notes-only commit, so the
+merge's first parent stays `208a662b94fa`. The new branch is `upgrade-v2026.12.12`, in
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1212`. Everything here is local to the M4: no push, no PR
+comment, no deploy, nothing on mac-mini or rh-bot.
+
+**Census: what 12.12 already ships.** The carry's 245 non-merge commits and 17 merges committed by Alex
+(`v2026.12.12..208a662b94fa`) against the 2,017 commits in `208a662b94fa..v2026.12.12`:
+
+- PR numbers in commit messages: none of Alex's 124 upstream PRs (the 12-15 list: 28 merged, 18 open, 78 closed) is
+  named in 12.12's commits. Positive control: #215545 is found. Six PR numbers from carry messages are named in 12.12:
+  #214571 and #219081 (the two picks below), #214103 (only in the 12.7 tag-merge message), #215108 (the fork's
+  `82be01bdbe4` adapts its media scope to it and stays), and #215953 and #217538 (only cited inside the #219081 pick's
+  message).
+- `-x` sources: 58 distinct. 47 are ancestors of both 12.11 and 12.12, so nothing new landed through them. One is
+  new: `b4f3784701bd` (#214571) is an ancestor of 12.12. 9 are ancestors of neither; one of them, `6b414566dc11`
+  (#219081), is cherry-picked with `-x` by 12.12's `da9f2d38ad1b`. The last, `4237e403797c` (#198452's pick), is still
+  not in this object database.
+- `git patch-id --stable`: 1 match, `059ce882d66a` = `b4f3784701bd`. Positive controls: a 12.12 commit's recomputed
+  patch-id is found, and the four picks 12.10 shipped match their landings.
+- Content: each (commit, file) pair that reverse-applies to `208a662b94fa` was tried against temp indexes of 12.12 and
+  of the branch. Of the 884 such pairs, 323 reverse-apply at the head as they are, 6 more with 1 or 0 lines of
+  context, and 3 are files the head takes from 12.12 (the picks below). The other 2 fail every check, and both are in
+  files resolved in the merge: read by hand, the fork's lines are there (the owner case in
+  `run-attempt-dispatch.owner.test.ts`, which 12.12 renamed, and the carrier in `runtime-context-prompt.ts`, now after
+  12.12's block). Not checked against the head: 550 pairs that later fork commits had already rewritten, and 697 in
+  files outside the carry's net delta. Control: 12.12's newest commit reverse-applies to 12.12, 2 of 2 files.
+
+So **12.12 ships two of the carry's picks**:
+
+- `059ce882d66a`, #214571 "stop dropping Claude CLI answers after a mid-turn note": its source is an ancestor of 12.12
+  and the patch-ids match. Its 5 files equal 12.12 at the head.
+- `09707a01c28f`, #219081: 12.12's `-x` backport `da9f2d38ad1b`. Its 3 files equal 12.12 at the head; the retention
+  test's conflict was taken from 12.12, which also has #215953.
+
+Already in 12.12's tree, with nothing left to carry: four removals of fork code (`62446780b397`, `29d30b8f0671`,
+`0c275565d486`, `620e31699dc9`), the #214657 pick 12.10 dropped (`7c3fa1dcc785`), `b98d86fc0d55` (#193451) and
+`9add0edfe207` (#191422). Superseded: the wait-path half of `c22b4779f6e9` (#191857), because 12.12's #215501 removed
+the `subagents` wait action (below), and the fork's edit to `predicates.js`, which 12.12 no longer tracks. Everything
+else is kept.
+
+**The merge** (`b9aff04dc24e`, first parent the 12.11 carry `208a662b94fa`, second the tag). Same method as 12.10: the
+fork's delta (12.11 to the carry, 613 files) was applied onto 12.12 with `git merge-tree --write-tree --merge-base
+v2026.12.11`, so the 753 12.11-line commits that 12.12 does not have are not merged in. A plain merge has 620
+conflicts; this one had 33 (32 content, 1 modify/delete). The merged tree differs from 12.12 in 602 paths, all inside
+the fork delta, and 11 fork-delta paths now equal 12.12 exactly: the #214571 and #219081 files, the `subagents-tool`
+pair, and `predicates.js`.
+
+| Resolution                                  | Files                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Regenerated                                 | `docs/.generated/config-baseline.counts.json` and `.sha256` (`config:docs:gen`); the two codex prompt snapshots (`prompt:snapshots:gen`, 6 files written)                                                                                                                                                                                                                                                                                  |
+| Removed from the index                      | `packages/gateway-protocol/src/compiled/protocol.generated/predicates.js`: 12.12 deleted it and gitignores `protocol.generated/` (`b82c4425778`); the fork had modified it. `gateway:validators:gen` rebuilds it locally, with the fork's `compactionId` (2 hits)                                                                                                                                                                          |
+| 12.12's side, which ships the fork's change | `cli-runner/terminal-reply.ts` (#214571); `sqlite-database-admission.retention.test.ts` (#219081 and #215953); `subagents-tool.ts` and its test (12.12's #215501, below)                                                                                                                                                                                                                                                                   |
+| Both sides                                  | `bash-tools.exec-notify.ts` and `exec-runtime.ts` (the fork's requester route); discord `message-media.ts` (12.12's snapshot walk and the fork's media operation); telegram `bot-handlers.inbound-media.ts` (12.12's `resolveLimit` and the fork's media scope); `command/session-store.ts` and `cron/isolated-agent/run-finalize.ts` (the fork's fallback guard on 12.12's code)                                                          |
+| Both sides                                  | `plugin-runtime-refresh.ts` (the fork's flag inside 12.12's `if (attempt)`); `run-attempt-dispatch.ts` and its owner test; `harness/support.ts` (12.12's error type under the fork's harness-enforcement condition); `message-tool-execution.ts` (12.12's media staging; the fork's send-guard `recordDelivered` replaces the poll-vote block); `agent-runner-failure-reply.test.ts` imports                                               |
+| Both sides, the version-3 carrier           | `runtime-context-prompt.ts`, `internal-runtime-context.ts`, `inbound-meta.ts`: both 12.12's `participationAssessed` and the fork's `carrierText`. `get-reply-run-context.ts`: one renderer for 12.12's directive placement and the fork's carrier. `queue/delivery-context.ts`: the fork's field selector with 12.12's per-item labels. `groups.ts`: the fork's `toolOnlyDelivery` block is dropped once 12.12 marks the decision assessed |
+| Both sides                                  | `gateway/tool-resolution.ts`: 12.12's thread and native ids plus the fork's channel and chat type                                                                                                                                                                                                                                                                                                                                          |
+| Compaction                                  | `agent-session-compaction.ts`, `session-compaction-persistence.ts`, `session-manager-entries.ts`: 12.12's idle-compaction check first, then the fork's leaf-moved guard, returned as a skipped result. The idle append uses `options.itemId`; every other commit uses the fork's checkpoint entry id, and the fork's checkpoint-handle parameter replaces 12.12's id and entryId parameters                                                |
+| Health, an open decision                    | `server-methods/health.ts`, `server/health-state.ts`: below                                                                                                                                                                                                                                                                                                                                                                                |
+
+**Health RPC.** 12.12's #217296 makes `health` passive: it answers from the cached sample with live core readiness
+and refreshes nothing on the request path. The merge takes that design and adds two fork things: both responses pass
+through `omitRuntimeConfigHealthForClient`, and when the fork's config-keyed cache has retired its sample (it reads
+null), the reply carries `readCurrentRuntimeConfigHealth()`, which is what hello sends, and starts the background
+refresh at once. `health-state.ts` keeps the fork's config-keyed collection loop with 12.12's parallel
+`prepareChildRuntimeViability()` inside it. The fork's `respondFresh` path, which blocked until a fresh collection
+finished, is gone. **Behavior change:** a health call just after a config reload answers at once from the pending
+sample plus current config facts, instead of waiting. Open decision for Alex, under "For Alex".
+
+**`subagents` wait.** 12.12's #215501 removed the `subagents` wait action, so `subagents-tool.ts` and its test are
+12.12's, and the fork's wait-path delivery-status test went with the action. What the fork's `consumed_privately`
+label (#191857, `c22b4779f6e9`) protected there: a private `completionTarget: "parent"` result that the parent consumed
+in a private turn settles as `delivered`, and without the label the wait view (like the list view and the "Recently
+Completed Subagents" context) told the parent `delivered` for a result the user never saw. At the head the label still
+reaches the list path: `buildSubagentList` calls `resolveSubagentDeliveryStatus` (`subagent-list.ts`), and the
+requester-delivery and lifecycle tests still pin it. 12.12's replacement, `agents_wait` (`agents-wait-tool.ts`),
+does not need the same guard, read at the head: its result schema (`CollectorCompletionSchema`) has no delivery
+field, it only collects runs started with `collect=true`, and a run that announces back to the session is refused
+(a batch of only those throws with "will report back to this session as a completion message"; in a mixed batch it is
+an error entry). Not a finding. Not tested by a run.
+
+**Read after the merge.** 117 files were changed by both sides and merged without a conflict. In 53 of them a fork
+hunk sits within 20 base lines of a 12.12 hunk, and their fork-over-12.12 diffs were read in full (3,915 lines). Of
+the other 64, the runtime-code diffs of 36 were read (1,340 lines). The other 28 are docs, tests, scripts and
+baselines, and were not read hunk by hunk. No semantic clash was found. One surprise checked out: the fork drops
+12.12's "timeout plus 5xx becomes `server_error`" copy mapping, which is the 9.9 ruling (`ab86a49d625`). Every line that
+either side added and the merge does not contain was listed: 159, each a regenerated value or a resolution above.
+oxfmt and oxlint on the 28 resolved code files: clean, after one line in `get-reply-run-context.ts` was formatted
+(folded into the merge, which is why it is `b9aff04dc24e` and not `189a09ae9a7f`).
+
+**After the merge commit** (12 commits, 93 files, +3,832/-798; the head `05ea7f98a7b` differs from 12.12 in 660 files,
++44,648/-2,524):
+
+| Commit        | What                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cbcc1886fd8` | fix(carry): 12.12's `{ ...context, ...participationAssessed }` swap replaced the fork's carrier, so a version-3 Telegram session kept the old carrier text and an optional-bot group turn never saw `MESSAGE_TOOL_ONLY_DELIVERY_HINT`. `participationAssessed` now has its own `carrierText`, and `queue/ambient-context.ts` refreshes and prepends to it. With the production change reverted, 5 cases in 3 files fail |
+| `d88f2e048bb` | fix(carry): TS2322 at `agent-session-compaction.ts:734`, the only tsgo error at the merge (every lane). Two inline object literals in one return union got optional `undefined` properties, which broke the receipt's `"status" in x` narrowing; a named `as const` value avoids it                                                                                                                                     |
+| `af42e6e3f23` | #218675 at `3ceb97f84682` (GitHub head; net diff from merge base `5356f3d19124`, 4 commits, 6 files). With `message-tool-execution.ts` reverted the guard test fails 9 of 21                                                                                                                                                                                                                                            |
+| `dc5b9dfac9c` | #214205 at `43b23e0aa0b0` (GitHub head; there is no local head), 15 files. `plugin-sdk-surface-report.mts` budget summed with the fork's to 3977, both comments kept; `plugin-sdk:surface:check` measures 3977                                                                                                                                                                                                          |
+| `edb9ab2f899` | #206998 at `616ea81eb8ae` (the local head: the GitHub net diff `834f69ff889b` without `docs/.generated`, plus local commit `616ea81eb8ae`). Adds `models.providers.*.models.*.compat.emitsReasoningInContent`; baseline regenerated                                                                                                                                                                                     |
+| `daa6d59f21b` | #217146 at `a6ba25ede9e8` (GitHub head). Adds `channels.telegram.ackReactionScope` and `channels.telegram.accounts.*.ackReactionScope`, ahead of `messages.ackReactionScope`; baselines regenerated                                                                                                                                                                                                                     |
+| `ebe279f280f` | #190572 moved from `434d5faa6c2f` to the local head `9f5761e07859` (22 files, +1,634/-168), by a per-file 3-way merge (base the PR's merge base, ours 12.12, theirs the head). **Behavior change:** see "For Alex". With `outbound-policy.ts` and `message-action-normalization.ts` reverted, both new test files fail to load                                                                                          |
+| `2be5c1e5003` | the final 12.11 notes from `9d492cee2b1f` (the PORTING-NOTES blob equals it). The two reds the 12.11 table calls carry-caused pass here: `session-transcript-context.sqlite.test` 20/20, `oxlint-boundary-guards.test` 49/49                                                                                                                                                                                            |
+| `fb5f02d86bd` | #220634's hunks in `session-event-batch.ts` and its test only (787d26faedae, upstream main): comments and one rename, so the next pick applies on its own                                                                                                                                                                                                                                                               |
+| `39396ad8397` | #223423 at `b7d571e55a6b` (upstream main, 2026-12-15): removes #214710's 20-completion-turn cap, the "Paused automatic follow-ups" notice and the "not run" refusal; keeps the one-second debounce. The fork changes none of its 3 files. Batch and handoff tests 40/40                                                                                                                                                 |
+| `09089743f26` | fix(carry): the fork's `health.runtime-config.test.ts` pinned the blocking path option (a) removes; it now pins the passive answer (below, under the qualification)                                                                                                                                                                                                                                                     |
+| `05ea7f98a7b` | fix(carry): a `memory_refresh` in the owner scope undid an `ltm visibility owner` that landed between its read and its merge; `MemoryDB.replace` now writes only over a row that still carries the tag it writes (below, under Review)                                                                                                                                                                                  |
+
+**Alex's PRs.** 124: 28 merged, 18 open, 78 closed. None merged after 12.12's branch point; 27 of the 28 merge commits
+are ancestors of 12.12, and the 28th is #189935, a release/2026.11.4 backport of #186998, which 12.12 has. No open PR is
+in 12.12 by PR number, `-x`, patch-id or reverse-apply. How much of each open head the branch holds, by the changed
+lines of the PR's own net diff (merge base with upstream main to head):
+
+| PR      | On the branch                                             | Head content not on the branch                                                                                                                                                                                  |
+| ------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #218675 | carried                                                   | none                                                                                                                                                                                                            |
+| #214205 | carried                                                   | none (the budget is summed with the fork's)                                                                                                                                                                     |
+| #206998 | carried, local head                                       | none                                                                                                                                                                                                            |
+| #217146 | carried, GitHub head `a6ba25ede9e8`                       | none. The local head `60e681c0a25e` is `a6ba25ede9e8` plus a main merge with 0 new own commits: the two heads' net diffs have identical changed lines in every file except the two generated baseline files     |
+| #190572 | carried, local head                                       | none. The one label line not in `schema.labels.ts` is in the fork's split file `schema.labels.message-tool.ts`                                                                                                  |
+| #191787 | carried                                                   | none                                                                                                                                                                                                            |
+| #192999 | carried                                                   | none                                                                                                                                                                                                            |
+| #191301 | carried                                                   | none; its test file holds the fork's routing pins                                                                                                                                                               |
+| #190513 | carried                                                   | the QA scenario only                                                                                                                                                                                            |
+| #170110 | carried                                                   | an allocation drop; the carry keeps the outcome log at INFO (12.6 open decision 3)                                                                                                                              |
+| #189956 | carried                                                   | the head's refactor split `ae07b96240c5` (not applied, 12.6) and the QA scenario                                                                                                                                |
+| #191857 | carried                                                   | `00c6802a7f7f`, a refactor moving `resolveSubagentDeliveryStatus` into `subagent-delivery-state.ts`; no behavior                                                                                                |
+| #190472 | the branch-native variant `bf164e563344`                  | the PR itself (12.6 open decision 1)                                                                                                                                                                            |
+| #210920 | the fix, as `9822a8b45a01` (= `38cafe44fac5` by patch-id) | head `8c157fee7990` adds test-support and an e2e test (0 of 5 and 0 of 335 lines on the branch); test-only, not carried                                                                                         |
+| #217128 | the fix, as `251e43ce8035`                                | the 339-line e2e test; test-only, not carried                                                                                                                                                                   |
+| #168611 | not carried                                               | all: test-only plus a crabline dependency patch (11.2 and 11.6)                                                                                                                                                 |
+| #207203 | not carried                                               | all: test-only                                                                                                                                                                                                  |
+| #200282 | not carried                                               | all. 12.12 does not ship it (its new `memory-access.ts` is absent). Alex's ruling (11.6, repeated in 11.7): the fork's owner-only memory visibility (`ownerRecallInGroups`, true on both bots) owns this policy |
+
+#206998, #214205, #217146 and #218675 were never carried before. They are carried because Alex asked for "all our
+PRs", each as its own commit so it can be dropped alone.
+
+**Upstream main** (`31fca36c04a0`, 2026-12-15 20:31Z, as fetched at 20:40Z). 3,766 commits from 12.12's branch point
+`e4687b979ed3`; 3,104 are not in 12.12, and 823 of those remain after the relevance filter. None is Alex's. Read: 122
+by diff, 234 by subject only, 86 bookkeeping, 350 comment sweeps (31 flagged sweeps not read). Full list:
+`/Volumes/m4-store/alex/agent-scratch/t68r/c68acf-carry1212/main/REPORT.txt`.
+
+- Fixes a bug the fork patches or the bots hit: 1, #223423 (picked above).
+- Supersedes a fork patch: 0.
+- Hazards for any future pick or release that brings them (none picked):
+  - **`eb6ad999c1a1` (#215320):** the LanceDB-to-Knowledge import drops `visibility`, so the fork's owner-only memories
+    would become ordinary Knowledge. A release with it needs the fork's visibility carried into the import first.
+  - **`cc56c689a153` (#218329):** agent schema 47 -> 48. A release with it migrates the agent database, and a rollback
+    to a 47 build would then need the reader floors checked.
+  - `ec3bbf101cbe` (#219464): removes the unconfirmed-reply notice and changes a Doctor migration.
+  - `d1fd25012917` (#219384): conflicts with the fork's answer-only pass.
+  - `8f31a0db2112`: the fork's config-reload hooks would need a hand port.
+  - `a49a7bf9d5d7` and `e9a581983a73` (#222284): change `activateInternalPrompt`'s signature, which the fork's
+    silent-stop nudge also changes.
+  - `1cd727f64ae0` clashes with #190572, `1b33d0697805` with #192999, and `77e416a1404c` (#222423) sits beside the
+    #190472 variant's `SessionEventRequester`.
+  - Default behavior changes: `f448055a73c2` (#222923) adds "Error details" to failed replies in direct chats,
+    `3512b0528c57` (#222237) warns on every SQL statement of 100 ms or more, and `c7f9f6b13097` (#223470) makes
+    announced cron result labels opt-in.
+
+**Config.** The generated baselines (each matching its committed `.sha256`): bare 12.11 -> 12.12 goes from 12,369 to
+12,372 paths, 0 removed, 0 changed in shape. The three new paths are `agents.defaults.cliLiveSessionMinFreeMiB`,
+`gateway.openclawId.relayUrls` and `gateway.openclawId.relayUrls.*`; five paths change only help text. The carry goes
+from 12,386 to 12,392 (core 2,694, channel 4,029, plugin 5,669): the same three, plus #206998's `compat` flag and
+#217146's two `ackReactionScope` keys, 0 removed. Against bare 12.12 the branch adds 20 paths, all fork-owned.
+
+**Doctor.** No Doctor or migration file was added or removed from 12.11 to 12.12; 35 non-test files changed. Doctor's
+config transforms run only in Doctor (`normalizeCompatibilityConfigValues` has one non-test caller,
+`doctor-config-flow.ts`). Changes that matter here:
+
+- #214962 (`be85be18411`): the legacy CLI runtime migration now also pins runtimes for model refs in
+  `channels.modelByChannel`, `hooks.mappings[].model` and `hooks.gmail.model`. It acts only on legacy CLI refs there.
+- #215350 (`e7e7bf77cea`): the Telegram General-topic repair now reads the peer id instead of the delivery target, and
+  12.12 adds `telegram-general-topic-identity.ts` at runtime.
+- #218428: update activation runs only required Doctor work. #211786 (already in 12.11's notes), #215607 (large state
+  migrations stay within memory), #215611 (offline Doctor recovers a restored agent database).
+
+**Database schema.** `src/state/openclaw-schema-versions.ts` is byte-identical at 12.11, the 12.11 carry, 12.12 and the
+head (blob `aaf6ed9e274c`): agent 47 (reader floor 45, strict reader floor 43), state 42. No schema migration runs on
+deploy. One new index: #216959 (`1368cc41a13`) adds `session_nodes_usage_creator`, an expression index on
+`session_nodes`, built on the first usage write after the restart ("No schema version or reader-floor change"). Its
+build reads every `session_nodes` row under the write lock, after an unlocked warm-up read. On a rollback to the
+12.11 carry the index stays: read in 12.11's `sqlite-schema-contract.ts`, an index it does not expect is reported only
+when it is unique, and this one is not. Not tested by a rollback.
+
+**Channels.** 12.12 has 28 commits under `extensions/telegram` and 10 under `extensions/imessage` that 12.11 does not.
+Eleven Telegram commits touch fork-modified files, all resolved in the merge. Behavior that changes for the bots:
+
+- Plain words no longer stop a run (`2bb9dc23ecc`): only `/stop` (and its fast path) aborts; a bare stop word is an
+  ordinary message.
+- Telegram inbound downloads on the cloud Bot API cap at 20 MB, Telegram's `getFile` limit, read at each download
+  (#219690); a larger file is refused before `getFile` with that reason. A custom `apiRoot` keeps 100 MB.
+- A busy group no longer pauses every chat on the bot (#219896, #222040). Queued plain-text messages survive an upgrade
+  (#219962), and an accepted command interrupted before dispatch is recovered (#221911).
+- iMessage: persistent background-task announcements are delivered (`a6d6ed6a00f`), and a second account uses the
+  updated paths (`924b4ba524b`). The fork changes no iMessage file.
+
+**Fork markers** (the deploy kit's list: 45 fixed strings, 2 regexes): 36 in source at `05ea7f98a7b`, all 36 in the
+dist's runtime files built from it (the same counts as at `39396ad8397`). The 12.11 carry had 38; the two that are gone went on purpose: `respondFresh` (the blocking
+health path the merge removed) and `directInvocationChatType` (#190572's head replaced it with
+`inferredRoutingChatType`: 6 non-test source files, 4 dist runtime files). `carrierText` goes from 6 source files to
+7 (`cbcc1886fd8`). The same four markers as at 12.11 are also in bare 12.12. Controls: upstream's
+`readChatHistoryAnchorPage` is found in source (2) and dist (6), and a nonsense string in neither. **The kit's verify
+list must change before it checks this branch:** drop `respondFresh`, and replace `directInvocationChatType` with
+`inferredRoutingChatType`.
+
+**Qualification, first pass** on the M4 Pro (Node 26.12.1, `TMPDIR=/Volumes/m4-store/alex/tt1212`), 2026-12-15
+21:56-22:53Z, in the branch worktree. The guards that take a base got the merge's first parent `208a662b94fa`.
+
+| Check                                                                                                                           | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tsgo, 8 lanes, at `39396ad8397`                                                                                                 | 0 errors in each (`tsgo:core:test` and `tsgo:test:root` with `CI=1`, 29 core-test shards). A TS2322 planted in one file per lane was reported by that lane (rc 2) and each file was restored byte-identical; 0 dirty after. After the two fix commits: `tsgo:core:test` at `09089743f26` and `tsgo:extensions` and `tsgo:extensions:test` at `05ea7f98a7b`, 0 errors each                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `pnpm build`                                                                                                                    | rc 0 in 151 s at `39396ad8397`, and again at `05ea7f98a7b` (rc 0, 116 s); `dist/build-info.json` names 2026.12.12 at `05ea7f98a7b`; 0 dirty after                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `check:changed --base 208a662b94fa` (6,672 changed paths: the whole 12.12 delta, `lanes=all`)                                   | 54 lanes: 50 ok, 4 failed, in 807 s, 0 ENOENT. Typecheck all, lint, plugin boundaries and the config, SDK and prompt checks pass. Three failures are 12.12's own growth over the 12.11 carry and pass with `--base v2026.12.12`: the `OPENCLAW_*` budget 473 -> 474 (`env-var-count-budget.txt` equals 12.12's), the SQLite dialect design count +2 in `openclaw-agent-session-usage-schema.ts` (#216959, file equals 12.12's), and the mock-factory baseline entry for `provider-self-hosted-setup.test.ts` (file equals 12.12's). The fourth is the dead-export scan: 22 entries, 20 names. 21 are the 12.11 qualification's; the new one is `resolveSubagentDeliveryStatus`, whose only production importer outside its module was the `subagents` wait path 12.12 removed (below) |
+| `check:assertion-safety`, `gateway:validators:check`, `prompt:snapshots:check`, `config:docs:check`, `plugin-sdk:surface:check` | all rc 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Focused tests: every test file changed after the merge or in its conflicts, and each changed source file's sibling tests        | 86 files. 85 pass (extensions 20 files, 393 tests; src 65 files). One fork test failed, `health.runtime-config.test.ts`, 2 of 3 cases: fixed by `09089743f26` (below). The first src run stopped after a failed shard and skipped 33 files; they ran again with `OPENCLAW_NODE_TEST_PLAN_CONTINUE_ON_FAILURE=1`, 33 of 33 and 586 tests passing                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| The two 12.11 carry-caused reds                                                                                                 | pass here (`2be5c1e5003`, above)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| The review fix (`05ea7f98a7b`)                                                                                                  | the store visibility test and both `memory_refresh` test files: 3 files, 16 tests, pass; the new case fails with the tag clause removed (file restored byte-identical)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+**The carry-caused red.** `health.runtime-config.test.ts` (#89526, carried since 10.10) pinned the 12.11 carry's
+blocking path: with no cached sample it expected the refreshed snapshot, and a sample retired during the awaited
+diagnostic reads to be refreshed before the answer. The merged handler answers at once and reads the cache once, so
+both expectations are gone with option (a). `09089743f26` pins what the merged handler promises instead: capability
+gating for cached and retired samples, the cached sample unchanged, the current config facts for a retired sample,
+and an immediate refresh for a retired sample even inside the cadence window. Each of three small mutants of
+`health.ts` (no current facts, no refresh on a retired sample, awaiting the refresh first) fails it. If Alex picks
+option (b), the old file's expectations come back with it.
+
+**Review.** `autoreview --mode branch --base v2026.12.12 --engine codex --max-priority P2` at `09089743f26`, with nothing
+else running in the worktree, took 421 s over 7 passes (3.29 MB) and returned 16 P2 findings and "patch is incorrect
+(0.95)". (A first run during the build stopped after 26 s: "source changed while the review bundle was being
+created".) 13 of the 16 cite files byte-identical to the 12.11 carry. The other three cite files the merge changed
+(`session-store.ts`, `session-event-batch.ts`, `session-accessor.pending-inputs.ts`), and in each the cited code is the
+carry's or upstream's. Nine repeat a 12.11 finding with the same mechanism and keep its verdict:
+
+| Finding                                                                                                      | Verdict                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Doctor's `[System]` cleanup deletes user-stored memories (twice: the docs page and `doctor-contract-api.ts`) | Intended, as at 12.11: f2c2804572b's trade-off; no provenance column exists                                                                                                                                                                                                                                                                                                        |
+| A materialized scope span is parented to the span id it replaces                                             | Real, deferred, as at 12.11                                                                                                                                                                                                                                                                                                                                                        |
+| A Telegram turn that sent an intermediate message and then failed is committed and never retried             | Intended, as at 12.11's second round (`ea5542937db`'s rule); the decision is in 12.11's "For Alex"                                                                                                                                                                                                                                                                                 |
+| The duplicate-send guard suppresses "Correction: <earlier send>"                                             | Real, deferred, as at 12.11; still needs Alex's ruling                                                                                                                                                                                                                                                                                                                             |
+| The session model update reads an explicitly chosen non-default model as a fallback                          | Not real, as at 12.11's second round. The merge added `promptCacheExpiresAt` and the access-program repair to the file; the comparison is the carry's                                                                                                                                                                                                                              |
+| The ingress drain watchdog holds a claim with no deadline                                                    | Intended, as at 12.11 (#132409's trade, kept by Alex 11-10). The watchdog file is unchanged; the merge's `ingress-drain.ts` change is the lane-filtered backlog read                                                                                                                                                                                                               |
+| A committed channel turn is consumed on replay before it was answered                                        | Intended, as at 12.11 (`40d43375492`'s ghost-redrive rule). `session-accessor.pending-input-replay.ts` is unchanged; the merge's hunks in the cited file are upstream's staging code                                                                                                                                                                                               |
+| The Atlassian token probe misses a cut inside the `=` suffix                                                 | Not real, measured again: 90 cuts (3 prefixes, 3 leads, every position from just before the `=` to the suffix's last character), all found by `findTruncatedSecret` at the token's start; an uncut token is not reported. The merge's `redact-patterns.ts` change (the AWS ARN lookbehind on Telegram-shaped tokens, one gateway auth header) does not touch the Atlassian matcher |
+
+The other seven are new:
+
+| Finding                                                                                                                                        | Verdict                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Commit        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `memory_refresh` in the owner scope undoes an `ltm visibility owner` that lands between its read and its merge, so team recall returns the row | Fixed: `MemoryDB.replace` writes only over a row that still carries the tag it writes; a retag in between makes it return null, and a retry keeps the new tag. The new store test fails without the clause (the first replace returns the row). The range review of the commit came back clean ("patch is correct", 0.9)                                                                                                                                                                           | `05ea7f98a7b` |
+| Background completion turns have no budget                                                                                                     | Intended: upstream's decision in #223423, whose body gives the reasons (delegated work hit the cap mid-task; the cap did not bound polling, cron, hooks or `sessions_send`). The file equals upstream main's. Dropping `39396ad8397` restores the cap                                                                                                                                                                                                                                              | -             |
+| Removing `apiRoot` reads a version-3 offset from a local Bot API server as a cloud offset                                                      | Real for a version-3 store only. Version 3 predates root tracking, and every carry since 10.10 writes version 4 on each committed poll, so the bots' stores should be version 4 (assumed; not read). Deferred                                                                                                                                                                                                                                                                                      | -             |
+| `models auth clean` deletes a provider's only store credential when another provider has a configured profile                                  | Real, deferred: the fork command's contract is "a profile neither the config nor the store order names is stale", and keeping auth-resolution candidates redefines what it removes. It is an operator command with `--dry-run`, and 12.11 made it refuse to empty a store                                                                                                                                                                                                                          | -             |
+| `/temperature default <prose>` leaves `default` in the prompt and keeps the override                                                           | Not a temperature defect: upstream's level directives parse the same way (`/think default write a haiku` keeps "default write a haiku" and sets nothing; both measured). Changing only `/temperature` would make the two disagree                                                                                                                                                                                                                                                                  | -             |
+| Grounding keeps an authorized alias followed by a space and more of a file name                                                                | Real, deferred. Measured: `MEDIA: <root>/inbound/ok.png other.png` parses as the one reference `.../ok.png other.png`, a different file, and grounding with `ok.png` authorized keeps it whole; the control `MEDIA: <root>/inbound/other.png` is redacted. A space is not one of the joining characters the module checks (tab, CR, LF), and adding it there would refuse every authorized reference followed by prose. Whether a replayed reference of this shape reaches delivery was not tested | -             |
+| The Telegram synthetic-sender test cannot pass                                                                                                 | Not real: it passes (8 of 8), because the fixture's sender id (-100555) is not its chat id (-100123). Its comment speaks of a synthetic sender, which #151924's rule now excludes; the fixture is the case the rule keeps (a bot `from` that is not the chat). Left as is                                                                                                                                                                                                                          | -             |
+
+**Not fixed:** the dead-export entry `resolveSubagentDeliveryStatus`. It is still the list projection's helper, and
+three tests import it; un-exporting it means rewriting those tests against `buildSubagentList`. The scan already fails
+on 19 fork names (12.11's note), so this does not change the lane's result.
+
+**Not done:**
+
+- The full suite has not run on this branch. Qualification so far is the first pass above.
+- No live proof on a bot. Nothing exercised the version-3 carrier in a real group turn, a health call after a reload,
+  a long exec completion chain, or the new PR carries against a real channel.
+- Neither bot's config was read here. The lead's whole-tree walk of both live `openclaw.json` files (2026-12-15) found
+  no `confineChatTypes` anywhere. Whether either bot has a legacy CLI model ref in `channels.modelByChannel`,
+  `hooks.mappings[].model` or `hooks.gmail.model` (#214962) was not checked.
+- The 234 upstream-main commits classified by subject and the 31 flagged comment sweeps were not read by diff. 28 of
+  the 64 far both-sides files were not read hunk by hunk.
+- The rollback reading of the new usage index is from source, not a rollback run.
+- The PostgreSQL tests skip without a PostgreSQL connection.
+- The review's deferred findings (above) are not fixed: the materialized span's parent, the correction send guard,
+  the version-3 offset, `models auth clean`'s store-only credentials, and grounding across a space.
+- No push, no deploy, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy:**
+
+- **Restart-only; no Doctor and no database step.** Both schema versions are unchanged (agent 47, state 42), no
+  config key is removed or reshaped, every new key is optional, and no Doctor or migration file was added or removed.
+  Doctor's changed transforms (#214962's CLI runtime pins for channel and hook overrides, #215350's General-topic
+  repair) run only when Doctor runs, so a restart applies neither. The first usage write after the restart builds
+  `session_nodes_usage_creator`. The kit's marker list needs the two changes under "Fork markers". A rollback to the
+  12.11 carry opens the same stores: the schema is unchanged, and 12.11's contract tolerates the new non-unique index
+  (read in source, not run).
+- **12.12 behavior the bots will see**, from the commits: a bare stop word no longer stops a run (only `/stop`); Telegram
+  cloud downloads cap at 20 MB with a named reason; a busy group no longer pauses the bot's other chats; queued
+  plain-text messages survive the upgrade; the first usage write after the restart builds the
+  `session_nodes_usage_creator` index; and `health` answers passively (below).
+- **From the carry's new commits**, each its own commit and droppable alone:
+  - #223423 (`39396ad8397`): a long task keeps waking the conversation after every background command, with no
+    20-turn pause and no "Paused automatic follow-ups" notice. A model told to loop keeps looping until Stop.
+  - #218675, #214205, #206998, #217146: first-time carries (above).
+- **Open decisions** (the defaults are what the branch has):
+  1. Health RPC. (a) Keep 12.12's passive answer plus current config facts, as merged (default: cheap, and what hello
+     already does). (b) Restore the fork's blocking refresh when the sample is retired, as its own commit; this brings
+     back the up-to-5 s stall #217296 removed.
+  2. #190572's `confineChatTypes`: a per-agent `tools.message.crossContext.confineChatTypes` now adds to the global
+     list instead of replacing it, so `[]` no longer lifts a global confinement for that agent. (a) Keep the update
+     (default; the PR's confinement fixes since 12-06 come with it). (b) Go back to `434d5faa6c2f`. Measured
+     2026-12-15 by the lead: neither bot sets `confineChatTypes` anywhere, so the change has no effect on either bot
+     today.
+  3. #217146's `ackReactionScope` keys wait on an upstream decision, so a config that sets them may need a change if
+     upstream lands its own shape. (a) Keep the carry (default; droppable alone). (b) Drop it.
+  4. #206998's `compat.emitsReasoningInContent` acts only for a model that sets it. (a) Keep (default). (b) Drop.
+- **Hazards for a later pick or release:** `eb6ad999c1a1` (#215320) would turn the fork's owner-only memories into
+  ordinary Knowledge on import; `cc56c689a153` (#218329) moves the agent schema to 48. Both are on upstream main, not
+  in 12.12, and neither is carried.
+- The 12.11 notes' open decisions still apply (the duplicate-send guard, the `channel-user:v1:` replay, the two
+  diagnostics gaps, the replay guard's progress-message commit), as do the three 12.6 decisions. Upstream main's
+  `ec3bbf101cbe` (#219464) bears on the unconfirmed-reply notice if it is ever picked.
