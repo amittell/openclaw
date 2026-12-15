@@ -232,6 +232,8 @@ type DispatchCase = {
     | "identity"
     | "source-closed";
   targetField?: "agentId" | "sessionId" | "sessionKey" | "storePath" | "threadId";
+  /** The harness reports a message send that failed after it started, then another failure. */
+  sendFailedBeforeLaterToolError?: boolean;
 };
 
 export const dispatchCases: DispatchCase[] = [
@@ -320,4 +322,5 @@ export const dispatchCases: DispatchCase[] = [
     realManagedWorkspace: true,
     hostMedia,
   })),
+  { agentId: "main", sendFailedBeforeLaterToolError: true },
 ];

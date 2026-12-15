@@ -91,7 +91,7 @@ async function writeRetrySettings(directory: string, maxRetries: number, maxRetr
 }
 
 it.each(dispatchCases)(
-  "dispatches the generic harness for $agentId/global with policy $sandboxSessionKey, $skillCatalog skills, remote skills $remoteSkills, one-shot $oneShotCliRun, real managed workspace $realManagedWorkspace, explicit cwd $explicitCwd, host media $hostMedia, retired placement $retirePlacement, baseline $diffBaseline, cancelled trajectory $cancelTrajectory, prepared auth $preparedAuth, access $cyberAccessProgram, transcript target $transcriptTargetInvalidation/$targetField",
+  "dispatches the generic harness for $agentId/global with policy $sandboxSessionKey, $skillCatalog skills, remote skills $remoteSkills, one-shot $oneShotCliRun, real managed workspace $realManagedWorkspace, explicit cwd $explicitCwd, host media $hostMedia, retired placement $retirePlacement, baseline $diffBaseline, cancelled trajectory $cancelTrajectory, prepared auth $preparedAuth, access $cyberAccessProgram, transcript target $transcriptTargetInvalidation/$targetField, send failed before a later tool error $sendFailedBeforeLaterToolError",
   async ({
     cyberAccessProgram,
     agentId = "work",
@@ -114,6 +114,7 @@ it.each(dispatchCases)(
     preparedAuth,
     transcriptTargetInvalidation,
     targetField,
+    sendFailedBeforeLaterToolError,
   }) => {
     const gitCoauthorPrompt =
       "Git co-authors: add these exact trailers to every commit you make from this session.\n" +
@@ -364,8 +365,25 @@ it.each(dispatchCases)(
             retainedRetryPreparer?.({ cwd: path.join(cwd, "different") });
           }
         }
+        // The channel may have accepted the send; the exec failure then replaces it as the
+        // attempt's last tool error, so only the send's own failure can record it.
+        const lastToolError = sendFailedBeforeLaterToolError
+          ? ["message", "exec"]
+              .map((toolName) =>
+                params.observeToolTerminal?.({
+                  toolName,
+                  arguments: toolName === "message" ? { action: "send" } : { command: "false" },
+                  outcome: "failure",
+                  executionStarted: true,
+                  failure: { error: `${toolName} failed` },
+                }),
+              )
+              .at(-1)?.lastToolError
+          : undefined;
+        expect(lastToolError?.toolName).toBe(sendFailedBeforeLaterToolError ? "exec" : undefined);
         return makeEmbeddedRunnerAttempt({
           sessionIdUsed: params.sessionId,
+          lastToolError,
           assistantTexts: [`${params.agentId} answered`],
           replayMetadata: { hadPotentialSideEffects: false, replaySafe: true },
           providerRetryMaxRetries: legacyRetryCount,
@@ -861,6 +879,9 @@ it.each(dispatchCases)(
           retryPreparation === "omit" ? legacyRetryCount : (retryCount ?? legacyRetryCount),
         );
         expect(result.rawAttempt.providerRetryMaxDelayMs).toBe(legacyRetryDelayMs);
+        expect(result.rawAttempt.messageSendMayHaveLanded).toBe(
+          sendFailedBeforeLaterToolError ? true : undefined,
+        );
         expect(() => retainedRetryPreparer?.({ cwd: workspaceDir })).toThrow();
         if (explicitCwd) {
           expect(dispatched).toMatchObject({

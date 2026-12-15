@@ -12,7 +12,7 @@ import {
   MAX_SILENT_STOP_NUDGES,
   type EmbeddedRunTerminalRetryState,
 } from "./terminal-retry-state.js";
-import type { EmbeddedRunAttemptResult } from "./types.js";
+import type { EmbeddedRunAttemptParams, EmbeddedRunAttemptResult } from "./types.js";
 
 // Fork carry: the silent-stop nudge. Under message_tool_only the model can end the turn with
 // assistant text it never sent through the message tool; the payload builder suppresses that
@@ -32,6 +32,30 @@ export function isPossiblyDeliveredMessageSend(
     lastToolError.mutatingAction === true &&
     lastToolError.errorCode !== PLATFORM_MESSAGE_NOT_DISPATCHED_ERROR_CODE
   );
+}
+
+type ToolTerminalObserver = NonNullable<EmbeddedRunAttemptParams["observeToolTerminal"]>;
+
+/**
+ * Records a possibly delivered send as the message tool fails. The terminal observer keeps
+ * only the latest tool error, so a later failure in the same attempt replaces the send's,
+ * and the attempt's final `lastToolError` no longer shows it.
+ */
+export function createMessageSendLandingRecorder(observe: ToolTerminalObserver) {
+  let mayHaveLanded = false;
+  const observeAndRecord: ToolTerminalObserver = (observation) => {
+    const outcome = observe(observation);
+    mayHaveLanded ||= isPossiblyDeliveredMessageSend(outcome.lastToolError);
+    return outcome;
+  };
+  return {
+    observe: observeAndRecord,
+    applyTo(attempt: Pick<EmbeddedRunAttemptResult, "messageSendMayHaveLanded">): void {
+      if (mayHaveLanded) {
+        attempt.messageSendMayHaveLanded = true;
+      }
+    },
+  };
 }
 
 /** Starts the delivery retry when this attempt owes one; true means the run retries. */

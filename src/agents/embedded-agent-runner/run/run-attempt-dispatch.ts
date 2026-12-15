@@ -44,6 +44,7 @@ import type { EmbeddedRunAttemptInternalParams } from "./internal-params.js";
 import { prepareEmbeddedAttemptPromptExecution } from "./prompt-image-preparation.js";
 import { resolveSessionTemperatureParams } from "./run-attempt-dispatch.session-temperature.js";
 import { projectEmbeddedMessageContext } from "./shared-run-context.js";
+import { createMessageSendLandingRecorder } from "./silent-stop-nudge.js";
 import { MAX_BEFORE_AGENT_FINALIZE_REVISIONS } from "./terminal-retry-state.js";
 import type {
   EmbeddedRunAttemptParams,
@@ -392,6 +393,11 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
         }
       : undefined;
   const memoryScribe = terminalRetryState.completionCheck?.memoryScribe;
+  // Fork carry: a send that may have landed is recorded when it fails, before a later tool
+  // error in this attempt can replace it.
+  const messageSendLanding = createMessageSendLandingRecorder(
+    createToolTerminalObserver(params.runId),
+  );
   const attemptBase = {
     modelCallSequence: (runInput.modelCallSequence ??= { value: 0 }),
     bindWatchdogAttempt: attemptControls.bindWatchdogAttempt,
@@ -540,7 +546,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
         }
       : {}),
     runtimePlan,
-    observeToolTerminal: createToolTerminalObserver(params.runId),
+    observeToolTerminal: messageSendLanding.observe,
     model: applyAuthHeaderOverride(
       applyLocalNoAuthHeaderOverride(
         effectiveModel,
@@ -755,6 +761,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     rawAttempt.sandboxRuntime = pluginWorkspace.sandboxRuntime;
   }
   continuationRetryCount.applyTo(rawAttempt);
+  messageSendLanding.applyTo(rawAttempt);
   return {
     dispatchedAttempt: { rawAttempt, preparedAttempt: attemptParams },
     runtimePlan,
