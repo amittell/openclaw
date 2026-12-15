@@ -18,7 +18,8 @@ import { classifyProviderPluginError } from "./provider-patterns.js";
  *
  * Anthropic returns HTTP 429 for this case, but it is semantically a context overflow
  * (the session is too large for the standard usage tier), not a transient rate limit.
- * It should be routed to the compact+retry path instead of the model fallback chain.
+ * It goes to the compact+retry path first rather than straight down the model fallback
+ * chain as a rate limit would; once recovery is exhausted, context-overflow fallback applies.
  * Kept internal to the failover module (carried from openclaw PR #111913).
  */
 function isAnthropicLongContextUsageError(errorMessage: string): boolean {
