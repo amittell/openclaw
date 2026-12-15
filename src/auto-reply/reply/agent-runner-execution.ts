@@ -391,8 +391,8 @@ async function executeAgentTurnInternalLoop(
       params.getActiveSessionEntry()?.systemPromptReport,
     ),
   };
-  // Fork: probe-clear evidence comes from the last settled cycle. The reconcile runs
-  // inside the first cycle, before its attempts exist, so it sees none there (as on 10.3).
+  // Fork: probe-clear evidence is the attempts of the cycle being settled. Its settlement
+  // runs the reconcile, so they are recorded before it.
   const probeClearEvidence = createAutoFallbackPrimaryProbeClearEvidence(effectiveRun);
   const clearRecoveredAutoFallbackPrimaryProbe = async (paramsForClear: {
     provider: string;
@@ -456,8 +456,8 @@ async function executeAgentTurnInternalLoop(
         sessionKey: cycleParams.turn.sessionKey,
         outcome: "completed",
       });
+      probeClearEvidence.recordCycleAttempts(fallbackResult.attempts);
       cycle = await settleAgentFallbackCycle({ cycle: cycleParams, fallbackResult });
-      probeClearEvidence.recordSettledCycle(cycle);
     } catch (err) {
       if (err instanceof LiveSessionModelSwitchError) {
         liveModelSwitchRetries += 1;

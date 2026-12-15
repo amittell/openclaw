@@ -662,4 +662,23 @@ describe("executeAgentTurn: primary probe routing", () => {
     expect(activeSessionStore[sessionKey]?.providerOverride).toBeUndefined();
     expect(activeSessionStore[sessionKey]?.modelOverrideSource).toBeUndefined();
   });
+
+  // The settling cycle's own attempts decide: a probe that failed for a durable reason keeps the
+  // override pinned to the fallback, so the next turn does not retry a known-bad primary.
+  it("keeps a persisted primary probe pin when the probe failed for a durable reason", async () => {
+    const { activeSessionStore, followupRun, sessionKey } = primaryProbePinScenario("billing");
+
+    await executeAgentTurn({
+      ...createMinimalRunAgentTurnParams({ followupRun }),
+      sessionKey,
+      activeSessionStore,
+      getActiveSessionEntry: () => activeSessionStore[sessionKey],
+    });
+
+    expect(activeSessionStore[sessionKey]).toMatchObject({
+      providerOverride: "google",
+      modelOverride: "gemini-3-pro",
+      modelOverrideSource: "auto",
+    });
+  });
 });

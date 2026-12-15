@@ -1,7 +1,7 @@
 /** Durable-evidence rule for clearing a recovered auto-fallback primary probe. */
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import type { FallbackAttempt } from "../../agents/model-fallback.types.js";
 import type { RuntimeFallbackAttempt } from "./agent-runner-execution.types.js";
-import type { AgentFallbackCycleResult } from "./agent-runner-fallback-cycle.types.js";
 import type { FollowupRun } from "./queue.js";
 
 type ModelSelection = { provider: string; model: string };
@@ -35,12 +35,6 @@ function hasDurableAutoFallbackPrimaryProbeFailureEvidence(params: {
  * Addressing the clear at the probe's own selection is what carries it past the
  * same-selection guard in `clearRecoveredAutoFallbackPrimaryProbeSelection`, so
  * a transient blip cannot pin the session override to the fallback model.
- *
- * NOTE: the caller's `attempts` are assigned from the fallback cycle's result,
- * so they are still empty on the first pass through the run loop -- the pass
- * that reconciles a settled candidate. The durable-evidence test therefore only
- * narrows this on later (post-compaction) iterations; on the first pass a
- * settled non-probe candidate always clears the pin.
  */
 function resolveAutoFallbackPrimaryProbeClearSelection(params: {
   activeProbe: ModelSelection | undefined;
@@ -65,22 +59,29 @@ function resolveAutoFallbackPrimaryProbeClearSelection(params: {
 }
 
 /**
- * Holds one turn's probe-clear evidence: the attempts of the last settled
- * fallback cycle, read against the run's active probe when a clear is resolved.
+ * Holds one turn's probe-clear evidence: the attempts of the fallback cycle
+ * being settled, read against the run's active probe when a clear is resolved.
  */
 export function createAutoFallbackPrimaryProbeClearEvidence(
   run: Pick<FollowupRun["run"], "autoFallbackPrimaryProbe">,
 ) {
-  let settledAttempts: readonly RuntimeFallbackAttempt[] = [];
+  let cycleAttempts: readonly RuntimeFallbackAttempt[] = [];
   return {
-    recordSettledCycle: (cycle: AgentFallbackCycleResult): void => {
-      settledAttempts = cycle.kind === "completed" ? cycle.fallbackAttempts : [];
+    // Settlement runs the reconcile, so record each cycle's attempts before settling it. Same
+    // projection as the settled cycle's fallbackAttempts: an unclassified failure is "unknown".
+    recordCycleAttempts: (attempts: readonly FallbackAttempt[]): void => {
+      cycleAttempts = attempts.map(({ provider, model, error, reason }) => ({
+        provider,
+        model,
+        error,
+        reason: reason ?? "unknown",
+      }));
     },
     resolveClearSelection: (settled: ModelSelection): ModelSelection =>
       resolveAutoFallbackPrimaryProbeClearSelection({
         activeProbe: run.autoFallbackPrimaryProbe,
         settled,
-        attempts: settledAttempts,
+        attempts: cycleAttempts,
       }),
   };
 }
