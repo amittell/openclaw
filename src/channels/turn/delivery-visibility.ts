@@ -8,24 +8,43 @@
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { ReplyPayload } from "../../auto-reply/reply-payload.js";
 import { toCoreManagedDeliveryInfo } from "./direct-delivery-custody.js";
-import type { ChannelEventDeliveryAdapter, ChannelTurnDeliveryAdapter } from "./types.js";
+import type {
+  ChannelDeliveryResult,
+  ChannelEventDeliveryAdapter,
+  ChannelTurnDeliveryAdapter,
+} from "./types.js";
 
 export type AnyChannelDeliveryAdapter = ChannelEventDeliveryAdapter | ChannelTurnDeliveryAdapter;
 
 export const CHANNEL_TURN_DISPATCH_FALLBACK_TEXT =
   "I hit a problem handling that message. Please try again, or use /new.";
 
+/** Outbound send policy a direct reply passes before delivery; a suppression means do not send. */
+export type ChannelTurnFallbackSendPolicy = (
+  payload: ReplyPayload,
+) => Promise<{ payload: ReplyPayload; suppression?: ChannelDeliveryResult }>;
+
 /** Sends the visible non-outcome fallback through the adapter's direct deliverer. */
 export async function deliverChannelTurnDispatchFallback(
   delivery: AnyChannelDeliveryAdapter,
   payload: ReplyPayload,
+  sendPolicy?: ChannelTurnFallbackSendPolicy,
 ): Promise<void> {
   // AnyChannelDeliveryAdapter is a union: the provider-owned variant declares
   // `deliver?: never`. Same guard the routed direct branch uses.
   if (!("deliver" in delivery) || !delivery.deliver) {
     throw new Error("channel delivery adapter is missing a direct deliverer");
   }
-  await delivery.deliver(payload, toCoreManagedDeliveryInfo({ kind: "final" }, payload));
+  // A routed reply runs `message_sending` before its direct send; the fallback
+  // honors the same plugin policy so a suppressed conversation stays silent.
+  const decision = sendPolicy ? await sendPolicy(payload) : { payload };
+  if (decision.suppression) {
+    return;
+  }
+  await delivery.deliver(
+    decision.payload,
+    toCoreManagedDeliveryInfo({ kind: "final" }, decision.payload),
+  );
 }
 
 // A failure whose own error carries the durable partial-send / visible-send

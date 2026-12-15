@@ -11,6 +11,7 @@ import { recordAgentRunTerminalOutcome } from "./agent-run-terminal-outcome.js";
 import {
   type AnyChannelDeliveryAdapter,
   CHANNEL_TURN_DISPATCH_FALLBACK_TEXT,
+  type ChannelTurnFallbackSendPolicy,
   deliverChannelTurnDispatchFallback,
   failureAlreadyDeliveredVisible,
 } from "./delivery-visibility.js";
@@ -78,14 +79,17 @@ export async function deliverDispatchFailureFallbackIfNeeded(
   turn: Pick<AssembledChannelTurn, "admission" | "ctxPayload">,
   delivery: AnyChannelDeliveryAdapter,
   outcome: Parameters<typeof shouldDeliverDispatchFailureFallback>[1],
+  sendPolicy?: ChannelTurnFallbackSendPolicy,
 ): Promise<void> {
   if (!shouldDeliverDispatchFailureFallback(turn, outcome)) {
     return;
   }
   try {
-    await deliverChannelTurnDispatchFallback(delivery, {
-      text: CHANNEL_TURN_DISPATCH_FALLBACK_TEXT,
-    });
+    await deliverChannelTurnDispatchFallback(
+      delivery,
+      { text: CHANNEL_TURN_DISPATCH_FALLBACK_TEXT },
+      sendPolicy,
+    );
   } catch {
     // Preserve the original dispatch error.
   }

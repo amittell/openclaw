@@ -693,11 +693,19 @@ async function dispatchChannelTurnWithDeliveryOwner(
         }
         // Visible non-outcome (Bug 2): a failed user-visible turn with nothing
         // visible settled still ends in a visible outcome before rethrowing.
-        await deliverDispatchFailureFallbackIfNeeded(params, delivery, {
-          dispatchError,
-          dispatchResult,
-          settlementError,
-        });
+        await deliverDispatchFailureFallbackIfNeeded(
+          params,
+          delivery,
+          { dispatchError, dispatchResult, settlementError },
+          ownership === "routed-delivery"
+            ? (payload) =>
+                applyRoutedDirectMessageSending({
+                  // SAFETY: reached only when ownership === "routed-delivery", which is the routed turn shape.
+                  turn: params as RoutedAssembledChannelTurn,
+                  payload,
+                })
+            : undefined,
+        );
         if (dispatchError !== undefined) {
           throw toSurfacedDispatchError(dispatchError);
         }

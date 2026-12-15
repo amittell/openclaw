@@ -193,6 +193,41 @@ describe("channel turn silent-error boundary (PR1 DM no-reply fix)", () => {
     expect(readAgentRunTerminalOutcome(dispatchError as object)).toBe("failed");
   });
 
+  it("honors a message_sending cancel on the B' fallback as on a routed reply", async () => {
+    const runMessageSending = vi.fn(async (_event: { content?: string }) => ({ cancel: true }));
+    getGlobalHookRunner.mockReturnValue({
+      hasHooks: (name: string) => name === "message_sending",
+      runMessageSending,
+    });
+    const deliver = vi.fn(async () => ({
+      messageIds: ["sent-1"],
+      visibleReplySent: true as const,
+    }));
+    const turn = {
+      cfg,
+      channel: "telegram",
+      route: { agentId: "main", sessionKey: "agent:main:telegram:peer" },
+      ctxPayload: createCtx({ Surface: "telegram" }),
+      delivery: { deliver },
+    };
+    // Control: the plugin's cancel suppresses an ordinary routed reply.
+    dispatchReplyWithRoutedChannelDispatcherCore.mockImplementation(
+      createSilentErrorExhaustedDispatch(),
+    );
+    await dispatchRoutedChannelTurn(turn);
+    expect(runMessageSending).toHaveBeenCalledTimes(1);
+    expect(deliver).not.toHaveBeenCalled();
+
+    dispatchReplyWithRoutedChannelDispatcherCore.mockImplementation(createThrowingDispatch());
+    await expect(dispatchRoutedChannelTurn(turn)).rejects.toThrow("run retry limit exhausted");
+    // The fallback asks the same hook and posts nothing into the suppressed conversation.
+    expect(runMessageSending).toHaveBeenCalledTimes(2);
+    expect(runMessageSending.mock.calls[1]?.[0]).toMatchObject({
+      content: expect.stringContaining("I hit a problem handling that message"),
+    });
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
   it("skips the B' fallback and preserves the original error for observeOnly turns", async () => {
     // Carried from the fork's run-channel-turn.delivery.test.ts, which cannot
     // hold it: that file is 997 effective lines against a 1000 budget.
