@@ -779,75 +779,37 @@ describe("modelsAuthCleanCommand", () => {
     expect(runtime.logs.join("\n")).toMatch(/warning/i);
   });
 
-  // ---- Fix: store.order empty-array pruning ----
+  // ---- Fix: the plan is rechecked against the lock-time auth order ----
 
-  it("updater: removes stale id from store.order[provider] and deletes the key when empty", async () => {
-    // When a profile is stale (not in configuredProfiles at probe time), but happens
-    // to appear in store.order at lock time (e.g. added concurrently), the updater
-    // must remove it from the order array. When that removal leaves the array empty,
-    // the provider key must be deleted (not left as []).
-    //
-    // Scenario: probe store has no order → stale is in toRemove.
-    // Lock-time store has order: { anthropic: ["anthropic:stale"] }.
-    // After updater runs: anthropic key deleted, order object deleted.
-    const probeStore = makeStore(["anthropic:me.com", "anthropic:stale"]);
-    // No store.order at probe → stale not added to configuredProfiles → in toRemove
+  it("updater: keeps a profile another writer added to the auth order after planning", async () => {
+    // The plan is made before the lock. A profile that was stale at probe time but is in
+    // store.order at lock time (e.g. `models auth order set` ran meanwhile) is configured now:
+    // it and its order references stay, while a profile still unreferenced is removed.
+    const probeStore = makeStore(["anthropic:me.com", "anthropic:stale", "anthropic:ghost"]);
 
     mocks.loadModelsConfig.mockResolvedValue(makeCfg(["anthropic:me.com"]));
     mocks.ensureAuthProfileStore.mockReturnValue(probeStore);
 
-    let capturedStore: AuthProfileStore | undefined;
+    const order = { anthropic: ["anthropic:stale"], openai: ["anthropic:stale"] };
+    const lockStore: AuthProfileStore = {
+      version: 1,
+      profiles: structuredClone(probeStore.profiles),
+      order: structuredClone(order),
+      lastGood: { anthropic: "anthropic:stale" },
+    };
     mocks.updateAuthProfileStoreWithLock.mockImplementationOnce(
-      async (params: { updater: (s: AuthProfileStore) => boolean }) => {
-        // Simulate lock-time store with order added concurrently
-        const lockStore: AuthProfileStore = {
-          version: 1,
-          profiles: structuredClone(probeStore.profiles),
-          order: { anthropic: ["anthropic:stale"] },
-        };
-        params.updater(lockStore);
-        capturedStore = lockStore;
-        return lockStore;
-      },
+      async (params: { updater: (s: AuthProfileStore) => boolean }) =>
+        params.updater(lockStore) ? lockStore : null,
     );
 
-    await modelsAuthCleanCommand({}, makeRuntime());
+    const runtime = makeRuntime();
+    await modelsAuthCleanCommand({}, runtime);
 
-    expect(capturedStore?.profiles).not.toHaveProperty("anthropic:stale");
-    // anthropic key deleted (filtered to []) → order object deleted (no remaining keys)
-    expect(capturedStore).not.toHaveProperty("order");
-  });
-
-  it("updater: deletes store.order entirely when all provider entries are emptied", async () => {
-    // When every provider key in store.order is emptied after pruning stale ids,
-    // the order object itself must be deleted (not left as an empty {}).
-    // Scenario: two providers' order arrays each contain only stale.
-    const probeStore = makeStore(["anthropic:me.com", "anthropic:stale"]);
-
-    mocks.loadModelsConfig.mockResolvedValue(makeCfg(["anthropic:me.com"]));
-    mocks.ensureAuthProfileStore.mockReturnValue(probeStore);
-
-    let capturedStore: AuthProfileStore | undefined;
-    mocks.updateAuthProfileStoreWithLock.mockImplementationOnce(
-      async (params: { updater: (s: AuthProfileStore) => boolean }) => {
-        const lockStore: AuthProfileStore = {
-          version: 1,
-          profiles: structuredClone(probeStore.profiles),
-          order: {
-            anthropic: ["anthropic:stale"],
-            openai: ["anthropic:stale"], // both entries contain only the stale id
-          },
-        };
-        params.updater(lockStore);
-        capturedStore = lockStore;
-        return lockStore;
-      },
-    );
-
-    await modelsAuthCleanCommand({}, makeRuntime());
-
-    // Both provider keys emptied → order object itself must be deleted
-    expect(capturedStore).not.toHaveProperty("order");
+    expect(lockStore.profiles).toHaveProperty("anthropic:stale");
+    expect(lockStore.profiles).not.toHaveProperty("anthropic:ghost");
+    expect(lockStore.order).toEqual(order);
+    expect(lockStore.lastGood).toEqual({ anthropic: "anthropic:stale" });
+    expect(runtime.logs.join("\n")).toContain("Removed 1 stale profile(s)");
   });
 
   it("strips a bare trailing ESC byte (\\x1b with nothing after it) from profile IDs", async () => {

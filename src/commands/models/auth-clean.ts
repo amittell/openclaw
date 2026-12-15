@@ -59,6 +59,21 @@ function collectMediaProfileIds(cfg: Awaited<ReturnType<typeof loadModelsConfig>
   return ids;
 }
 
+/** Profile ids referenced in a store's per-agent auth order ('models auth order set'). */
+function collectStoreOrderProfileIds(store: AuthProfileStore): Set<string> {
+  const ids = new Set<string>();
+  for (const orderIds of Object.values(store.order ?? {})) {
+    if (Array.isArray(orderIds)) {
+      for (const id of orderIds) {
+        if (typeof id === "string" && id.trim()) {
+          ids.add(id.trim());
+        }
+      }
+    }
+  }
+  return ids;
+}
+
 /**
  * Remove stale profiles from the agent's auth profile store that are no longer
  * present in openclaw.json auth.profiles, auth.order, or tools.media model entries.
@@ -137,17 +152,8 @@ export async function modelsAuthCleanCommand(
   // cfg.auth.profiles, so they would be incorrectly treated as stale without
   // this step. Note: these IDs are added to configuredProfiles (keep/prune), NOT
   // to configDerivedProfileIds (guard threshold). (#2921223519)
-  const storeOrder = store.order;
-  if (storeOrder) {
-    for (const ids of Object.values(storeOrder)) {
-      if (Array.isArray(ids)) {
-        for (const id of ids) {
-          if (typeof id === "string" && id.trim()) {
-            configuredProfiles.add(id.trim());
-          }
-        }
-      }
-    }
+  for (const id of collectStoreOrderProfileIds(store)) {
+    configuredProfiles.add(id);
   }
 
   const storeProfileIds = Object.keys(store.profiles);
@@ -267,9 +273,13 @@ export async function modelsAuthCleanCommand(
     agentLocalOnly: !isMainAgentDir,
     updater: (freshStore: AuthProfileStore) => {
       let mutated = false;
+      // The plan was made before the lock. A profile another writer has since added to this
+      // agent's auth order is configured now, so it and its references stay.
+      const orderedNow = collectStoreOrderProfileIds(freshStore);
+      const removable = toRemove.filter((id) => !orderedNow.has(id));
 
       // Remove stale profiles
-      for (const id of toRemove) {
+      for (const id of removable) {
         if (id in freshStore.profiles) {
           delete freshStore.profiles[id];
           actualRemoved++;
@@ -285,7 +295,7 @@ export async function modelsAuthCleanCommand(
         for (const provider of Object.keys(order)) {
           const existing = order[provider];
           if (Array.isArray(existing)) {
-            const filtered = existing.filter((id) => !toRemove.includes(id));
+            const filtered = existing.filter((id) => !removable.includes(id));
             if (filtered.length !== existing.length) {
               mutated = true;
               if (filtered.length > 0) {
@@ -303,7 +313,7 @@ export async function modelsAuthCleanCommand(
 
       // Prune removed ids from usageStats
       if (freshStore.usageStats) {
-        for (const id of toRemove) {
+        for (const id of removable) {
           if (id in freshStore.usageStats) {
             delete freshStore.usageStats[id];
             mutated = true;
@@ -314,7 +324,7 @@ export async function modelsAuthCleanCommand(
       // Prune removed ids from lastGood (provider -> profileId map)
       if (freshStore.lastGood) {
         for (const [provider, profileId] of Object.entries(freshStore.lastGood)) {
-          if (toRemove.includes(profileId)) {
+          if (removable.includes(profileId)) {
             delete freshStore.lastGood[provider];
             mutated = true;
           }
