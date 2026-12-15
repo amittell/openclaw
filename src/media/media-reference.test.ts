@@ -80,6 +80,16 @@ it.each([
   expect(() => parseInboundMediaUri(source)).toThrow(/Unsupported media URI location/);
 });
 
+it.each(["inbound:9", "outbound"])("names userinfo before %s without its value", (host) => {
+  const source = ["media://user", `private-secret@${host}/x.png`].join(":");
+  expect(() => parseInboundMediaUri(source)).toThrow(
+    expect.objectContaining({
+      code: "path-not-allowed",
+      message: `Unsupported media URI location: (userinfo)@${host}`,
+    }),
+  );
+});
+
 it("keeps accepting the canonical inbound authority and still rejects a cased one", () => {
   expect(parseInboundMediaUri("media://inbound/x.png")).not.toBeNull();
   // `media:` is a non-special scheme, so URL preserves the host case and an uppercase

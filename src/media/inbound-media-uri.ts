@@ -45,9 +45,12 @@ export function parseInboundMediaUri(source: string) {
   // network location, so userinfo and ports are never valid.
   const rawAuthority = normalizedSource.slice("media://".length).split(/[/?#]/u, 1)[0] ?? "";
   if (parsed.hostname !== "inbound" || rawAuthority !== "inbound") {
+    // The error is returned and logged, so it names the userinfo without its value, which
+    // can be a password.
+    const location = rawAuthority.replace(/^.*@/su, "(userinfo)@");
     throw new MediaReferenceError(
       "path-not-allowed",
-      `Unsupported media URI location: ${rawAuthority || "(missing)"}`,
+      `Unsupported media URI location: ${location || "(missing)"}`,
     );
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
