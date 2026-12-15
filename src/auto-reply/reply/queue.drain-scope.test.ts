@@ -61,7 +61,8 @@ it.each([false, true])("hands off bounded rows (editable=%s)", async (editable) 
         originatingChannel: "whatsapp",
         originatingTo: "group",
         originatingChatType: "group",
-        currentInboundContext: { text },
+        // A version-3 carrier holds the same history blocks as text.
+        currentInboundContext: { text, carrierText: text },
       },
       {
         agentId: "main",
@@ -108,6 +109,9 @@ it.each([false, true])("hands off bounded rows (editable=%s)", async (editable) 
       editable
         ? /messages omitted[\s\S]*Room: changed A[\s\S]*Room: changed B/
         : /messages omitted[\s\S]*Room: quiet[\s\S]*Room: newest/,
+    );
+    expect(context.carrierText).toMatch(
+      editable ? /Room: changed A[\s\S]*Room: changed B/ : /Room: quiet[\s\S]*Room: newest/,
     );
     expect(context.text).toContain("preceding turn already delivered");
     expect(context.text).toContain("quote-Bob");

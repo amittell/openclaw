@@ -36,6 +36,41 @@ describe("bot-sender reply guidance", () => {
     },
   );
 
+  it("gives the assessed Telegram context its own version-3 carrier", async () => {
+    const body = "Can you help diagnose the failing build?";
+    const prepared = await prepareReplyRunContext(
+      baseParams({
+        cfg: { agents: { defaults: { silentReply: { group: "allow" } } } },
+        opts: { sourceReplyDeliveryMode: "message_tool_only" },
+        ...createPreparedReplyTurn(body, {
+          Provider: "telegram",
+          Surface: "telegram",
+          ChatType: "group",
+          InboundEventKind: "user_request",
+          SenderIsBot: true,
+          WasMentioned: false,
+          MessageSid: "42",
+          ReplyToBody: "earlier note",
+        }),
+      }),
+    );
+    expect(prepared.kind).toBe("ready");
+    if (prepared.kind !== "ready") {
+      throw new Error("bot turn was discarded");
+    }
+    const context = prepared.buildPromptBodies({}).currentInboundContext;
+    // The carrier states the body after the bare "#42:" header, which only a joiner completes.
+    expect(context?.carrierText).toContain(`#42: ${body}`);
+    expect(context?.carrierText).not.toContain(MESSAGE_TOOL_ONLY_DELIVERY_HINT);
+    // Upstream swaps the assessed rendering in once the turn may reply; it must carry
+    // the hint into the carrier too, or version-3 sessions keep the silent directive.
+    const assessed = context?.participationAssessed;
+    expect(assessed?.text).toContain(MESSAGE_TOOL_ONLY_DELIVERY_HINT);
+    expect(assessed?.carrierText).toContain(`#42: ${body}`);
+    expect(assessed?.carrierText).toContain(MESSAGE_TOOL_ONLY_DELIVERY_HINT);
+    expect(assessed?.carrierText).not.toContain("Default: stay silent.");
+  });
+
   it.each([
     ["explicit bot request", true, true, "allow"],
     ["required bot request", true, false, "disallow"],

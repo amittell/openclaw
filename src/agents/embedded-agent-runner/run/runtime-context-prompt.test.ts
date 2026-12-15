@@ -94,6 +94,11 @@ describe("runtime context prompt submission", () => {
         text: "History\n\n#42:",
         carrierText: "History\n\n#42:",
         resumableText: "#42:",
+        participationAssessed: {
+          text: "History\n\n#42:",
+          fragments: [],
+          carrierText: "Hint\n\nHistory\n\n#42:",
+        },
         promptJoiner,
       };
       const added = appendCurrentInboundContext(context, [
@@ -116,6 +121,10 @@ describe("runtime context prompt submission", () => {
         text: "Use the selected item.",
       });
       expect(added.carrierText).toBe("History\n\n#42:\n\nUse the selected item.");
+      // The assessed rendering replaces the whole context later, so its carrier grows too.
+      expect(added.participationAssessed?.carrierText).toBe(
+        "Hint\n\nHistory\n\n#42:\n\nUse the selected item.",
+      );
       expect(context.text).toBe("History\n\n#42:");
     },
   );

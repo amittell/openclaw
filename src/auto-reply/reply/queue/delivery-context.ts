@@ -325,6 +325,17 @@ function collectCurrentInboundContext(items: FollowupRun[]): FollowupRun["curren
       ? {
           participationAssessed: {
             text: renderField((context) => context.participationAssessed?.text ?? context.text)!,
+            // Each item's carrier, assessed where that item was assessed, as carrierText above.
+            ...(carrierText
+              ? {
+                  carrierText: renderField((context) =>
+                    context.participationAssessed
+                      ? (context.participationAssessed.carrierText ??
+                        context.participationAssessed.text)
+                      : (context.carrierText ?? context.text),
+                  ),
+                }
+              : {}),
             fragments: contexts.flatMap(({ context, index }) => [
               { kind: "runtime-instruction" as const, text: queuedContextLabel(index) },
               ...(context.participationAssessed?.fragments ??

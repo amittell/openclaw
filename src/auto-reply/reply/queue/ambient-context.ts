@@ -204,7 +204,13 @@ export function consumePendingGroupHistory(run: InternalFollowupRun): void {
       const text = refreshBlocks(fragment.text, view);
       return text === fragment.text ? fragment : { ...fragment, text };
     });
-    return { ...context, text: refreshBlocks(context.text), ...(fragments && { fragments }) };
+    return {
+      ...context,
+      text: refreshBlocks(context.text),
+      // Version-3 sessions send the carrier instead of text; it holds the same history blocks.
+      ...(context.carrierText !== undefined && { carrierText: refreshBlocks(context.carrierText) }),
+      ...(fragments && { fragments }),
+    };
   }
   run.currentInboundContext = {
     ...project(current),
@@ -229,6 +235,7 @@ export function attachPendingGroupHistory(run: InternalFollowupRun): void {
   run.currentInboundContext = {
     ...current,
     text: prepend(current.text),
+    ...(current.carrierText !== undefined ? { carrierText: prepend(current.carrierText) } : {}),
     ...(current.resumableText !== undefined
       ? { resumableText: prepend(current.resumableText) }
       : {}),

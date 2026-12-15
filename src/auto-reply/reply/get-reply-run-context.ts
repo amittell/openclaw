@@ -638,6 +638,16 @@ export async function prepareReplyRunContext(params: RunPreparedReplyParams) {
             ? Object.assign({}, fragment, { text: MESSAGE_TOOL_ONLY_DELIVERY_HINT })
             : fragment,
         ),
+        // The assessed rendering replaces the whole context, carrier included.
+        ...(carrierText
+          ? {
+              carrierText: renderInboundContext(
+                MESSAGE_TOOL_ONLY_DELIVERY_HINT,
+                carrierUserContext,
+                false,
+              ),
+            }
+          : {}),
       };
     }
     if (requestGitCredit) {

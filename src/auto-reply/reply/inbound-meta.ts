@@ -137,6 +137,16 @@ export function refreshActiveGoalContext(
               injectedGoals,
               activeGoalContext,
             ),
+            ...(context.participationAssessed.carrierText
+              ? {
+                  carrierText:
+                    refreshActiveGoalContextText(
+                      context.participationAssessed.carrierText,
+                      injectedGoals,
+                      activeGoalContext,
+                    ) || undefined,
+                }
+              : {}),
           },
         }
       : {}),

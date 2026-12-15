@@ -63,6 +63,9 @@ export function appendCurrentInboundContext(
           participationAssessed: {
             text: append(context.participationAssessed.text),
             fragments: [...context.participationAssessed.fragments, ...fragments],
+            ...(context.participationAssessed.carrierText !== undefined
+              ? { carrierText: appendCarrier(context.participationAssessed.carrierText) }
+              : {}),
           },
         }
       : {}),

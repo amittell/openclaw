@@ -153,8 +153,15 @@ export type CurrentInboundPromptContext = {
   text: string;
   /** Producer-owned fragments for model projection; text remains the legacy rendering. */
   fragments?: RuntimeContextFragment[];
-  /** Producer rendering after the group participation decision has been made. */
-  participationAssessed?: { text: string; fragments: RuntimeContextFragment[] };
+  /**
+   * Producer rendering after the group participation decision has been made. It replaces
+   * the whole context, so it carries its own `carrierText` whenever the context has one.
+   */
+  participationAssessed?: {
+    text: string;
+    fragments: RuntimeContextFragment[];
+    carrierText?: string;
+  };
   /**
    * Legacy rendering for a separate runtime-context carrier. `text` may leave a
    * block for `promptJoiner` to complete with the user body; this states it.
