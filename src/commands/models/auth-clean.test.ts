@@ -406,6 +406,21 @@ describe("modelsAuthCleanCommand", () => {
     expect(mocks.updateAuthProfileStoreWithLock).not.toHaveBeenCalled();
   });
 
+  it("refuses to empty an agent store when openclaw.json names only other agents' profiles", async () => {
+    // The config is not empty, so the empty-config guard passes, yet nothing in it covers
+    // the worker's store-only profiles.
+    const store = makeStore(["openai:worker", "anthropic:worker"]);
+    mocks.loadModelsConfig.mockResolvedValue(makeCfg(["anthropic:me.com"]));
+    mocks.resolveKnownAgentId.mockReturnValueOnce("worker");
+    mocks.resolveAgentDir.mockReturnValueOnce("/home/user/.openclaw/agents/worker/agent");
+    mocks.loadAgentLocalAuthProfileStore.mockReturnValue(store);
+
+    await expect(modelsAuthCleanCommand({ agent: "worker" }, makeRuntime())).rejects.toThrow(
+      /refusing to remove every profile/i,
+    );
+    expect(mocks.updateAuthProfileStoreWithLock).not.toHaveBeenCalled();
+  });
+
   it("--dry-run with no configured auth logs warning instead of throwing", async () => {
     const store = makeStore(["anthropic:me.com"]);
 

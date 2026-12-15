@@ -254,6 +254,16 @@ export async function modelsAuthCleanCommand(
     return;
   }
 
+  // The empty-config guard above cannot see a plan that empties this store when
+  // openclaw.json names only other agents' or providers' profiles. A store with nothing
+  // configured is more likely store-only than stale, so it is not wiped.
+  if (toKeep.length === 0) {
+    throw new Error(
+      `Refusing to remove every profile in ${authStorePath}: openclaw.json configures none of them. ` +
+        "Add the ones to keep to openclaw.json auth.profiles, or remove profiles one at a time with `openclaw models auth logout <profileId>`.",
+    );
+  }
+
   // The locked update is the command's only write; it reloads this agent's own rows
   // inside the transaction. Retired auth.json/auth-profiles.json files are imported by
   // `openclaw doctor --fix`, not by a runtime load (docs/concepts/oauth.md), so a
