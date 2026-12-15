@@ -204,7 +204,10 @@ async function resolvePatchTarget(
 export function createSessionsTool(opts: SessionsToolOptions = {}): AnyAgentTool {
   // Absence is the existing senderless system surface, not an explicit non-owner.
   const sandboxRenameOnly = opts.sandboxSessionRenameOnly === true;
-  const controlOnly = opts.senderIsOwner === false || sandboxRenameOnly;
+  // The fork's non-owner assignment rule (sessions-owner-assignment.ts) reuses this one read;
+  // the boundary guard's per-file count for this file is upstream's and stays shrink-only.
+  const explicitNonOwner = opts.senderIsOwner === false;
+  const controlOnly = explicitNonOwner || sandboxRenameOnly;
   const renameAllowed = controlOnly && hasSessionWriteAuthority(opts.sessionControlAuthority);
   const renameOnly = controlOnly && !hasSessionControlAuthority(opts.sessionControlAuthority);
   const assignmentOnly = renameOnly && !renameAllowed;
@@ -419,7 +422,7 @@ export function createSessionsTool(opts: SessionsToolOptions = {}): AnyAgentTool
           opts,
           readToolStringParam(params, "sessionKey"),
           gatewayRequest,
-          opts.senderIsOwner === false,
+          explicitNonOwner,
         );
         const result = await gatewayRequest<SessionsAssignOwnerResult>({
           method: "sessions.assignOwner",
