@@ -4726,7 +4726,6 @@
 ["src/gateway/server/ws-connection/message-handler.post-connect-health.test.ts","../../../config/io.js","356e54841975612bf099a5ab6111da36f767a46ed69c9d86c78af03531b0d518",1]
 ["src/gateway/server/ws-connection/message-handler.post-connect-health.test.ts","../../server-history-prewarm.js","5356dd878a98fc0e9003b6843f3ffee0ea5920a27c1d0852fde42c77a4d2cb72",1]
 ["src/gateway/server/ws-connection/message-handler.post-connect-health.test.ts","../../server-methods.js","6ca282e9f6e50245213da90062943126aa7d6437ea170a0873ee4192ccdaf96a",1]
-["src/gateway/server/ws-connection/message-handler.post-connect-health.test.ts","../health-state.js","5eb924b4b2531ce8e5918bdb99cc035cba61069547f7173d73277a194b9180c6",1]
 ["src/gateway/server/ws-connection/message-handler.suspension-admission.test.ts","../../../config/config.js","a3837f9471845a0e3a40c19a9a77f6164c2ee903df3b485470192203f58b6868",1]
 ["src/gateway/server/ws-connection/message-handler.suspension-admission.test.ts","../../../config/io.js","356e54841975612bf099a5ab6111da36f767a46ed69c9d86c78af03531b0d518",1]
 ["src/gateway/server/ws-connection/message-handler.suspension-admission.test.ts","../../../infra/system-presence.js","458f192a4f7d1e5b3afd77df1d6fc2da64ee659040e6a9534ac0f33c92edcaf8",1]

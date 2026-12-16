@@ -199,6 +199,7 @@ vi.mock("../../server-methods.js", () => ({
   handleGatewayRequest: vi.fn(),
 }));
 
+// mock-isolation: The test drives the health cache, version and snapshot behind its refresh counts.
 vi.mock("../health-state.js", () => ({
   buildGatewaySnapshot: buildGatewaySnapshotMock,
   getHealthCache: getHealthCacheMock,
