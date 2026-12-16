@@ -178,14 +178,21 @@ it("stops a pre-probed account during webhook cleanup without polling", async (c
       return { controller, task };
     };
     try {
-      await writeTelegramUpdateOffset({ accountId: "a", updateId: 40, botToken: accounts.a.token });
+      // The fork scopes offsets to the Bot API root (2276250b531); a cloud-root seed would
+      // rotate away when the accounts start against this loopback root.
+      await writeTelegramUpdateOffset({
+        accountId: "a",
+        updateId: 40,
+        botToken: accounts.a.token,
+        apiRoot,
+      });
       const b = await start("b");
       answer((await wait(accounts.b.poll(0))).response, [directUpdate(90, 9, "before stop")]);
       let sibling = await wait(accounts.b.poll(1));
       expect(sibling.offset).toBe(91);
       const lateWorkers: { threadId: number; offset?: number; exited: boolean }[] = [];
       const readOffset = (id: keyof typeof accounts) =>
-        readTelegramUpdateOffset({ accountId: id, botToken: accounts[id].token });
+        readTelegramUpdateOffset({ accountId: id, botToken: accounts[id].token, apiRoot });
       const workerStartedFor = (id: string) => workers.filter((row) => row.accountId === id);
       let nextPoll = 0;
       for (const cycle of [0, 1]) {
