@@ -7678,7 +7678,9 @@ null), the reply carries `readCurrentRuntimeConfigHealth()`, which is what hello
 refresh at once. `health-state.ts` keeps the fork's config-keyed collection loop with 12.12's parallel
 `prepareChildRuntimeViability()` inside it. The fork's `respondFresh` path, which blocked until a fresh collection
 finished, is gone. **Behavior change:** a health call just after a config reload answers at once from the pending
-sample plus current config facts, instead of waiting. Open decision for Alex, under "For Alex".
+sample plus current config facts, instead of waiting. Open decision for Alex, under "For Alex". Two tests pin
+the merged choice and change with the product code if he picks otherwise: `health.runtime-config.test.ts`
+(`09089743f26`) and `message-handler.post-connect-health.test.ts` (`533b62581ac`, below).
 
 **`subagents` wait.** 12.12's #215501 removed the `subagents` wait action, so `subagents-tool.ts` and its test are
 12.12's, and the fork's wait-path delivery-status test went with the action. What the fork's `consumed_privately`
@@ -7873,9 +7875,57 @@ The other seven are new:
 three tests import it; un-exporting it means rewriting those tests against `buildSubagentList`. The scan already fails
 on 19 fork names (12.11's note), so this does not change the lane's result.
 
+**Full suite** at `05ea7f98a7b` (the worktree was at `aa9cab297a2f`, which changes only this file), on the M4 Pro,
+2026-12-15 23:05Z to 2026-12-16 06:45Z: 12.11's plan set (97 configs, 786 plans), three plans at a time with 4
+workers each, one log per plan, `OPENCLAW_VITEST_NO_OUTPUT_TIMEOUT_MS=900000`. The disk guard
+(`c68acf-carry1211/diskguard.sh`: pause below 4 GiB free, resume above 5 GiB) held the driver twice, at 00:18:16Z
+(3,449,624 KB free) and 06:24:09Z (2,907,836 KB), each for 5 s. Totals, with each log's repeated summary block counted
+once: 786 of 786 plans have a result, 711 rc 0 and 75 rc 1; files 106 failed, 21,749 passed and 319 skipped of 22,174;
+tests 882 failed, 268,529 passed and 2,624 skipped of 272,038. 107 distinct files carry a FAIL line.
+
+**A dist rebuild inside the suite.** Plan 244 (infra) prepares the private-QA runtime before its workers start, and
+rebuilt `dist/` in place: 33,949 files written 02:01:49-02:03:05Z. Every plan running then shares that dist. Four plans
+overlapped 01:58-02:04Z (138, 243, 244 and 595). Plan 595's five doctor reds (ENOENT dist chunks, SQLite descriptor
+errors, and `doctor-auth.profile-health`'s `undecidable`) all pass alone on both trees.
+
+**Classification.** Every red file ran alone, one run at a time, on bare v2026.12.12 (`7ee53dbe2ecd`, with its own dist
+built at the tag) and on the branch at `aa9cab297a2f`, with its plan's config (2026-12-16 13:11-18:36Z; reruns until
+19:31Z):
+
+| Class            | Files | Reading                                                                                                                                                                                                                                                                                                                                    |
+| ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Carry-caused     | 6     | Passes alone on bare 12.12 and fails on the branch, or the file is the fork's own; below                                                                                                                                                                                                                                                   |
+| Inherited, host  | 37    | Fails on bare 12.12 with a named host cause: Bash 5+ (17), pnpm's switch to v12.15.0 (6), Chromium missing (4), Darwin ACL inspection (2), BSD `stat` (2), Bash 4+ (1), bash 3.2 `declare -A` (1), `/bin/true` (1), ENAMETOOLONG (1), system Ruby's missing `filter_map` (1), the host's git identity in `git-backup` (1)                  |
+| Inherited, 12.12 | 28    | Fails the same way on bare 12.12 with no host cause named. Includes the 120 s test timeouts and the pr-merge non-root-cwd timing class (both seen at 12.11), plan 238's worker-supervisor case (0 of 5 runs pass on each tree), and `crabbox-worker-node-enrollment` (every case passes; both trees exit 1 on one unhandled `write EPIPE`) |
+| Suite-only       | 35    | Passes alone on both trees. `upgrade-survivor-schema-downgrade` (branch) and `ui/src/app-routes` (bare) each failed one alone run, then passed 2 of 2 on both trees                                                                                                                                                                        |
+| Unsettled        | 1     | `test/scripts/pr-workflow-successor.test.ts`: in the suite, 2 cases hit the 120 s test timeout; alone, both trees reached the 1,800 s run limit with 0 failures (bare 103 cases passed, branch 105)                                                                                                                                        |
+
+The six carry-caused files, fixed by five commits. Each fix changes a test or the PR wrapper inventory, not product
+code, and each proof ran alone on the branch:
+
+| File                                                                                          | Cause                                                                                                                                                                                                                 | Commit                                                                                                                                            | Proof                                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/state/openclaw-state-read-operation-registry.test.ts`                                    | #217146 typed `ackReactionScope` with a type import from `channels/ack-reactions.ts`, closing a 21-file type cycle through `config/types.*.ts`                                                                        | `f52fe1cbcd5`: the union spelled inline, as `types.discord.ts` does                                                                               | 2 of 2; `tsgo:core` clean; the Telegram ack tests (`bot-message`, `config-schema`, `bot-message-context.body`) 99 of 99                                                                                              |
+| `test/memory-lancedb-system-turn-capture.test.ts` (the fork's own)                            | 12.12's #217959 rewording of `TOOL_FAILURE_INSTRUCTION` no longer trips the capture triggers, so the control assertion fails before the marker is tested                                                              | `b3719a81e4f`: the control keeps the sentence the bots saw                                                                                        | 2 of 2; with `formatSystemTurnPrompt`'s marker dropped both fail                                                                                                                                                     |
+| `test/scripts/eager-import-closure.test.ts`, `test/scripts/pr-wrapper-source-closure.test.ts` | #206998's `model-catalog-compat-normalize.ts` and `model-catalog-normalize-fields.ts` are missing from `scripts/pr-lib/wrapper-components.txt`                                                                        | `ae77298ac7e`: both listed                                                                                                                        | 28 of 28; with either line removed both files fail (3 cases)                                                                                                                                                         |
+| `extensions/telegram/src/monitor.polling-stop.test.ts`                                        | 12.12's #217349 seed writes the offset with no `apiRoot` and polls a loopback root; the fork's Bot API root scoping (`2276250b531`) rotates it ("Detected Bot API root change ... discarding stale update offset 40") | `17d944d3765`: the seed and `readOffset` pass the loopback root                                                                                   | 1 of 1; with `apiRoot` dropped from the seed it fails (`expected null to be 40`); `tsgo:extensions:test` clean                                                                                                       |
+| `src/gateway/server/ws-connection/message-handler.post-connect-health.test.ts`                | The merged health RPC (above) reads `readCurrentRuntimeConfigHealth()` and refreshes at once for a retired sample; 12.12's mock lacks the export and its counts expect no such refresh                                | `533b62581ac`: the mock provides the export, and the cadence case counts the one extra refresh (3 where 12.12 counts 2, then 4 where it counts 3) | Measured in order: mock line alone, "called 2 times, but got 3 times"; first count pinned, "3 times, but got 4 times"; both pinned, 54 of 54; mock line removed, fails on the missing export. `tsgo:core:test` clean |
+
+Every mutant and control file was restored byte-identical. The kit's marker list does not change: at `533b62581ac`, 36
+of 47 markers are in source and none is missing from the dist (positive control 2 in source, 6 in dist; negative 0).
+
+**The PRs behind two fixes.** #217146's head `a6ba25ede9e8` has the same 21-file cycle (measured on a `git archive` of
+the head; its merge base `49b7846a3197` and v2026.12.12 have none), so the PR needs the `f52fe1cbcd5` change. Both
+#206998 heads (`834f69ff889b`, `616ea81eb8ae`) add the two model-catalog files and list neither in the inventory; both
+inventory tests exist at their merge bases.
+
+**Test leftovers.** The suite left `openclaw-agent.sqlite` (an agent database, user_version 47, written 03:17Z) at the
+worktree root and 16 screenshots under `ui/src/components/.vitest/` and `ui/src/components/openclaw-id/.vitest/`
+(plan 526: upstream browser tests that write `./.vitest/ocf551/`). Both were removed before these commits.
+
 **Not done:**
 
-- The full suite has not run on this branch. Qualification so far is the first pass above.
+- `pr-workflow-successor.test.ts` is unsettled (above); a run with a longer limit was not made.
 - No live proof on a bot. Nothing exercised the version-3 carrier in a real group turn, a health call after a reload,
   a long exec completion chain, or the new PR carries against a real channel.
 - Neither bot's config was read here. The lead's whole-tree walk of both live `openclaw.json` files (2026-12-15) found
@@ -7909,7 +7959,9 @@ on 19 fork names (12.11's note), so this does not change the lane's result.
 - **Open decisions** (the defaults are what the branch has):
   1. Health RPC. (a) Keep 12.12's passive answer plus current config facts, as merged (default: cheap, and what hello
      already does). (b) Restore the fork's blocking refresh when the sample is retired, as its own commit; this brings
-     back the up-to-5 s stall #217296 removed.
+     back the up-to-5 s stall #217296 removed. (b) also changes the two tests that pin (a):
+     `health.runtime-config.test.ts` and `message-handler.post-connect-health.test.ts` (its
+     `readCurrentRuntimeConfigHealth` mock line and its two refresh counts).
   2. #190572's `confineChatTypes`: a per-agent `tools.message.crossContext.confineChatTypes` now adds to the global
      list instead of replacing it, so `[]` no longer lifts a global confinement for that agent. (a) Keep the update
      (default; the PR's confinement fixes since 12-06 come with it). (b) Go back to `434d5faa6c2f`. Measured
