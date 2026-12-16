@@ -7892,13 +7892,13 @@ errors, and `doctor-auth.profile-health`'s `undecidable`) all pass alone on both
 built at the tag) and on the branch at `aa9cab297a2f`, with its plan's config (2026-12-16 13:11-18:36Z; reruns until
 19:31Z):
 
-| Class            | Files | Reading                                                                                                                                                                                                                                                                                                                                    |
-| ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Carry-caused     | 6     | Passes alone on bare 12.12 and fails on the branch, or the file is the fork's own; below                                                                                                                                                                                                                                                   |
-| Inherited, host  | 37    | Fails on bare 12.12 with a named host cause: Bash 5+ (17), pnpm's switch to v12.15.0 (6), Chromium missing (4), Darwin ACL inspection (2), BSD `stat` (2), Bash 4+ (1), bash 3.2 `declare -A` (1), `/bin/true` (1), ENAMETOOLONG (1), system Ruby's missing `filter_map` (1), the host's git identity in `git-backup` (1)                  |
-| Inherited, 12.12 | 28    | Fails the same way on bare 12.12 with no host cause named. Includes the 120 s test timeouts and the pr-merge non-root-cwd timing class (both seen at 12.11), plan 238's worker-supervisor case (0 of 5 runs pass on each tree), and `crabbox-worker-node-enrollment` (every case passes; both trees exit 1 on one unhandled `write EPIPE`) |
-| Suite-only       | 35    | Passes alone on both trees. `upgrade-survivor-schema-downgrade` (branch) and `ui/src/app-routes` (bare) each failed one alone run, then passed 2 of 2 on both trees                                                                                                                                                                        |
-| Unsettled        | 1     | `test/scripts/pr-workflow-successor.test.ts`: in the suite, 2 cases hit the 120 s test timeout; alone, both trees reached the 1,800 s run limit with 0 failures (bare 103 cases passed, branch 105)                                                                                                                                        |
+| Class            | Files | Reading                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Carry-caused     | 6     | Passes alone on bare 12.12 and fails on the branch, or the file is the fork's own; below                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Inherited, host  | 37    | Fails on bare 12.12 with a named host cause: Bash 5+ (17), pnpm's switch to v12.15.0 (6), Chromium missing (4), Darwin ACL inspection (2), BSD `stat` (2), Bash 4+ (1), bash 3.2 `declare -A` (1), `/bin/true` (1), ENAMETOOLONG (1), system Ruby's missing `filter_map` (1), the host's git identity in `git-backup` (1)                                                                                                                                                                                                |
+| Inherited, 12.12 | 28    | Fails the same way on bare 12.12 with no host cause named. Includes the 120 s test timeouts and the pr-merge non-root-cwd timing class (both seen at 12.11), plan 238's worker-supervisor case (0 of 5 runs pass on each tree), and `crabbox-worker-node-enrollment` (every case passes; both trees exit 1 on one unhandled `write EPIPE`)                                                                                                                                                                               |
+| Suite-only       | 35    | Passes alone on both trees. `upgrade-survivor-schema-downgrade` (branch) and `ui/src/app-routes` (bare) each failed one alone run, then passed 2 of 2 on both trees                                                                                                                                                                                                                                                                                                                                                      |
+| Unsettled        | 1     | `test/scripts/pr-workflow-successor.test.ts`: in the suite, 2 cases hit the 120 s test timeout; alone, both trees reached the 1,800 s run limit: bare 103 cases passed and 1 failed, branch 105 and 1 (corrected 2026-12-16: the first reading counted 0 failures from the killed runs' missing summaries). The failed case is the same on both, `publishes only the exact signed OID, baseline/successor=true`, on the 120 s test timeout (128 s, 122 s); the suite's other failing case passed alone in 95 s and 107 s |
 
 The six carry-caused files, fixed by five commits. Each fix changes a test or the PR wrapper inventory, not product
 code, and each proof ran alone on the branch:
@@ -7961,7 +7961,8 @@ worktree root and 16 screenshots under `ui/src/components/.vitest/` and `ui/src/
      already does). (b) Restore the fork's blocking refresh when the sample is retired, as its own commit; this brings
      back the up-to-5 s stall #217296 removed. (b) also changes the two tests that pin (a):
      `health.runtime-config.test.ts` and `message-handler.post-connect-health.test.ts` (its
-     `readCurrentRuntimeConfigHealth` mock line and its two refresh counts).
+     `readCurrentRuntimeConfigHealth` mock line and its two refresh counts). Picking (b) also removes that
+     test's `// mock-isolation:` line and restores its baseline entry (`d7675d4f863`, in the 12.13 section).
   2. #190572's `confineChatTypes`: a per-agent `tools.message.crossContext.confineChatTypes` now adds to the global
      list instead of replacing it, so `[]` no longer lifts a global confinement for that agent. (a) Keep the update
      (default; the PR's confinement fixes since 12-06 come with it). (b) Go back to `434d5faa6c2f`. Measured
@@ -7976,3 +7977,109 @@ worktree root and 16 screenshots under `ui/src/components/.vitest/` and `ui/src/
 - The 12.11 notes' open decisions still apply (the duplicate-send guard, the `channel-user:v1:` replay, the two
   diagnostics gaps, the replay guard's progress-message commit), as do the three 12.6 decisions. Upstream main's
   `ec3bbf101cbe` (#219464) bears on the unconfirmed-reply notice if it is ever picked.
+
+## 12.13: the carry merges the v2026.12.13 patch tag (2026-12-16)
+
+Upstream v2026.12.13 (`f3484c090a2a`, tag object `34bb7cfbaf48`, tagged 2026-12-16 08:12Z) is GitHub's latest stable
+release, published 2026-12-16T09:43:38Z (read at 20:21Z). It is a patch release on 12.12: v2026.12.12 is its
+ancestor, with 162 commits (no merges) and 1,083 files changed (+36,358/-6,401). The lead asked on 2026-12-16 for it to
+be merged into `upgrade-v2026.12.12` after the 12.12 fixes and notes, as one merge commit, keeping the branch name.
+Everything here is local to the M4: no push, no PR comment, no deploy, nothing on mac-mini or rh-bot.
+
+**Merge.** `2d0ff863972b` ("Merge tag 'v2026.12.13' into upgrade-v2026.12.12"): first parent `76e7538366d` (the 12.12
+notes above), second parent `f3484c090a2a`. Two paths conflicted:
+
+- `src/commands/models/shared.ts`: 12.13's #222184 (`5b4a368e7fa`) makes `resolveKnownAgentId` reject ids it cannot
+  represent (`normalizeAgentIdStrict`, with the raw id passed through `sanitizeTerminalText` into an expected CLI
+  error) and adds the `requestedAgentId` shortcut in `resolveModelsTargetAgent`. The merge takes 12.13's file and keeps
+  the fork's `export` on `resolveKnownAgentId`, which `models auth clean` (`auth-clean.ts`) imports. That word is the
+  only difference from 12.13's file.
+- `docs/.generated/config-baseline.sha256`: regenerated with `config:docs:gen`. 12.13's #222398 (`7ffd9618276`) marks
+  every proxy URL field and Buzz's `authTag` sensitive.
+
+The install follows 12.13's lockfile (rolldown 1.2.18, vite 8.3.7).
+
+**Census: 12.13 ships none of the carry.** The carry's 264 non-merge commits committed by Alex
+(`v2026.12.13..2d0ff863972b`) against 12.13's 162: none of the 208 PR numbers named in their messages appears in 12.13's
+messages (positive control: #222184 is found); none of their 60 `-x` sources became an ancestor of 12.13 without
+already being one of 12.12; and no patch-id matches (positive control: a 12.13 commit's own patch-id is found). None of
+Alex's 124 upstream PRs (28 merged, 18 open, 78 closed, read 2026-12-16) is among the 119 PR numbers in 12.13's
+subjects. 12.13 contains neither hazard named under 12.12 (`eb6ad999c1a1`, `cc56c689a153`).
+
+**Where 12.13 meets the carry.** 34 files changed on both sides, touched by 25 of 12.13's commits. Read by hand:
+
+- #209900 (`9be4f4c3929`: an `awaitResults` command still running after two minutes returns a process handle instead
+  of stalling the turn) and #222437 (`c6782fcde2a`: a stopped subagent no longer resumes when a service exits) change
+  the exec files. The fork moved `resolveExecTimeoutMs` and the subagent-execution resolver into their own modules; no
+  12.13 hunk touches either body. `awaitExecsForYield` is now async; its callers at the merge are 12.13's own and all
+  await it. The fork's #190472 requester route in `bash-tools.exec-notify.ts` is unchanged.
+- #223423's carry (`39396ad8397`): 12.13 does not touch `session-event-batch.ts` or its test, and
+  `background-process.md` keeps 12.13's new `awaitResults` paragraph and the carry's two paragraphs.
+- #201525 (`c50e691998d`, no duplicate final reply while delivery reconciliation retries) is in delivery-queue
+  recovery, not the message tool's duplicate-send guard (12.11's open decision); they share no file.
+- `f52fe1cbcd5`'s `ackReactionScope` line: 12.13 does not touch `types.telegram.ts`. #217146's pushed head has the same
+  code line with different comment wording (`a2111032d9c4`); the next refresh of that carry takes the PR's wording.
+
+**Database and config.** `src/state/openclaw-schema-versions.ts` is blob `aaf6ed9e274c` at 12.12, 12.13 and the merge:
+agent 47 (reader floor 45, strict reader floor 43), state 42. No Doctor or migration file is added or removed (12.13
+adds 42 files and deletes 3). #217542 (`e75a8c5ff7d`) backs up PostgreSQL session stores before Doctor repairs legacy
+entries. The only config schema change is Buzz's `authTag` sensitivity.
+
+**A new carry-caused gate red, fixed.** `check:changed --base v2026.12.13` failed the first-party mock export ratchet
+on `message-handler.post-connect-health.test.ts`'s `../health-state.js` factory. `config/test-mock-exports-baseline.txt`
+keys each grandfathered factory by the hash of its text, and `533b62581ac` (above) added a line to this one.
+`d7675d4f863` (fix(carry)) puts the checker's one-line `// mock-isolation:` annotation directly above the factory (the
+test drives the health cache, version and snapshot behind its refresh counts) and prunes the stale entry with
+`--prune`: one line removed, none added (5,930 -> 5,929 factories). The ratchet then passes with `--base v2026.12.13`;
+with the annotation removed it flags the factory again (restored byte-identical); the test passes 54 of 54 alone. A
+two-line comment is not read as the annotation: the scanner reads only the line directly above the call.
+
+**Qualification** at the merge (`2d0ff863972b`) and, for the tests, `d7675d4f863` (the overlap run began at the merge;
+the fix's two files are not among its 333), on the M4 Pro, 2026-12-16
+20:01-23:22Z. Other seats loaded the M4 during the grouped test runs: the 1-minute load average read 141 at 21:37Z and
+280 at 21:41Z, and fell below 60 by 21:57Z. Every alone run below records its load before and after.
+
+| Check                                                      | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install and generated outputs                              | `pnpm install --frozen-lockfile` rc 0 (25 s); `config:docs:check`, `prompt:snapshots:check`, `gateway:validators:check`, `plugin-sdk:surface:check` and `check:assertion-safety --base v2026.12.13` rc 0 each                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| tsgo                                                       | 8 lanes, 0 errors each (`tsgo:core:test` and `tsgo:test:root` with `CI=1`); each lane's planted TS2322 is reported in its file (rc 2), and the file restores byte-identical                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pnpm build`                                               | rc 0, 194 s; `dist/build-info.json` 2026.12.13 at `2d0ff863972b`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Kit markers                                                | Every row identical to `533b62581ac`'s: 36 of 47 in source, 0 missing in dist; controls 2 and 6 positive, 0 negative                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `check:changed --base v2026.12.13`                         | 40 lanes, 38 ok, 2 failed, in 798 s, 0 ENOENT: the mock export ratchet (fixed above) and the dead-export scan, whose 22 entries are the 12.12 qualification's, the carry's own exports                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Every test file among or importing the 34 both-sides files | 333 files (first-level imports, with `vi.mock` and dynamic imports), through `scripts/test-projects.mts` with 4 workers: 20 configs, 2,919 s. 331 ran: 328 pass, 2 skipped files, 1 fails, `spawn-broker/cleanup.test.ts` on `spawn /bin/true ENOENT`, its 12.12 host cause (the same case fails alone on both 12.12 trees and here). The 2 not run are `.live.test.ts` files, the live tier. Tests: 5,231 passed, 1 failed, 51 skipped                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 12.12's carry-caused and suite-only red files              | 41 files (6 carry-caused, 35 suite-only) in one grouped run during the load spike: 14 configs, 2,241 s, 36 pass, including 5 of the 6 carry-caused. 5 fail on timing (120 s test timeouts, exit 143, an aborted barrier). Alone, one at a time, at load 18-47, 4 of the 5 pass: `pr-merge-auto-recovery` 35 of 35, `pr-merge-prior-ci-main-drift` 66 of 66, `pr-wrapper-source-closure` (carry-caused, fixed by `ae77298ac7e`) 1 of 1, `upgrade-survivor-schema-downgrade` 25 of 25. `pr-baseline-signing` fails 1 of 3 alone, so it ran again on bare 12.12 and then on the head, back to back at load 30-40: both fail the same case, `seals a published successor request and rejects changed inputs`, on its 120 s timeout (136 s bare, 135 s head). It passed alone at 12.12 in 107 s and 113 s; inherited from 12.12 and load-sensitive, not carry-caused |
+| `pr-workflow-successor.test.ts` (unsettled at 12.12)       | Alone (22:06-22:36Z, load 23-58): the 1,800 s limit again (rc 124), 82 cases passed and 2 failed, both on the 120 s test timeout (126 s, 125 s): the suite's two cases. The `exact signed OID` case fails the same way alone on bare 12.12; its sibling runs 95-126 s against the 120 s limit on all three trees. Still unsettled (the 12.12 row above is corrected)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 12.12's inherited reds that 12.13 could fix                | 18 files alone at load 23-49: the 17 inherited reds whose test file or a direct import 12.13 changes, and plan 238's `runtime.worker-supervisor.test.ts`. None passes. 16 fail exactly the cases they fail on both 12.12 trees. The other 2 are test files 12.13 extends (`package-source-preflight` 11 to 13 cases, `plugin-prerelease-telegram-shards` 4 to 6): every failing case in them, old and new, stops on `Linux workflow tests require Bash 5+`. No 12.13 commit message names a 12.12 red test file                                                                                                                                                                                                                                                                                                                                                 |
+
+**What 12.13 settles among 12.12's 107 red files: none.** The 6 carry-caused pass at the merge (5 in the grouped run,
+`pr-wrapper-source-closure` alone). The 18 inherited reds 12.13 could reach fail as before. The 35 suite-only pass
+alone, except `pr-baseline-signing`, which fails on bare 12.12 the same way under the same load. `pr-workflow-successor`
+stays unsettled. So the merge adds no carry-caused test red; the one carry-caused red it showed was the mock-export
+gate, fixed above.
+
+Two instrument errors were caught and the runs repeated. The first alone reruns of the 17 inherited reds named the short
+config name (`infra`) and loaded no config, so they ran no test. The first alone reruns of the grouped run's 5 failures
+lacked the 900 s Vitest no-output limit that the 12.12 classification used, and the 120 s default stopped one; both sets
+were stopped by pid and run again with full config paths and the 900 s limit. The figures above are from the repeated
+runs.
+
+**Not done:**
+
+- No full suite at the merge: the lead's order runs one only if a new carry-caused test red appears, and the one new
+  red is the gate above.
+- Of the 25 12.13 commits touching both-sides files, only those named above were read hunk by hunk; the rest are
+  covered by the test row above.
+- No push, no deploy, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy (12.13):**
+
+- **Restart-only**, as for 12.12: schema versions unchanged, no Doctor or migration file added or removed, and no config
+  key removed or reshaped.
+- **12.13 behavior the bots will see**, from the commits: an `awaitResults` command still running after two minutes
+  hands back a process handle instead of stalling the turn (#209900); repeated automation replies stay separate
+  (#222646); no duplicate final reply while delivery checks retry (#201525); update notices go only to the chat that
+  asked (#221872); main-session reminders keep going to the owner when another allowed user DMs (#222211); a request
+  the provider refused under its cybersecurity policy is not resent (#222574); exec review no longer carries the
+  conversation transcript, and a third denial no longer escalates (#217119); config-write errors redact known secrets
+  (#201522); forwarded phone notifications are marked untrusted (#211997).
+- **Open decisions:** the 12.12 list (above) stands. Decision 1's (b) also removes `d7675d4f863`'s annotation.
