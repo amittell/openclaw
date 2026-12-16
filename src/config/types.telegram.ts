@@ -1,4 +1,3 @@
-import type { AckReactionScope } from "../channels/ack-reactions.js";
 import type { ReactionLevel } from "../utils/reaction-level.js";
 import type {
   ChannelPreviewStreamingConfig,
@@ -77,7 +76,8 @@ export type TelegramAccountConfig = CommonChannelMessagingConfig<
   TelegramPreviewStreamingConfig
 > &
   ChannelReactionConfig<"off" | "own" | "all", ReactionLevel, string> & {
-    ackReactionScope?: AckReactionScope;
+    // Inlined as Discord's is: a type import from channels/ would make config's type graph cyclic.
+    ackReactionScope?: "group-mentions" | "group-all" | "direct" | "all" | "off" | "none";
     /** Post a room-specific introduction when joining a group. Default: true. */
     joinIntro?: boolean;
     /** Shared bot-pair loop budget; inherits channels.defaults.botLoopProtection. */
