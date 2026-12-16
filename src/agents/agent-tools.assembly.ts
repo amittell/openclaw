@@ -232,6 +232,7 @@ export function* assembleOpenClawCodingTools(
   const includePluginTools = toolConstructionPlan.includePluginTools;
   const fsPolicy = {
     workspaceOnly: coreToolPolicy.workspaceOnly,
+    readOnly: coreToolPolicy.readOnly,
     ...(sessionPermissionPolicy ? { root: sessionPermissionPolicy.root } : {}),
     ...(attachmentReadRoot ? { readOnlyRoots: [attachmentReadRoot] } : {}),
   };
@@ -283,7 +284,6 @@ export function* assembleOpenClawCodingTools(
               preparedRunEnvironment: options?.exec?.preparedRunEnvironment,
               reviewer: options?.exec?.reviewer ?? execConfig.reviewer,
               participation: participationCeiling !== undefined,
-              reviewTranscript: options?.exec?.reviewTranscript,
               trigger: options?.trigger,
               node: options?.exec?.node ?? execConfig.node,
               pathPrepend: mergeGatewayAgentCliPath(
@@ -780,6 +780,7 @@ export function* assembleOpenClawCodingTools(
       sessionKey: executionSessionKey,
       accountId: gatewayCaller.accountId,
       capabilityProfile,
+      readOnly: coreToolPolicy.readOnly,
       tools: finalizedTools,
       sessionEventSourcePolicy: options?.sessionEventSourcePolicy ?? {
         toolsAllow: [

@@ -120,6 +120,7 @@ export async function prepareGatewayLifecycle(params: {
   const { nodeWorkerSupervisorTransport, closeHostStats, ...nodeRuntime } =
     createGatewayNodeSessionRuntime({
       broadcast,
+      captureNodeSessionRead: runtime.captureNodeSessionRead,
       sessionEventSubscribers,
       sessionMessageSubscribers,
       listRegisteredNodePluginToolCommands: () => pluginRuntime.registry.nodeHostCommands,
