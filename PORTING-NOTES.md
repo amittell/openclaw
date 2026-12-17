@@ -8083,3 +8083,116 @@ runs.
   conversation transcript, and a third denial no longer escalates (#217119); config-write errors redact known secrets
   (#201522); forwarded phone notifications are marked untrusted (#211997).
 - **Open decisions:** the 12.12 list (above) stands. Decision 1's (b) also removes `d7675d4f863`'s annotation.
+
+## 12.14: the carry merges the v2026.12.14 patch tag (2026-12-17)
+
+Upstream v2026.12.14 (`2b74bd89eaeb`, tag object `beeba50dfec7`, both matching `git ls-remote` of
+`openclaw/openclaw`, tagged 2026-12-17 05:50Z) is GitHub's latest stable release, published 2026-12-17T07:45:32Z (read
+at 09:05Z). It is a patch release on 12.13: v2026.12.13 is its ancestor, with 177 commits (no merges) and 700 files
+changed (+13,413/-2,534). Both bots run the 12.13 carry `29462b1c25ac` (`upgrade-v2026.12.13` on the fork,
+`upgrade-v2026.12.12` on the M4). The new branch is `upgrade-v2026.12.14`, started at `29462b1c25ac`, in
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1214`. Everything here is local to the M4: no push, no PR
+comment, no deploy, nothing on mac-mini or rh-bot.
+
+**Merge.** `24455a340262` ("Merge tag 'v2026.12.14' into upgrade-v2026.12.14"): first parent `29462b1c25ac`, second
+parent `2b74bd89eaeb`. One path conflicted:
+
+- `src/infra/outbound/outbound-policy.ts`: 12.14's #221806 (`56fd553c9ac`) routes a Discord `upload-file` into the
+  thread its `threadId` names and adds `upload-file` to the actions whose target follows an attached thread, in the
+  inline block the carry's #190572 confinement replaced with `resolveJudgedTargets`. The merge keeps the carry's block
+  and adds `upload-file` to `THREAD_DELIVERY_ACTIONS`, the set that block folds through the thread, and drops the
+  comment saying Discord ignores an upload's thread. #190572's own branch resolved the same upstream change the same
+  way (its head `a503737147c3` contains `7bc49a7e8cbd`, #221806 on main, and has `upload-file` in that set). The rest
+  of that head's edits to this file (the sticker fold, `CHAT_SCOPED_THREAD_ACTIONS`, alias targets) answer main
+  changes 12.14 does not ship, so they are not taken.
+
+No generated baseline conflicted: 12.14 touches none of `docs/.generated/`, and its only lockfile change merged
+cleanly. The merged tree differs from 12.14 in 662 paths, exactly the carry's 662-path delta against 12.13, and from
+the carry by 12.14's 700 files with one line more in the resolved file.
+
+**Census: 12.14 ships none of the carry.** The carry's 266 non-merge commits committed by Alex
+(`v2026.12.14..24455a340262`) against 12.14's 177:
+
+- PR numbers: none of the 173 PR numbers in their messages appears in 12.14's messages (positive control: #221806 is
+  found). None of Alex's 124 upstream PRs (28 merged, 18 open, 78 closed, read 2026-12-17) is among the 104 PR
+  numbers in 12.14's subjects.
+- `-x` sources: 60; none became an ancestor of 12.14 without already being one of 12.13 (`4237e403797c`, #198452's
+  pick, is still not in this object database).
+- `git patch-id --stable`: no match (positive control: a 12.14 commit's own patch-id is found).
+- Content: of the carry's 662-path delta against 12.13, no path has 12.14's blob, and no path's delta reverse-applies
+  to a temp index of 12.14 (positive control: 12.14's newest `src` commit, `341cc63fc3fd`, reverse-applies; the
+  carry's `outbound-policy.ts` delta does not).
+
+So every carried item stays carried, with its upstream status unchanged from the 12.13 notes.
+
+**Where 12.14 meets the carry.** 20 files changed on both sides, touched by 14 of 12.14's commits. Besides the
+conflict:
+
+- #211137 and #224040 (`3eef0fd3280`, `6b0de3655e6`) retry Telegram media downloads after connection resets and
+  rotate routes across retries, in `delivery.resolve-media.ts` and `src/media/fetch.ts`. The carry's media-scope
+  provenance (`buildTelegramMediaScope`, the `scope` option) sits beside it; the hunks do not overlap.
+- #224115 (`0b294832dc7`) adds `groupParentId` to `ChannelGroupContext` in `types.core.ts`; the carry's #190572
+  `providerOwnedThreadMembership` is in the action adapter type, 600 lines away.
+- #224134 (`a351b0e099c`) refuses message controls whose tap text loosens `/exec` settings, in
+  `message-action-params.ts`; the carry's only change there exports `hasExplicitSendMediaSource`.
+- #222918 (`56c9ff3ac38`, Ultrafast fallback) adds an `ultrafastFallbackNotice` session field and reserved slot key
+  and a transcript mirror variant, beside the carry's session fields, retired slot keys and grounded transcript read;
+  #223198 (`975dd19ffb1`) changes `attempt.ts` and its integration test outside the carry's hunks.
+
+**Database and config.** `src/state/openclaw-schema-versions.ts` is blob `aaf6ed9e274c` at the 12.13 carry, 12.14 and
+the merge: agent 47 (reader floor 45, strict reader floor 43), state 42. `openclaw-agent-db-schema-read.ts` is blob
+`9224d7fae44e` at all three. The 12.13 kit's no-Doctor path-set method, rerun as `nodoctor1214.py` between
+`29462b1c25ac` and `24455a340262` (69,475 and 69,494 paths, 700 differing): the Doctor/migration/schema/state-upgrade/
+config-schema/startup set adds 0 paths, removes 0 and modifies 10, and those equal the reviewed list (PASS). Both
+controls read FAIL: a wrong schema string, and the 12.12 tag's tree as the old side (2 added, 42 modified). The 10
+are 12.14's own (the carry's blob is 12.13's for each):
+
+- two `migrate-*` `package.json` version bumps, and the upgrade-survivor e2e script (#223966, CI only);
+- `doctor-config-analysis.ts` (#224327, a Doctor finding for deprecated models), `doctor.ts` and
+  `doctor-session-sqlite-targets.ts` (#222101, the `--session-sqlite-agent` flag): Doctor-only;
+- `deprecation-compat.ts`, `legacy-config-migrations.runtime.providers.ts`, `legacy-web-tools-migrate.ts` (#224375):
+  the legacy rule widens from `tools.web.x_search.apiKey` to the whole `tools.web.x_search` record and moves its
+  settings to `plugins.entries.xai.config.xSearch`. `tools.web` is a strict object with no `x_search` key at both
+  tags, so this reaches only a config that carries `tools.web.x_search`, which 12.13 already treats as legacy or
+  invalid. The bots' configs were not read;
+- `post-core-plugin-convergence.ts` (#223381): background plugin maintenance now records an auto-installed plugin
+  disabled until it is configured.
+
+The config docs baseline is unchanged (12.14 touches no `docs/.generated/` file and `config:docs:check` passes). Plugin
+manifests: xAI declares `tools.web.x_search` as a compatibility migration path, DeepSeek's profile gains
+`defaultThinkingLevel: "high"`, and Ollama marks retired cloud models deprecated and suppresses four on `ollama.com`.
+
+**Qualification** at the merge (`24455a340262`), on the M4 Pro, 2026-12-17 08:35-09:51Z, with the bare-12.14
+comparisons in `c68acf-t1214` at 09:00Z and 15:07-15:16Z (a quota pause between). `TMPDIR=/Volumes/m4-store/alex/tt146`
+(28 bytes). The 1-minute load average read 6 to 18 during the alone runs.
+
+| Check                                                      | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install and generated outputs                              | `pnpm install --frozen-lockfile` rc 0 (23 s); `config:docs:check`, `config:schema:check`, `format:docs:check`, `plugin-sdk:surface:check`, `prompt:snapshots:check` and `gateway:validators:check` rc 0 each                                                                                                                                                                                                                                                                                                                                  |
+| tsgo                                                       | 8 lanes, 0 errors each (`tsgo:core:test` and `tsgo:test:root` with `CI=1`; the messaging shard is in `tsgo:core:test`); each lane's planted TS2322 is reported in its file (rc 2), and the file restores byte-identical                                                                                                                                                                                                                                                                                                                       |
+| `pnpm build`                                               | rc 0, 167 s; `dist/build-info.json` 2026.12.14 at `24455a340262`                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `check:changed --base v2026.12.14`                         | 40 lanes, 39 ok, 1 failed, in 590 s, 0 ENOENT. The failure is the dead-export scan: 22 entries (15 production, 7 full-tree), identical by file and name to the same scan (`pnpm deadcode:exports`) at the 12.13 carry `29462b1c25ac`; bare 12.14 reports 0 in all three scans. The carry's own exports, unchanged from 12.13. The mock export ratchet passes                                                                                                                                                                                  |
+| Every test file among or importing the 20 both-sides files | 176 files: the 2 both-sides test files, every test file with a value import (not `import type`), `vi.mock` or dynamic import of one of the 15 both-sides code files, the tests changed by the 14 12.14 commits that touch them, and the outbound-policy, routing-context and Discord `handle-action` tests. 1 is `.live.test.ts` (the live tier, not run). 175 run one at a time, `pnpm test <file> --maxWorkers=1`, with `OPENCLAW_VITEST_NO_OUTPUT_TIMEOUT_MS=900000`, 3,389 s: 171 pass, 4 fail. Tests: 3,455 passed, 32 failed, 3 skipped |
+| The 4 red files                                            | Each fails exactly the same cases alone on bare 12.14: `message-tool.internal-source-reply` 1, `chat-reply-media` 1, `message-action-params` 8, `media-understanding/apply` 22. Host-caused by the run's environment: `OPENCLAW_INTERNAL_WORKER_TMPDIR` was the same dir as `TMPDIR`, so the OpenClaw tmp root, an allowed media root, held every test's "outside" `mkdtemp` path. With it set to a sibling dir (`/Volumes/m4-store/alex/tt146w`), all 4 pass on both trees: 17 of 17, 14 of 14, 36 of 36, 29 of 29                           |
+
+**Not done:**
+
+- No full suite: no carry-caused test red appeared.
+- Kit markers were not rerun, and the 171 passing files were not rerun with the separate worker tmp dir.
+- Of the 14 12.14 commits touching both-sides files, those named above were read where they meet the carry's hunks;
+  the other 7 were not read hunk by hunk, and the test row covers the code files they touch.
+- No push, no deploy, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy (12.14):**
+
+- **Restart-only**, as for 12.13: schema versions unchanged, no Doctor or migration file added or removed, the config
+  docs baseline unchanged, and the one widened legacy rule (#224375) reaches only a `tools.web.x_search` key, which
+  12.13 already treats as legacy or invalid.
+- **12.14 behavior the bots will see**, from the commits: Telegram media downloads retry after connection resets and
+  try the next route (#211137, #224040); queued Telegram questions survive an edit (#223947); the agent cannot post a
+  button whose tap would loosen `/exec` settings for the tapper (#224134); a Discord upload with a `threadId` goes to
+  that thread and is judged there by cross-chat confinement (#221806, as resolved above); a Discord auto-thread turn
+  uses the parent channel's tool policy (#224115); subagents resume with their saved requester (#223728); channel
+  restarts stop during the shutdown drain (#195389); gateway startup keeps working with large session stores
+  (#223582); the bundled Codex app-server and ACP are pinned to 0.178.0 (`db82ce468f3`).
+- **Open decisions:** the 12.12 list stands, as the 12.13 notes left it.
