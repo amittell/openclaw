@@ -94,6 +94,7 @@ function resolveJudgedSourceContext(
 // Delivery sends these into the conversation their thread selects.
 const THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
   "send",
+  "upload-file",
   "poll",
   "thread-reply",
 ]);
@@ -110,7 +111,7 @@ const PARENT_CONVERSATION_ACTIONS: ReadonlySet<ChannelMessageActionName> = new S
   "topic-create",
 ]);
 // Where the thread is carried apart from the target, an upload also posts into the thread it
-// selects (Slack). Discord ignores an upload's thread, so uploads stay out of the target fold.
+// selects (Slack).
 const SEPARATE_THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
   ...THREAD_DELIVERY_ACTIONS,
   "upload-file",

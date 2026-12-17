@@ -591,6 +591,7 @@ type SessionEntryCore = SessionEntryProvenance &
      */
     agentHarnessId?: string;
     fallbackNotice?: FallbackNoticeState;
+    ultrafastFallbackNotice?: { model: string; speed: "fast" | "standard" };
     contextTokens?: number;
     /** Origin of the persisted context window; `resolved` is legacy/unverified. */
     contextTokensSource?: "runtime" | "runtime-configured" | "resolved" | "resolved-v1";

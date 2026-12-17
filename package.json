@@ -1,6 +1,6 @@
 {
   "name": "openclaw",
-  "version": "2026.12.13",
+  "version": "2026.12.14",
   "openclaw": {
     "updateAdmissionProtocol": 1,
     "updatePreflightProtocol": 1,
@@ -2518,7 +2518,7 @@
     "minimatch": "10.2.6",
     "node-edge-tts": "1.2.12",
     "npm": "12.2.1",
-    "openai": "7.65.0",
+    "openai": "7.68.0",
     "p-limit": "7.3.3",
     "p-map": "7.1.1",
     "parse5": "8.0.1",
