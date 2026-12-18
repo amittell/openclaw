@@ -191,6 +191,10 @@ describe("PR2 gateway model-catalog self-poll boundary", () => {
     );
 
     try {
+      // With sidecarStartup "defer", startGatewayServer returns before startup publishes the
+      // configured model runtime owners. A read issued earlier builds an ephemeral owner that
+      // the startup publication supersedes; startup refreshes chat metadata only after it.
+      await server.startupSettled;
       // The unscoped self-poll read (chat-metadata / chat.startup projection path in
       // session-utils-model.ts) calls loadGatewayModelCatalogSnapshot() with NO agentId.
       // On base resolveInputs this throws AgentSelectionRequiredError; the PR2 degrade
