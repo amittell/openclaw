@@ -21,12 +21,14 @@ async function runEmptyDirectReply({
   error,
   agentEvents = [],
   config = {},
+  extras = {},
   ...opts
 }: {
   payloads?: ReplyPayload[];
   error?: { kind: "tool_result_mismatch"; message: string };
   agentEvents?: Parameters<NonNullable<RunEmbeddedAgentInternalParams["onAgentEvent"]>>[0][];
   config?: OpenClawConfig;
+  extras?: Record<string, unknown>;
   onBlockReply?: (payload: unknown) => Promise<void> | void;
   onAgentRunTerminalOutcome?: (outcome: "completed" | "failed" | "aborted") => void;
 }) {
@@ -37,6 +39,7 @@ async function runEmptyDirectReply({
     }
     return {
       payloads,
+      ...extras,
       meta: {
         agentMeta: { provider: "anthropic", model: "claude" },
         finalAssistantVisibleText: "",
@@ -81,6 +84,71 @@ it.each<ReplyPayload | undefined>([
     text: "No answer was returned. Ask again if you still need one.",
   });
   expect(onBlockReply).not.toHaveBeenCalled();
+  expect(onAgentRunTerminalOutcome).toHaveBeenCalledExactlyOnceWith("failed");
+});
+
+it("stays quiet when a substantive answer was already delivered in-turn", async () => {
+  const onAgentRunTerminalOutcome = vi.fn();
+  const delivered = "The release revision is 8f3c2a1 on pre-prod.";
+  const result = await runEmptyDirectReply({
+    extras: {
+      messagingToolSentTexts: [delivered],
+      messagingToolSentTargets: [
+        {
+          tool: "message",
+          provider: "whatsapp",
+          to: "whatsapp:group:123",
+          text: delivered,
+          sourceReplyFinal: false,
+        },
+      ],
+    },
+    onAgentRunTerminalOutcome,
+  });
+  expect(result).toBeUndefined();
+  expect(onAgentRunTerminalOutcome).not.toHaveBeenCalledWith("failed");
+  expect(onAgentRunTerminalOutcome).toHaveBeenCalledWith("completed");
+});
+
+it("keeps the missing-answer notice when the in-turn send went to another conversation", async () => {
+  const onAgentRunTerminalOutcome = vi.fn();
+  const forwarded = "Forwarded the release notes to the ops group.";
+  const result = await runEmptyDirectReply({
+    extras: {
+      messagingToolSentTexts: [forwarded],
+      messagingToolSentTargets: [
+        { tool: "message", provider: "whatsapp", to: "whatsapp:group:456", text: forwarded },
+      ],
+    },
+    onAgentRunTerminalOutcome,
+  });
+  expect(result).toMatchObject({
+    isError: true,
+    text: "No answer was returned. Ask again if you still need one.",
+  });
+  expect(onAgentRunTerminalOutcome).toHaveBeenCalledExactlyOnceWith("failed");
+});
+
+it("surfaces a terminal failure after a non-final send to the source", async () => {
+  const onAgentRunTerminalOutcome = vi.fn();
+  const progress = "Checking the release revision now.";
+  const result = await runEmptyDirectReply({
+    error: { kind: "tool_result_mismatch", message: "terminal failure after progress" },
+    extras: {
+      messagingToolSentTexts: [progress],
+      messagingToolSentTargets: [
+        {
+          tool: "message",
+          provider: "whatsapp",
+          to: "whatsapp:group:123",
+          text: progress,
+          sourceReplyFinal: false,
+        },
+      ],
+    },
+    onAgentRunTerminalOutcome,
+  });
+  expect(result).toMatchObject({ isError: true });
   expect(onAgentRunTerminalOutcome).toHaveBeenCalledExactlyOnceWith("failed");
 });
 
