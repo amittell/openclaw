@@ -8288,3 +8288,70 @@ after a progress-only send (ClawSweeper's P1). The "incident's delivery mode" ga
 - Next: the fix moves to the embedded runner, where the yield is decided (a refused `already_pending` yield after a
   confirmed non-final source send resolves as pending, not missing), proven on the runner's real result shape. A new
   carry follows only on Alex's go.
+
+### #226407 carried again at the runner fix (2026-12-18)
+
+Alex's ruling, 2026-12-18T11:47Z (room #1018): "Correct + redesign". The fix moves from the auto-reply payload layer
+to the embedded runner, where the `already_pending` yield ends the turn. Everything here is local to the M4: no push,
+no PR comment, no deploy, nothing on mac-mini or rh-bot.
+
+- The fix, `727d97e264fa` on `pr226407-fix` in `c68acf-fix226407`, is one commit on the GitHub head `60b67380c28d`
+  (read with `gh pr view` before 13:04Z; base `84672ae4eb64`). It is not pushed.
+  - `installMessageToolTerminalHook` (`message-tool-terminal.ts`) already ends a turn at an `already_pending`
+    `sessions_yield` once the input had a confirmed source send, final or not, because an earlier turn's armed child
+    wake resumes the session; the yield's tool meta carries `terminate: true`. `resolveEmbeddedRunTerminal`
+    (`terminal-resolution.ts`) now names that ending `endedAtPendingYield`, and `completeEmbeddedRun` publishes
+    `sourceReplyDeliveryState: "pending"` when the turn ended there with an `"empty"` terminal reply and the state
+    would otherwise be `"missing"`. Auto-reply already maps `"pending"` to its pending outcome in both lanes
+    (`agent-runner-result-payloads.ts`, `followup-delivery.ts`): no notice, no `replyOperation.fail`.
+  - Progress is never counted as delivered. A failure, a visible reply, a quiet settle wake (its reply is `"silent"`),
+    and a turn the hook did not end keep their outcome. CLI turns set no `sourceReplyDeliveryState` and keep the
+    notice: `60b67380c28d`'s fallback, which hid it after a CLI progress-only send, is removed with its helper
+    `hasVisibleNonFinalSourceReplyDeliveryEvidence`. Both files equal their `84672ae4eb64` blobs again.
+  - Net diff `84672ae4eb64..727d97e264fa`: `terminal-resolution.ts` (+21/-6) and 4 test files. The new tests build
+    the turn through the real `prepareAttempt` and `resolveEmbeddedRunTerminal` (`resolveSourceSendTurn` in
+    `terminal-resolution.test-support.ts`), and `agent-runner.direct-replies.test.ts` feeds that result, and a real
+    `buildCliRunResult`, through `runReplyAgent`.
+- The carry: `d2ca8b542dbe`, "port(v2026.12.14): carry upstream #226407 at 727d97e264fa", on
+  `upgrade-v2026.12.14-p226407b` from `fd2e2d217171`, in `c68acf-carry1214q`. It is the net diff above, applied
+  with `git apply -3` without conflicts. The fork's own `terminal-resolution.ts` changes (silent-stop nudge,
+  subagent reasoning-only exhaustion, `harnessEnforcesToolPolicy`) are in other hunks. `delivery-evidence.ts` and
+  `agent-runner-result-payloads.ts` stay at the 12.14 blobs `fd2e2d217171` restored. Neither PR head is an ancestor
+  of v2026.12.14, and no message there names #226407 or #226347 (positive control: #222918 is found).
+- Controls (mutate, run, restore byte-identical):
+  - The fix removed (`terminal-resolution.ts` at the base; on 12.14, at `fd2e2d217171`): both "leaves the reply
+    pending on the armed child wake" cases fail in `terminal-resolution.test.ts` (94 of 96 pass) and in
+    `direct-replies` (11 of 13 pass), on both trees.
+  - `terminalReply.disposition === "empty"` dropped: the failure case and the settle-wake silence and narration cases
+    fail. `"empty"` widened to `!== "visible"`: the settle-wake silence case fails. `endedAtPendingYield` forced
+    true: the optional no-armed-wake case fails. `60b67380c28d`'s payload fallback put back beside the fix: "keeps
+    the CLI notice after a progress-only send" fails. (PR tree only.)
+- Real Gateway, PR tree only: a scratch qa-lab test (not committed) starts the built Gateway (`dist/index.js`) with
+  the qa-channel transport and a scripted Responses provider. Turn 1 spawns a held child and yields with an
+  acknowledgment; turn 2 sends "Working on it: …" with `final=false`, then `sessions_yield` answers
+  `already_pending` and the hook ends the turn.
+  - `60b67380c28d` dist, 12:44Z: the channel gets "No answer was returned. Ask again if you still need one." after the
+    progress, and the dispatch logs `outcome=error`.
+  - `727d97e264fa` dist, 13:03Z: no notice; once the child is released the wake posts the resumed reply. The Gateway
+    logs its generic warning "visible channel turn dispatched with no queued reply payloads … cause=completed"
+    (`channels/turn/execution.ts`).
+- Tests on the carry, one file at a time, 2026-12-18 13:03-13:21Z: 48 files, 1352 passed, 0 failed.
+  - The acceptance list: `direct-replies` 13, `terminal-resolution` 96, `.settle-wake` 11, `attempt-result` 67,
+    `message-tool-terminal` 52, `execute.yield` 13, `cli-run-settlement` 57, `agent-runner.runreplyagent.e2e` 211
+    (with `--config test/vitest/vitest.e2e.config.ts`), and every importer of the changed files.
+    `provider-refusal.delivery` is not in 12.14.
+  - The fork's own patches: `terminal-resolution.silent-stop-guards` 17 and `.silent-stop-tool-error` 2 (the
+    silent-stop nudge), `settled-turn-finalization.answer-only` 6, `message-tool.noreply-guard` 21 (#218675),
+    `outbound-policy` 23 (#190572), and `terminal-resolution.subagent-reasoning-only` 1.
+  - On `727d97e264fa` (the PR's tree), 13:23-13:38Z: 43 files, 1397 passed, 0 failed.
+- `tsgo:core` 0 errors and `CI=1 tsgo:test:src` 22 shards, rc 0, on both trees; a planted TS2322 is reported by each
+  lane (rc 2) on the PR tree. `oxfmt --check`, `oxlint` and `git diff --check` are clean on the 5 files.
+- Upstream main: `git merge-tree --write-tree` of `727d97e264fa` with main `da07e1397403` (fetched 12:58Z, 488
+  commits past the PR's base) exits 0, so main was not merged. Of the 5 files, main changed `terminal-resolution.ts`
+  (one line, `hadPotentialSideEffects`) and the `direct-replies` test (a `historyDropped` case), in other hunks.
+- Deploy: **restart-only**. The commit changes `terminal-resolution.ts` and 4 test files; no schema version, Doctor,
+  migration, config schema or config docs file.
+- Not established:
+  - Live proof on a bot, and Telegram itself: the Gateway proof used the qa-channel transport. Nothing was pushed or
+    deployed.
+  - The Gateway proof ran on the PR tree's build; the carry was not built.
