@@ -8495,3 +8495,60 @@ re-running the legacy migration pass on every start).
 - **Dropped with the release-line jump:** the 12.14-only commits listed above (Control UI copy and scroll fixes, a
   startup trace, a lint fix); none is on the bots' Telegram path.
 - The 12.12 open decisions stand, as the 12.14 notes left them. #226407 stays out (being redesigned).
+
+### #226407 carried on 12.15 at 727d97e264fa (2026-12-18)
+
+At the coordinator's request, #226407, carried on 12.14 as `d2ca8b542dbe` (with its notes commit `1db5306b7098`,
+branch `upgrade-v2026.12.14-p226407b` in `c68acf-carry1214q`), is folded into 12.15. Everything here is local to the
+M4: no push, no PR comment, no deploy, nothing on mac-mini or rh-bot.
+
+- The carry: `37691a6014e7`, "port(v2026.12.15): carry upstream #226407 at 727d97e264fa", on `upgrade-v2026.12.15`
+  after the 12.15 notes (`4adc0b4c617a`). It is `d2ca8b542dbe` cherry-picked (`git cherry-pick --no-commit`) with no
+  conflicts; its added and removed lines equal `d2ca8b542dbe`'s in all 5 files. 12.15 changed `terminal-resolution.ts`
+  (comment removal, the truncated-reply notice moved to `terminal-notices.ts` by #219384, `currentUserIdempotencyKey`
+  from #222284), all in other hunks: the `quietSettleWake` condition and `completeEmbeddedRun`'s
+  `terminalReply`/`sourceReplyDeliveryState` block that the fix reads are the same as on 12.14. 12.15 did change two of
+  the files that consume `"pending"` (`payloads.ts`, `agent-runner-result-payloads.ts`); the `direct-replies` cases run
+  that path through `runReplyAgent`. Neither PR head (`60b67380c28d`, `727d97e264fa`) is an ancestor of v2026.12.15, and
+  no message there names #226407 or #226347 (positive control: #222918 is found).
+- Tests on `37691a6014e7`, one file at a time, 14:36-14:51Z: 42 files, 1,203 passed, 0 failed (two files run in two
+  Vitest projects each and are counted once).
+  - The acceptance list: `direct-replies` 13, `terminal-resolution` 96, `.settle-wake` 11, `attempt-result` 67,
+    `message-tool-terminal` 52, `execute.yield` 13, `cli-run-settlement` 58, and `agent-runner.runreplyagent.e2e` 220
+    (with `--config test/vitest/vitest.e2e.config.ts`).
+  - The fork's own patches beside it: `terminal-resolution.silent-stop-guards` 17 and `.silent-stop-tool-error` 2,
+    `settled-turn-finalization.answer-only` 6, `message-tool.noreply-guard` 21, `outbound-policy` 23, and
+    `terminal-resolution.subagent-reasoning-only` 1.
+  - Every other test that imports a changed file, directly or through `terminal-resolution.test-support.ts` or
+    `agent-command.restart-recovery.test-harness.ts`, and the tests of the production importer `run-loop.ts`
+    (`run-orchestrator.*`, `auth-controller.request-auth`): 28 files, all pass.
+- Control (mutate, run, restore byte-identical): with `terminal-resolution.ts` at the merge (the fix removed), both
+  "leaves the reply pending on the armed child wake" cases fail in `terminal-resolution.test.ts` (94 of 96 pass) and in
+  `direct-replies` (11 of 13), as on 12.14; `.settle-wake` passes 11 of 11.
+- `tsgo:core` 0 errors and `CI=1 tsgo:test:src` 22 shards, rc 0; a planted TS2322 in `terminal-resolution.ts` and in
+  `terminal-resolution.test.ts` is reported by its lane (rc 2). `oxfmt --check`, `oxlint` (0 warnings, 0 errors) and
+  `git diff --check` are clean on the 5 files.
+- Deploy: the port itself is restart-only (no schema version, Doctor, migration, config schema or config docs file).
+  The 12.15 upgrade under it still migrates each agent store from schema 47 to 48 at the first Gateway start (above).
+- Not established: live proof on 12.15. The 12.14 entry's Gateway proof ran on the PR tree's build.
+
+**The self-poll red, traced** (14:37-14:53Z). `server-model-catalog.selfpoll-boundary.test.ts`, inherited from the
+12.14 carry (above), fails on test ordering, not in the carried degrade.
+
+- Cause: the case's first catalog read runs right after `startGatewayServer` returns, while the Gateway's own startup
+  model-runtime publication for `main` supersedes the publication that read started, so the read rejects with
+  `PREPARED_MODEL_RUNTIME_PUBLICATION_SUPERSEDED`. Variants of the failing case on `37691a6014e7` (never committed; the
+  file restored byte-identical after each), one run each: as committed, it fails (superseded); the unscoped read retried
+  on that code resolves on attempt 2; a scoped read for `main` at the same moment, which the fork's degrade does not
+  touch, fails the same way; once a scoped `main` read has settled, the unscoped read resolves on its first try. The
+  degrade's own unit test, `prepared-model-catalog.test.ts`, passes alone at the merge (18 of 18).
+- History: the assertion arrived with the file in `24f405634cf` (2026-08-23, "fix(model-catalog): degrade unscoped
+  reads on multi-agent hosts and thread the TUI /models agentId"). The last recorded pass is `7ffd9d4e819` on the 11.11
+  carry (3 of 3, 2026-11-28). No 12.x qualification named the file, and the change that opened the race was not
+  bisected.
+- Proposed fix (test only, not made): let the startup publication settle before the unscoped read, as `7ffd9d4e819`
+  does for the first case. Blast radius: one fork-only test file, no production change. Not proposed: making read-only
+  published catalog reads join a replacement publication (the `refreshFullCatalog` path already does), which changes
+  upstream's `prepared-model-catalog.ts` for every catalog reader. One production caller can make the unscoped read
+  (`resolveGatewayModelSupportsImages` in `session-utils-model.ts`, when it has no `agentId`); how it fares in that
+  window was not measured.
