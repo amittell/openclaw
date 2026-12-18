@@ -8196,3 +8196,77 @@ comparisons in `c68acf-t1214` at 09:00Z and 15:07-15:16Z (a quota pause between)
   restarts stop during the shutdown drain (#195389); gateway startup keeps working with large session stores
   (#223582); the bundled Codex app-server and ACP are pinned to 0.178.0 (`db82ce468f3`).
 - **Open decisions:** the 12.12 list stands, as the 12.13 notes left it.
+
+### #226407 carry (2026-12-18)
+
+Alex's ruling on #226407, 2026-12-18T02:51Z: "Fix it, then carry". The PR is his fix for #226347, the false "No
+answer was returned. Ask again if you still need one." that AILYbot posted in a Telegram group on 2026-12-17 after a
+`final=false` message-tool send had already delivered the answer and a refused `sessions_yield` (`already_pending`)
+ended the turn with an empty final. Everything here is local to the M4: no push, no PR comment, no deploy, nothing on
+mac-mini or rh-bot.
+
+- The fix, `60b67380c28d` on `pr226407-fix` in `c68acf-fix226407`, one commit on the GitHub head `41212067b738`
+  (base `84672ae4eb64`), answers the review of that head:
+  - Copilot and Codex (P1): `messagingToolSentTexts`/`MediaUrls` hold sends to any conversation, so a send to
+    another chat suppressed the requester's missing-answer notice. The fallback now reads only message-tool targets
+    and source-reply payloads marked `sourceReplyFinal: false`, a marker the runtimes set only on sends delivered to
+    the current source, through `hasVisibleNonFinalSourceReplyDeliveryEvidence` in `delivery-evidence.ts`.
+  - Copilot and Codex (P1): the fallback ran on failed turns, so a progress send followed by `tool_result_mismatch`
+    dropped the failure notice. It now requires `successfulTerminal`.
+  - Codex: the explanatory comment block is removed.
+  - Found while running the importers: reading the source target made the fallback reach `message_tool_only`
+    turns, and upstream's "attests only terminal source delivery (sourceReplyFinal=false)" in
+    `agent-runner.private-final.runreplyagent.test.ts` failed (it passes at `41212067b738`, whose fixture sets no
+    `messagingToolSentTexts`). The fallback now also requires `sourceReplyDeliveryMode !== "message_tool_only"`,
+    the guard set `canCompleteFromMessagingToolDuplicate` already uses.
+- The carry: `73c6e3db33a0`, "port(v2026.12.14): carry upstream #226407 at 60b67380c28d", on
+  `upgrade-v2026.12.14-p226407` from `5c38a856485b`, in `c68acf-carry1214p`. It is the PR's net diff
+  (`84672ae4eb64..60b67380c28d`, 3 files). Neither head is an ancestor of v2026.12.14 and no message there names
+  #226407 or #226347 (positive control: #222918 is found). The fork changes none of the 3 files: each is 12.14's
+  blob at `5c38a856485b`. Two hunks conflicted with 12.14 lines that main at the PR's base lacks, and both keep both
+  sides: the new helper goes above `hasCompletedSourceReplyDeliveryEvidence`, which keeps its 12.14 doc comment, and
+  the new const follows 12.14's `committedMessagingToolSourceReplyDelivery`. The carried `+`/`-` lines equal the net
+  diff's (91 lines, `cmp` identical).
+- Controls (`agent-runner.direct-replies.test.ts`, 11 cases; mutate, run, restore byte-identical), at both
+  `60b67380c28d` and `73c6e3db33a0`:
+  - The source-marker filter replaced by `true`: "keeps the missing-answer notice when the in-turn send went to
+    another conversation" fails, 10 pass.
+  - `successfulTerminal` removed: "surfaces a terminal failure after a non-final send to the source" fails, 10 pass.
+  - The payloads file before the PR (`84672ae4eb64`; on 12.14, `5c38a856485b`): the incident case "stays quiet when
+    a substantive answer was already delivered in-turn" fails, 10 pass.
+  - The `message_tool_only` guard removed: the private-final case above fails, 31 of 32 pass.
+  - At `60b67380c28d` only, the GitHub head's payloads file: both new cases fail, 9 pass.
+- Tests on the carry, one file at a time (`node scripts/run-vitest.mjs run <file> --maxWorkers=1`,
+  `TMPDIR=/Volumes/m4-store/alex/tt226`, `OPENCLAW_INTERNAL_WORKER_TMPDIR=/Volumes/m4-store/alex/tt226w`),
+  2026-12-18 03:31-03:40Z: 15 files, 491 passed, 0 failed.
+  - `agent-runner.direct-replies` 11, and every test file importing either changed module:
+    `delivery.custody.integration` 6, `delivery-evidence` 16, `run.incomplete-turn.classification` 16,
+    `agent-runner.private-final.runreplyagent` 32, `automation-reply.delivery` 14, `followup-runner` 37,
+    `waiting-status.delivery` 31.
+  - Beside them: `agent-runner.misc.runreplyagent` 48 (the PR's comment says its first head broke 2 cases here) and
+    `agent-runner.runreplyagent.e2e` 211 (with `--config test/vitest/vitest.e2e.config.ts`).
+  - The fork's own patches nearby: `terminal-resolution.silent-stop-guards` 17 and `.silent-stop-tool-error` 2 (the
+    silent-stop nudge), `settled-turn-finalization.answer-only` 6, `message-tool.noreply-guard` 21 (#218675) and
+    `outbound-policy` 23 (#190572).
+  - On `60b67380c28d` (the PR's tree), the importers, `misc` and the e2e file: 11 files, 484 passed, 0 failed
+    (`followup-runner` 41, e2e 229, and `provider-refusal.delivery` 40, which 12.14 does not have).
+- `tsgo:core` 0 errors, `CI=1 tsgo:test:src` 22 shards and 0 errors, on both trees; a planted TS2322 in
+  `agent-runner-result-payloads.ts` and in `agent-runner.direct-replies.test.ts` is reported by each lane (rc 2) and
+  restores byte-identical. `oxfmt --check`, `oxlint` and `git diff --check` are clean on the 3 files.
+- Upstream main: `git merge-tree --write-tree` of `60b67380c28d` exits 0 (no conflict) with main `c827e8da4a3f`
+  (fetched 03:05Z, 184 commits past the PR's base) and with `387d00bed701` (03:44Z, 202 past), so main was not
+  merged. Of the 3 files, main changed only the test file (a `historyDropped` case). On a local merge commit of
+  `c827e8da4a3f` and `60b67380c28d`: `direct-replies` 12, `private-final` 32, `misc` 48, `provider-refusal` 40,
+  `waiting-status` 31 and `automation-reply` 14 pass, 177 of 177.
+- Deploy: **restart-only**. The commit changes `delivery-evidence.ts`, `agent-runner-result-payloads.ts` and one
+  test file; no schema version, Doctor, migration, config schema or config docs file.
+- Not established:
+  - Live proof on a bot. Nothing was pushed or deployed.
+  - The incident's delivery mode. The fallback applies outside `message_tool_only` only; the PR body says the
+    incident ran with the default (not `message_tool_only`), and the bot's config was not read. If that Telegram
+    group resolves to `message_tool_only` (`messages.groupChat.visibleReplies: "message_tool"`), this carry does not
+    change the incident.
+  - Codex's progress-only case stays open by design: outside `message_tool_only`, a visible `final=false` send to the
+    source followed by a successful empty final now completes quietly whatever the send said.
+  - ClawSweeper's review of #226347 recommends a different shape (carry a pending outcome for the `already_pending`
+    wait instead of treating progress as the answer). This carry follows the PR.
