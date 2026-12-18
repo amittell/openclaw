@@ -24,11 +24,9 @@ type ContextBoundary = Extract<SessionTreeEntry, { type: "compaction" | "reset" 
 const SESSION_HISTORY_PRELUDE = Symbol.for("openclaw.sessionHistoryPrelude");
 
 function isExcludedCustomMessage(entry: Extract<SessionTreeEntry, { type: "custom_message" }>) {
-  // Existing failure receipts predate the generic context exclusion marker.
   return entry.excludeFromContext === true || entry.customType === "run-failed-before-reply";
 }
 
-/** The same semantic cut is used before payload acquisition and when building messages. */
 function resolveSessionContextWindow(
   entries: readonly { id: string; type: string; firstKeptEntryId?: string }[],
 ): { boundaryIndex: number; firstKeptIndex: number } {
@@ -45,11 +43,9 @@ function resolveSessionContextWindow(
   };
 }
 
-/** Project persisted session entries into the message shared by replay and summarization. */
 export function projectSessionEntryMessage(entry: SessionTreeEntry): AgentMessage | undefined {
   switch (entry.type) {
     case "message":
-      // Display-only history stays persisted but never enters replay or summarization.
       return "excludeFromContext" in entry.message && entry.message.excludeFromContext === true
         ? undefined
         : entry.message;
@@ -73,7 +69,6 @@ export function projectSessionEntryMessage(entry: SessionTreeEntry): AgentMessag
   }
 }
 
-/** Payload-free context selection; invalid placements are validated only when selected. */
 export type SessionContextEntryFact = {
   id: string;
   type: SessionTreeEntry["type"];
@@ -84,7 +79,6 @@ export type SessionContextEntryFact = {
   excluded: boolean;
   promptBoundary: boolean;
   promptUpdate: boolean;
-  /** `invalid` keeps the validator's reason, so the throw at selection names the failed check. */
   placementResultIds?: readonly string[] | { invalid: string };
 };
 
@@ -146,7 +140,6 @@ type ContextSelectionSource<T> = {
   excluded: (entry: T) => boolean;
 };
 
-/** Array callers preserve entry identities and lazy projection/validation timing. */
 export function* iterateSessionContextEntries<T extends SessionTreeEntry>(
   pathEntries: readonly T[],
 ) {
@@ -165,7 +158,6 @@ export function* iterateSessionContextEntries<T extends SessionTreeEntry>(
   });
 }
 
-/** Select the canonical window using only navigation and tool-pairing facts. */
 export function* iterateSessionContextEntryFacts<T extends SessionContextEntryFact>(
   pathEntries: readonly T[],
 ) {
@@ -189,7 +181,6 @@ function* iterateContextSource<T extends ContextEntry>(
   source: ContextSelectionSource<T>,
 ): Generator<{ entry: T; placement?: T; context: "current" | "retained" | "reset-retained" }> {
   const { boundaryIndex, firstKeptIndex } = resolveSessionContextWindow(pathEntries);
-  // A rebuilt prefix retires prompt overrides; retained turns still own their runtime facts.
   const operatorBoundaryIndex = pathEntries.findLastIndex(source.promptBoundary);
   const boundary = pathEntries[boundaryIndex];
   let byId: Map<string, T> | undefined;
@@ -342,7 +333,6 @@ export function countCompactionShadowedEntries(
     .filter((entry) => entry.type === "message" || isBoundaryType(entry.type)).length;
 }
 
-/** Hydrate selected messages lazily so bounded consumers can stop before later payloads. */
 export function* iterateSessionContextMessages<T extends SessionTreeEntry>(
   pathEntries: readonly T[],
   readEntry: (entry: T) => SessionTreeEntry = (entry) => entry,
@@ -355,7 +345,6 @@ export function* iterateSessionContextMessages<T extends SessionTreeEntry>(
   }
 }
 
-/** Project one selected entry without changing its canonical position or retained context. */
 export function projectSessionContextMessage<T extends SessionTreeEntry>(
   {
     entry,
@@ -371,7 +360,6 @@ export function projectSessionContextMessage<T extends SessionTreeEntry>(
   if (hydrated.type === "branch_summary" && !hydrated.summary) {
     return undefined;
   }
-  // Explicit reset retention can include otherwise excluded user/assistant messages.
   let message =
     placement && hydrated.type === "message"
       ? projectPlacedBackgroundResultMessage(hydrated.message)
@@ -434,7 +422,6 @@ export function withCompactionCheckpointHandle<T extends SessionTreeEntry>(
   };
 }
 
-/** Build model context from an ordered session branch and its latest state markers. */
 export function buildSessionContext(
   pathEntries: readonly SessionTreeEntry[],
   options?: BuildSessionContextOptions,

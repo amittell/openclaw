@@ -49,8 +49,6 @@ function streamTransportOptions(
   return options as Record<string, unknown>;
 }
 
-// Mirrors the shared anthropic-messages transport output: cache boundary already
-// split (uncached dynamic suffix) and all four cache_control markers allocated.
 function buildBudgetedTransportPayload() {
   return {
     system: [
@@ -129,6 +127,22 @@ describe("createAnthropicVertexStreamFn", () => {
   beforeAll(async () => {
     ({ createAnthropicVertexStreamFn, createAnthropicVertexStreamFnForModel } =
       await import("./stream-runtime.js"));
+  });
+
+  it("uses resolver defaults only when no environment override is supplied", () => {
+    vi.stubEnv("ANTHROPIC_VERTEX_PROJECT_ID", "default-project");
+    vi.stubEnv("GOOGLE_CLOUD_LOCATION", "us-east5");
+    const { deps, anthropicVertexCtorMock, googleAuthClient } = createStreamDeps();
+    createAnthropicVertexStreamFnForModel({}, undefined, deps);
+    createAnthropicVertexStreamFnForModel(
+      {},
+      { GOOGLE_CLOUD_PROJECT: "explicit-project", CLOUD_ML_REGION: "global" },
+      deps,
+    );
+    expect(anthropicVertexCtorMock.mock.calls).toEqual([
+      [{ googleAuth: googleAuthClient, projectId: "default-project", region: "us-east5" }],
+      [{ googleAuth: googleAuthClient, projectId: "explicit-project", region: "global" }],
+    ]);
   });
 
   it("omits projectId when ADC credentials are used without an explicit project", () => {

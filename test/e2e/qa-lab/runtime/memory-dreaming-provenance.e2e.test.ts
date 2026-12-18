@@ -59,8 +59,6 @@ afterEach(async () => {
   }
 });
 
-// Detached session-memory writes and remote cron state expose no completion
-// promise to this client. Observe their facts until Vitest cancels the test.
 async function waitFor<T>(
   signal: AbortSignal,
   label: string,
@@ -116,7 +114,6 @@ function configureMemoryProof(
     minUniqueQueries?: number;
   } = { enabled: true, limit: 20, minScore: 1 },
 ): OpenClawConfig {
-  // The Gateway supplies a fresh config to this fixture-owned mutation callback.
   const defaults = ((cfg.agents ??= {}).defaults ??= {});
   ((defaults.compaction ??= {}).memoryFlush ??= {}).enabled = false;
   const hooks = ((cfg.hooks ??= {}).internal ??= {});
@@ -182,7 +179,6 @@ async function startMemoryGateway(
     repoRoot: path.resolve(import.meta.dirname, "../../../.."),
     providerBaseUrl: `${mock.baseUrl}/v1`,
     providerMode: "mock-openai",
-    // Cron captures a stored account; the QA harness stages one for openai.
     primaryModel: `${provider}/gpt-5.6-luna`,
     alternateModel: `${provider}/gpt-5.6-luna-alt`,
     transportBaseUrl: "http://127.0.0.1:9",
@@ -259,7 +255,13 @@ describe("memory provenance through a real Gateway", () => {
       const observerPath = path.join(progressObserverDir, "observer.mjs");
       await fs.writeFile(
         observerPath,
-        `import { onInternalDiagnosticEvent } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "dist/plugin-sdk/diagnostic-runtime.js")).href)};
+        `import { createRequire } from "node:module";
+const root = ${JSON.stringify(pathToFileURL(path.join(repoRoot, "package.json")).href)};
+const { tsImport } = createRequire(root)("tsx/esm/api");
+const { onInternalDiagnosticEvent } = await tsImport(
+  ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src/infra/diagnostic-events.ts")).href)},
+  { parentURL: root, tsconfig: ${JSON.stringify(path.join(repoRoot, "tsconfig.json"))} },
+);
 const runs = new Map();
 onInternalDiagnosticEvent((event) => {
   if (!event.reason?.startsWith("before_agent_reply:dreaming:") || !event.sessionKey?.includes(":cron:")) return;
@@ -553,7 +555,6 @@ onInternalDiagnosticEvent((event) => {
         return cron.jobs?.find((job) => job.name === "Memory Dreaming Promotion");
       });
       await runDreaming(signal, activeGateway, dreamingJob.id);
-      // Consolidation sends source candidates as JSON; diary requests use prose.
       const consolidationRequest = await waitForRequest(
         signal,
         cursor,

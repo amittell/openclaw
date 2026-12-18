@@ -185,8 +185,6 @@ exit 17
         .join("\n");
       const bin = join(root, "bin");
       mkdirSync(bin);
-      // Keep the real survivor shell entry paths and npm resolution; only the
-      // application boundary is a CLI that installs its configured plugin.
       writeFileSync(
         join(bin, "openclaw"),
         `#!/usr/bin/env bash
@@ -322,14 +320,11 @@ node -e 'const assert=require("node:assert/strict"); for(const name of ["opencla
         "scripts/e2e/lib/upgrade-survivor/update-first-hop-compat.sh",
         "utf8",
       );
-      const functions = ["setup_lane", caller].map((name) => {
-        const start = source.indexOf(`${name}() {`);
-        const end = source.indexOf("\n}\n", start);
-        if (start < 0 || end < start) {
-          throw new Error(`Missing first-hop owner ${name}`);
-        }
-        return source.slice(start, end + 3);
-      });
+      const start = source.indexOf(`${caller}() {`);
+      const end = source.indexOf("\n}\n", start);
+      if (start < 0 || end < start) {
+        throw new Error(`Missing first-hop owner ${caller}`);
+      }
       await withPublishedRegistry(
         root,
         signal,
@@ -338,41 +333,21 @@ node -e 'const assert=require("node:assert/strict"); for(const name of ["opencla
             `
 set -euo pipefail
 source "$HELPER"
-${functions.join("\n")}
+${source.slice(start, end + 3)}
 registry_before="$NPM_CONFIG_REGISTRY"
-fixture_cache="$npm_config_cache"
-SOURCE_PACKAGE="$PUBLISHED_TARBALL"
-source_version="${version}"
-ACCOUNT_HOME="$ARTIFACT_DIR"
-BASE_PATH="$PATH"
 baseline_installed=0
-baseline_ready=0
-mkdir() { :; }
-first_hop_timing() { :; }
-docker_e2e_print_log() { cat "$1"; }
-assert_installed_build() { :; }
-openclaw() { :; }
-wait_service_active() { :; }
-record_service_state() { :; }
-install_update_restart_systemctl_shim() {
-  printf '123\\n' >"$OPENCLAW_UPGRADE_SURVIVOR_SYSTEMCTL_SHIM_PID_FILE"
-}
-npm() {
-  test "$1" = install && test "$5" = "$PUBLISHED_TARBALL" || return 1
-  npm_config_cache="$fixture_cache" NPM_CONFIG_CACHE="$fixture_cache" command npm install --prefix "$BASELINE_INSTALL" "$PUBLISHED_TARBALL" --ignore-scripts --no-fund --no-audit --package-lock=false || return 1
-  node -e 'const assert=require("node:assert/strict"); assert.equal(require(process.env.BASELINE_INSTALL+"/node_modules/@openclaw/ai/package.json").provenance,"published");' || return 1
+setup_lane() {
+  npm install --prefix "$BASELINE_INSTALL" "$PUBLISHED_TARBALL" --ignore-scripts --no-fund --no-audit --package-lock=false
+  node -e 'const assert=require("node:assert/strict"); assert.equal(require(process.env.BASELINE_INSTALL+"/node_modules/@openclaw/ai/package.json").provenance,"published");'
+  printf '123\\n' >"$ARTIFACT_DIR/$1-before.pid"
   baseline_installed=1
 }
-openclaw_e2e_wait_gateway_ready() {
-  test "$baseline_installed" = 1 && test "$1" = 123 && test "$4" = "$EXPECTED_PORT" || exit 1
-  baseline_ready=1
-}
 run_update() {
-  test "$baseline_installed" = 1 && test "$baseline_ready" = 1 || exit 1
+  test "$baseline_installed" = 1 || exit 1
   test "$NPM_CONFIG_REGISTRY" = "$registry_before" || exit 1
   test "$npm_config_registry" = "$registry_before" || exit 1
   test "$BUN_CONFIG_REGISTRY" = "$registry_before" || exit 1
-  npm_config_cache="$fixture_cache" NPM_CONFIG_CACHE="$fixture_cache" command npm install --prefix "$CANDIDATE_INSTALL" "$ROOT_TARBALL" --ignore-scripts --no-fund --no-audit --package-lock=false || exit 1
+  npm install --prefix "$CANDIDATE_INSTALL" "$ROOT_TARBALL" --ignore-scripts --no-fund --no-audit --package-lock=false || exit 1
   node -e 'const assert=require("node:assert/strict"); for(const name of ["openclaw","@openclaw/ai"]) assert.equal(require(process.env.CANDIDATE_INSTALL+"/node_modules/"+name+"/package.json").provenance,"candidate");' || exit 1
   exit 0
 }
@@ -383,7 +358,6 @@ run_update() {
               OPENCLAW_NPM_REGISTRY_UPSTREAM: upstream,
               HELPER: resolve(SCRIPT),
               CALLER: caller,
-              EXPECTED_PORT: caller === "run_positive_hops" ? "18792" : "18791",
               ARTIFACT_DIR: root,
               ADMISSION_PROTOCOL: "0",
               NEGATIVE_PACKAGE: "unused-before-update-boundary",
@@ -431,7 +405,6 @@ run_update() {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       copyFileSync(file, join(root, file));
     }
-    // Bootstrap is outside this wiring test; the registry and child lifetime are real.
     writeFileSync(
       join(bin, "npm"),
       '#!/bin/sh\nif [ "$1" = --version ]; then printf "12.0.2\\n"; fi\n',

@@ -130,7 +130,6 @@ suite.define(() => {
           : {}),
         __openclaw: { id: "failure", seq: reloadActive ? 2 : 3, runId },
       };
-      // History is display-projected; custom receipts have no session.message event.
       const settled = {
         sessionId: active.sessionId,
         sessionInfo: failed,
@@ -170,15 +169,12 @@ suite.define(() => {
       if (reloadActive) {
         const retry = page.getByRole("button", { name: "Try again", exact: true });
         if (nativeGuidance) {
-          const title = failure.locator(".chat-run-failure__title");
-          await title.waitFor();
-          expect(await title.textContent()).toBe(summary);
+          await failure.getByText(summary, { exact: true }).waitFor();
           expect(await retry.count()).toBe(0);
           expect(await draft.inputValue()).toBe("Keep this unsent draft");
           expect(await gateway.getRequests("chat.send")).toHaveLength(0);
           await page.reload();
-          await title.waitFor();
-          expect(await title.textContent()).toBe(summary);
+          await failure.getByText(summary, { exact: true }).waitFor();
           expect(await gateway.getRequests("chat.send")).toHaveLength(0);
           expect(await gateway.getRequests("sessions.reset")).toHaveLength(0);
           return;

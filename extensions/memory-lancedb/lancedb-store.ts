@@ -23,7 +23,6 @@ import {
 } from "./lancedb-schema.js";
 import type { MemoryCategory } from "./memory-policy-data.js";
 
-// LanceDB's CJS serializer needs Arrow datatypes from the same module instance.
 const { Field, FixedSizeList, Float32, Float64, Schema, Utf8, makeBuilder, Table }: typeof Arrow =
   createRequire(import.meta.url)("apache-arrow");
 
@@ -57,10 +56,6 @@ export type MemorySearchResult = {
 };
 
 type MemoryReadGuard = MemoryScopeOptions & {
-  /**
-   * Runs once the table is prepared, synchronously before the read is dispatched. A caller
-   * whose authority can lapse during that preparation throws here to stop the read.
-   */
   beforeRead?: () => void;
 };
 
@@ -193,7 +188,6 @@ export class MemoryDB {
 
   private async ensureInitialized(): Promise<void> {
     if (this.table) {
-      // Retained handles need an explicit refresh to observe external commits.
       await this.table.checkoutLatest();
       return;
     }
@@ -216,7 +210,6 @@ export class MemoryDB {
       const lancedb = await loadLanceDbModule();
       db = await lancedb.connect(this.dbPath, { storageOptions: this.storageOptions });
       const tables = await db.tableNames();
-      // A competing initializer may need to retry startup before its first version is readable.
       table = tables.includes(MEMORY_TABLE_NAME)
         ? await db.openTable(MEMORY_TABLE_NAME)
         : await db.createEmptyTable(MEMORY_TABLE_NAME, createMemoryTableSchema(this.vectorDim), {
@@ -547,7 +540,6 @@ export class MemoryDB {
           table = await connection.openTable(MEMORY_TABLE_NAME);
           const before = await table.stats();
           assertCurrent();
-          // The default prunes seven-day-old versions. Preserve all version history.
           await table.optimize({ cleanupOlderThan: new Date(0), deleteUnverified: false });
           const after = await table.stats();
           if (after.numRows !== before.numRows) {
@@ -570,7 +562,6 @@ export class MemoryDB {
   close(): Promise<void> {
     this.closed = true;
     this.closing ??= (async () => {
-      // Native calls are not cancellable; retain custody until accepted work settles.
       await Promise.allSettled(this.pending);
       this.table?.close();
       this.db?.close();

@@ -1,7 +1,6 @@
 import { containsAsciiControlCharacter } from "@openclaw/normalization-core/string-normalization";
 import type { McpAppDiscoveredServer } from "../../../src/shared/mcp-app-extensions.js";
 
-/** Internal server names and vendor plugin identities are different namespaces. */
 export type McpAppRoute = { toolName: string; deepLink: string } & (
   | { kind: "server"; serverName: string }
   | { kind: "plugin"; pluginId: string; marketplace?: string }
@@ -35,7 +34,6 @@ export function parseMcpAppLink(value: string): McpAppRoute | null {
     return null;
   }
   try {
-    // Split before decoding: a percent-encoded @ belongs to the plugin id.
     const parts = native ? match[1].split("@") : [match[1]];
     if (parts.length > 2 || !parts[0] || (parts.length === 2 && !parts[1])) {
       return null;
@@ -96,7 +94,6 @@ export function matchesMcpAppRoute(server: McpAppDiscoveredServer, route: McpApp
     : server.pluginId === route.pluginId && server.marketplace === route.marketplace;
 }
 
-/** Discovery owns this mapping. Ambiguous/missing identities are not guessed. */
 export function resolveMcpAppRouteServer(
   servers: readonly McpAppDiscoveredServer[],
   route: McpAppRoute,

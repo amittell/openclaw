@@ -1,4 +1,3 @@
-/** Cloneable facts needed to deliver one committed cron notification. */
 import type { ReplyPayload } from "../../auto-reply/reply-payload.js";
 import { normalizeOptionalAgentId, parseAgentSessionKey } from "../../routing/session-key.js";
 import { hasExplicitCronDeliveryTarget } from "../delivery-target-validation.js";
@@ -84,7 +83,6 @@ export type CronFailureAlertRoute = {
   alternateRoute: boolean;
 };
 
-/** Select the same destination for the transport and its paired failure notice. */
 export function resolveCronFailureAlertSessionRoute(
   job: CronNotificationJob,
   agentId: string,

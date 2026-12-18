@@ -1,5 +1,6 @@
 import type { Model } from "openclaw/plugin-sdk/llm";
 import { describe, expect, it } from "vitest";
+import { COMPACTION_ATTEMPT_CUSTOM_TYPE } from "../usage.js";
 import {
   createAssistant,
   createAssistantResultStream,
@@ -66,6 +67,13 @@ describe("AgentSession compaction commit guards", () => {
       { status: "skipped", reason: expect.stringContaining("leaf moved") },
     ]);
     expect(sessionManager.getEntries().some((entry) => entry.type === "compaction")).toBe(false);
-    expect(sessionManager.getLeafId()).toBe(concurrentAppendId);
+    // Nothing is committed over the concurrent append; 12.15's #214648 still records the billed
+    // summary request after it, as it does for every refused compaction.
+    const branch = sessionManager.getBranch();
+    const appended = branch.findIndex((entry) => entry.id === concurrentAppendId);
+    expect(appended).toBeGreaterThanOrEqual(0);
+    expect(branch.slice(appended + 1)).toEqual([
+      expect.objectContaining({ type: "custom", customType: COMPACTION_ATTEMPT_CUSTOM_TYPE }),
+    ]);
   });
 });

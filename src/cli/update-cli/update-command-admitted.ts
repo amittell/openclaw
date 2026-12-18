@@ -53,7 +53,6 @@ export async function runAdmittedUpdate(
       ? initialization.refusal.report.serviceRoot
       : initialization.target.managedServiceRoot
     : prepared.servicePlan?.serviceRoot;
-  // Service/state admission may use A while the executor updates B and retains A.
   const executorRoot = initialization
     ? initialization.refusal
       ? initialization.refusal.report.root
@@ -147,8 +146,6 @@ export async function runAdmittedUpdate(
           if (inputOpts.dryRun || !prepared.controlPlaneUpdateSentinelMeta?.handoffId) {
             return execute();
           }
-          // The admitted helper owns native stop and recovery for this invocation.
-          // A handoff tuple alone never grants authority to an ordinary service caller.
           const fence =
             run.executorFence ??
             (await executor.enter(executorRoot, { preflight: true, serviceRoot }));
@@ -170,7 +167,6 @@ export async function runAdmittedUpdate(
         ? executeWith(initialization.executor)
         : withUpdateCommandExecutor(run.runId, executeWith, executorOptions));
     } catch (error) {
-      // Execution owns recovery; only failures before execution starts are terminalized here.
       if (!executionStarted && admittedRun) {
         throw await prepareUnexpectedUpdateCommandFailure(error, {
           ...inputOpts,

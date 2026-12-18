@@ -87,7 +87,6 @@ export async function persistAccessProgramTranscriptNotice(
   );
 }
 
-/** Record an operational fact through the existing run owner, never a provider input. */
 export async function persistModelFallbackTranscriptNotice(
   params: EmbeddedAgentRunEntryParams<EmbeddedAgentRunResult>,
   notice: {
@@ -175,8 +174,6 @@ export async function persistModelFallbackTranscriptNotice(
       log.warn("Model fallback transcript notice was not persisted.");
     }
   } catch {
-    // The fallback remains usable when storage fails or its original source closes.
-    // Do not include raw provider diagnostics in this operational notice or warning.
     log.warn("Model fallback transcript notice was not persisted.");
   }
   return false;

@@ -51,10 +51,6 @@ export const cfg = { agents: { entries: { main: {} } } };
 export let stateDir: string;
 export let cron: CronService;
 
-/**
- * Seeds the requester session's creator. Pass an email when the test runs scheduled occurrences:
- * those check that the creator's recorded human owner exists as a real profile.
- */
 export function installRequesterCronAuthorityTestHooks(
   createdActor: SessionCreatedActor | (() => SessionCreatedActor) | string = CREATOR,
 ) {
@@ -99,7 +95,6 @@ export function admission(runId: string, client: GatewayClient, childSessionKey?
     resolvedSessionKey: SESSION,
     sessionId: SESSION_ID,
     client,
-    // The grant admission gives this client's connect scopes.
     grant: decideTurnGrant(client.connect.scopes ?? []),
     request: { message: "Update the maintenance automation", idempotencyKey: runId },
     inputProvenance: childSessionKey

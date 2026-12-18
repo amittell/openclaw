@@ -10,6 +10,7 @@ import {
   prepareSystemAgentRunAdmission,
 } from "../agents/admitted-run-context.js";
 import { isAgentToolExecutionAvailable } from "../agents/agent-tool-availability.js";
+import { resolveSpawnRequesterConversationTarget } from "../agents/spawn-requester-origin.js";
 import { createAgentToolsSandboxContext } from "../agents/test-helpers/agent-tools-sandbox-context.js";
 import { createHostSandboxFsBridge } from "../agents/test-helpers/host-sandbox-fs-bridge.js";
 import {
@@ -17,6 +18,7 @@ import {
   wrapToolWithGatewayCallerIdentity,
 } from "../agents/tools/gateway-caller-context.js";
 import * as gatewayTools from "../agents/tools/gateway.js";
+import * as spawnTools from "../agents/tools/sessions-spawn-tool.js";
 import { setRuntimeConfigSnapshot } from "../config/io.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
@@ -41,16 +43,13 @@ import {
 } from "../test-utils/channel-plugins.js";
 import { computerCapabilities } from "./desktop/computer.test-support.js";
 import {
-  McpLoopbackToolCache,
   resolveMcpLoopbackPolicyTools,
   resolveMcpLoopbackScopedTools,
 } from "./mcp-http.runtime.js";
 import { registerGatewayToolFinalEffectTests } from "./tool-resolution.effects.test-support.js";
 import { resolveGatewayScopedTools } from "./tool-resolution.js";
 
-async function resolveTools(
-  overrides: Partial<Parameters<typeof resolveGatewayScopedTools>[0]> = {},
-) {
+async function resolveTools(overrides: Partial<Parameters<typeof resolveGatewayScopedTools>[0]>) {
   return await resolveGatewayScopedTools({
     cfg: {},
     sessionKey: "agent:main:main",
@@ -79,7 +78,6 @@ it.each([
   });
   const askUser = result.tools.find((tool) => tool.name === "ask_user");
   if (expected === "absent") {
-    // Config policy still removes it; only per-turn facts keep a session's listing.
     expect(askUser).toBeUndefined();
     return;
   }
@@ -177,10 +175,8 @@ it("retains a computer execution across MCP catalog rebuilds and releases it wit
       } else {
         throw new Error(`Unexpected Gateway method: ${method}`);
       }
-      // The fixture implements the generic Gateway wire response boundary.
       return response as T;
     });
-  const cache = new McpLoopbackToolCache();
   const expectOrdinaryActions = (parameters: unknown) => {
     for (const action of restrictedActions) {
       expect(parameters).not.toMatchObject({
@@ -190,10 +186,9 @@ it("retains a computer execution across MCP catalog rebuilds and releases it wit
   };
   const resolveComputer = async (index: number) => {
     const admittedRunContext = contexts[index]!;
-    const resolved = await cache.resolve({
+    const resolved = await resolveMcpLoopbackScopedTools({
       cfg,
       admittedRunContext,
-      grantToken: `computer-grant-${index}`,
       context: {
         sessionKey: "agent:main:computer",
         senderIsOwner: true,
@@ -222,7 +217,6 @@ it("retains a computer execution across MCP catalog rebuilds and releases it wit
     releaseAgentRunDelegatedAuthority(approval);
     await first.execute("after-approval", { action: "screenshot" });
     expect(closes).toEqual([]);
-    cache.clear();
     const rebuilt = await resolveComputer(0);
     await rebuilt.execute("rebuilt-observation", { action: "screenshot", target: "node" });
     expectOrdinaryActions(rebuilt.parameters);
@@ -238,9 +232,22 @@ it("retains a computer execution across MCP catalog rebuilds and releases it wit
   } finally {
     admissions.forEach((admission) => admission.close());
     await commands.get("screen.snapshot")?.onDisconnect?.();
-    cache.clear();
     transport.mockRestore();
   }
+});
+
+it("keeps the parent room when spawning from a threaded CLI turn", async () => {
+  using spawn = vi.spyOn(spawnTools, "createSessionsSpawnTool");
+  await resolveTools({
+    messageProvider: "matrix",
+    currentConversationOrigin: "run-bound-grant",
+    currentChannelId: "!room:example.org",
+    currentThreadTs: "t-123",
+  });
+  expect(resolveSpawnRequesterConversationTarget(spawn.mock.calls[0]?.[0] ?? {})).toEqual({
+    to: "!room:example.org",
+    threadId: "t-123",
+  });
 });
 
 it("adds the message tool for Telegram room delivery", async () => {
@@ -295,11 +302,10 @@ it("keeps default-agent credentials out of unbound gateway calls", async () => {
   expect(toolNames(grantBound)).toContain("view_image");
 });
 
-it("keeps unknown and disabled model vision distinct in cached tools", async () => {
-  const cache = new McpLoopbackToolCache();
+it("keeps unknown and disabled model vision distinct in loopback tools", async () => {
   const cfg = { tools: { allow: ["computer"] } };
   for (const modelHasVision of [undefined, false]) {
-    const result = await cache.resolve({
+    const result = await resolveMcpLoopbackScopedTools({
       cfg,
       context: {
         sessionKey: "agent:main:vision-context",
@@ -449,7 +455,6 @@ it("keeps mediated filesystem tools on the prepared sandbox bridge", async () =>
   await expect(fs.stat(path.join(host, "created.txt"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-// The Gateway runs a CLI chat's OpenClaw tools, so the session's mode bounds an owner's turn too.
 it("bounds an owner's loopback file tools to the session root of a mode-set session", async () => {
   const root = tempDirs.make("openclaw-mode-root-");
   const outside = path.join(tempDirs.make("openclaw-mode-out-"), "x.txt");

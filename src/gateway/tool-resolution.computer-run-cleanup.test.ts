@@ -3,7 +3,7 @@ import { prepareSystemAgentRunAdmission } from "../agents/admitted-run-context.j
 import { setRuntimeConfigSnapshot } from "../config/io.js";
 import { getAgentRunRegistryState } from "../infra/agent-run-registry-state.js";
 import { expectCollected } from "../test-utils/retention.js";
-import { McpLoopbackToolCache } from "./mcp-http.runtime.js";
+import { resolveMcpLoopbackScopedTools } from "./mcp-http.runtime.js";
 import { resolveGatewayScopedTools } from "./tool-resolution.js";
 
 const cfg = { plugins: { enabled: false }, tools: { allow: ["computer"] } };
@@ -15,27 +15,25 @@ beforeEach(() => setRuntimeConfigSnapshot({}));
 it("releases rebuilt MCP tool sets while their run stays open", async () => {
   const admission = prepareSystemAgentRunAdmission(cfg, "computer-rebuilds", "main", "test");
   const admittedRunContext = await admission.admit("embedded");
-  const cache = new McpLoopbackToolCache();
   const handlers = runCloseHandlers();
   const rebuilt: WeakRef<object>[] = [];
+  // End the frame holding the last tool set before checking collection with the run open.
+  async function rebuildTools() {
+    const { tools } = await resolveMcpLoopbackScopedTools({
+      cfg,
+      admittedRunContext,
+      context: {
+        sessionKey: "agent:main:computer-rebuilds",
+        senderIsOwner: true,
+        runId: admittedRunContext.operationalRunInstance.runId,
+      },
+    });
+    expect(tools.map((tool) => tool.name)).toContain("computer");
+    rebuilt.push(...tools.map((tool) => new WeakRef(tool)));
+  }
   try {
     for (let rebuild = 0; rebuild < 3; rebuild += 1) {
-      await cache
-        .resolve({
-          cfg,
-          admittedRunContext,
-          grantToken: "computer-rebuilds",
-          context: {
-            sessionKey: "agent:main:computer-rebuilds",
-            senderIsOwner: true,
-            runId: admittedRunContext.operationalRunInstance.runId,
-          },
-        })
-        .then(({ tools }) => {
-          expect(tools.map((tool) => tool.name)).toContain("computer");
-          rebuilt.push(...tools.map((tool) => new WeakRef(tool)));
-          cache.clear();
-        });
+      await rebuildTools();
     }
     expect(runCloseHandlers()).toBe(handlers);
     await expectCollected(...rebuilt);

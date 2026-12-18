@@ -54,7 +54,6 @@ type ConversationLabelFallbackParams = ConversationLabelParams & {
   regularModelRef: string;
   preferredProfile?: string;
   normalizeLabel?: (label: string) => string | null;
-  /** Speculative callers use only the utility chain, without regular-model recovery. */
   utilityOnly?: boolean;
 };
 
@@ -92,7 +91,6 @@ function resolveAttemptPlan(
   const selection = resolveAttemptSelection(params, attempt);
   let runtime = dispatched?.agentHarnessRuntimeOverride;
   if (!dispatched && selection) {
-    // A session override cannot serve a utility model on an incompatible provider.
     runtime = resolveCompatibleAgentRuntimeForProvider({
       provider: selection.provider,
       runtime: params.agentHarnessRuntimeOverride,
@@ -128,7 +126,6 @@ async function runLabelAttempts(
   params: ConversationLabelParams & {
     agentId: string;
     attempts: readonly ConversationLabelAttempt[];
-    /** Selections that must not run even when an attempt resolves onto them. */
     skipAttempts?: readonly ConversationLabelAttempt[];
     streamParamsMode?: "preferred";
     normalizeLabel?: (label: string) => string | null;
@@ -175,7 +172,6 @@ async function runLabelAttempts(
         agentDir: params.agentDir ?? selection.agentDir,
         useUtilityModel: attempt.phase === "utility",
         onAttempt: (candidate) => {
-          // Utility fallbacks can reach the same model without the session runtime.
           seen.add(
             resolveAttemptPlan(
               params,
@@ -205,7 +201,6 @@ async function runLabelAttempts(
         outputTextPolicy: "strict-visible",
         thinkLevel: "off",
         answerTokenBudget: 4_096,
-        // Match the other utility tasks; servers otherwise sample titles at their own default.
         streamParams: { temperature: 0.2 },
         streamParamsMode: params.streamParamsMode,
       });
@@ -216,7 +211,6 @@ async function runLabelAttempts(
         .flatMap((delta) => (delta.kind === "text" ? [delta.text] : []))
         .join("")
         .trim();
-      // Normalize the whole answer: a model may put its title after a leading explanation.
       const normalized =
         visibleText && params.normalizeLabel ? params.normalizeLabel(visibleText) : visibleText;
       const label = truncateUtf16Safe(normalized ?? "", maxLength) || null;
@@ -237,14 +231,11 @@ async function runLabelAttempts(
     }
   }
   if (failures.length > 0) {
-    // Keep provider errors and credentials out of logs while still recording the
-    // owned operation that failed after every configured route was exhausted.
     throw new Error(`conversation label generation failed (${failures.join(", ")})`);
   }
   return null;
 }
 
-/** Generates a bounded human-readable label for a session, or null for empty output. */
 export async function generateConversationLabel(
   params: ConversationLabelParams,
 ): Promise<string | null> {
@@ -256,7 +247,6 @@ export async function generateConversationLabel(
         agentId,
         modelPolicy: params.operatorAuthority?.modelPolicy,
       });
-  // A refusing role gets no utility attempt; the primary pass is its own permitted model.
   const roleRefusesUtility = utility && "disabled" in utility && utility.disabled === "role-policy";
   const attempts: ConversationLabelAttempt[] = params.modelRef
     ? [{ modelRef: params.modelRef, phase: "primary fallback" }]
@@ -267,7 +257,6 @@ export async function generateConversationLabel(
   return await runLabelAttempts({ ...params, agentId, attempts, streamParamsMode: undefined });
 }
 
-/** Tries the utility chain, then the regular model once when needed. */
 export async function generateConversationLabelWithFallback(
   params: ConversationLabelFallbackParams,
 ): Promise<string | null> {
@@ -302,8 +291,6 @@ export async function generateConversationLabelWithFallback(
   return await runLabelAttempts({
     ...params,
     agentId,
-    // Utility-only callers pre-claim the regular selection so a utility ref that
-    // resolves onto the primary model is skipped instead of spending on it.
     attempts: params.utilityOnly ? utilityAttempts : [...utilityAttempts, regularAttempt],
     ...(params.utilityOnly ? { skipAttempts: [regularAttempt] } : {}),
   });

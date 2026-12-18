@@ -185,6 +185,50 @@ extension OpenClawChatViewModel {
             attachmentPositions: attachments.compactMap { self.composerDraftAttachmentPositions[$0.id] })
     }
 
+    func retireSubmittedSuggestionDraft(
+        _ text: String, key: String, revision: UInt64, stored: Bool, recalled: Bool) async
+    {
+        if recalled {
+            if !self.isTransportDetached, self.visibleComposerKey == key,
+               self.composerRevisionsBySession[key] == revision, self.cancelInputRecall()
+            {
+                self.flushComposerDraftText()
+            }
+            return
+        }
+        if stored, self.composerDraftSync.loading?.key == key { await self.composerDraftSync.load?.value }
+        guard !self.isTransportDetached, (self.inputHistoriesBySession[key]?.lastEditRevision ?? 0) <= revision
+        else { return }
+        let draftRevision = self.composerRevisionsBySession[key, default: revision]
+        if self.visibleComposerKey == key {
+            if self.inputHistoriesBySession[key]?.isRecalling == true {
+                guard self.inputHistoriesBySession[key]?.retireStashedDraft(matching: text) == true else { return }
+                self.composerRevisionsBySession[key, default: 0] &+= 1
+            } else if self.input.utf8.elementsEqual(text.utf8) {
+                self.input = ""
+            } else {
+                return
+            }
+            if self.composerDraftKey == key {
+                self.flushComposerDraftText()
+                return
+            }
+        }
+        if self.savedDraftRevisionsBySession[key] == draftRevision || self.composerDraftSync
+            .unsavedDraftRevisions[key] == draftRevision,
+            self.draftsBySession[key]?.utf8.elementsEqual(text.utf8) == true
+        {
+            self.draftsBySession[key] = nil
+            self.savedDraftRevisionsBySession[key] = nil
+            self.composerDraftSync.unsavedDraftRevisions[key] = nil
+        }
+        if stored, let store = self.composerDraftStore {
+            self.chainComposerDraftWrite {
+                await store.retireSubmittedDraftText(text, key: key, revision: draftRevision)
+            }
+        }
+    }
+
     /// The enqueue transaction already removed the attachments it consumed.
     func noteComposerDraftConsumed(_ consumption: OpenClawChatComposerDraftConsumption) {
         let key = consumption.draftKey
@@ -394,6 +438,7 @@ extension OpenClawChatViewModel {
         let writes = self.composerDraftWrites
         self.composerDraftSync.load = Task { [weak self] in
             await writes?.value
+            guard !Task.isCancelled else { return }
             let draft = await store.loadComposerDraft(key: key)
             let previews = await Self.composerPreviews(for: draft?.attachments.map(\.attachment) ?? [])
             await self?.composerDraftSync.send?.value
@@ -406,6 +451,7 @@ extension OpenClawChatViewModel {
                 draft = .init(text: "", revision: draft.revision, attachments: draft.attachments)
             }
             self.applyLoadedComposerDraft(draft, key: key, previews: previews)
+            await self.deliverAcceptedSuggestionDrafts()
         }
     }
 
@@ -461,17 +507,14 @@ extension OpenClawChatViewModel {
         self.restoreRejectedOutboxMessageIfProven()
     }
 
+    @concurrent
     private nonisolated static func composerPreviews(
         for attachments: [OpenClawChatOutboxAttachment]) async -> [OpenClawPlatformImage?]
     {
-        guard !attachments.isEmpty else { return [] }
-        return await Task.detached(priority: .userInitiated) {
-            attachments.map { stored in
-                stored.mimeType.hasPrefix("image/")
-                    ? ChatMediaImageDecoder.decodeComposerPreview(stored.data)
-                    : nil
-            }
-        }.value
+        attachments.map { stored in
+            guard !Task.isCancelled, stored.mimeType.hasPrefix("image/") else { return nil }
+            return ChatMediaImageDecoder.decodeComposerPreview(stored.data)
+        }
     }
 
     private static func pendingAttachment(

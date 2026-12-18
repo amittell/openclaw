@@ -16,6 +16,7 @@ import {
   captureGatewayDeviceRevocation,
   invalidateGatewayDeviceRevocation,
 } from "./device-revocation.js";
+import { gatewayRequest } from "./request-frame.test-support.js";
 import type { GatewayRequestHandlerOptions } from "./server-methods/types.js";
 
 const state = vi.hoisted(() => ({
@@ -114,7 +115,7 @@ const publish = vi.fn();
 let runtime: SessionMcpRuntime;
 function options(method: string, params: Record<string, unknown>, profileId = "alice") {
   return {
-    req: { type: "req", id: "host-file", method, params },
+    req: gatewayRequest("test", method, params),
     params,
     client: {
       connId: profileId,
@@ -359,8 +360,6 @@ describe("registered MCP App host-file routes", () => {
       writeFileSync(file, "solid replacement after the missing stat");
       return missing;
     };
-    // A change-based poller can take its initial baseline after the file returns,
-    // while the independent stat still delivers its earlier missing observation.
     vi.mocked(watchFile).mockImplementationOnce((...args) => {
       recreateAfterMissingStat();
       return actual.watchFile(...args);

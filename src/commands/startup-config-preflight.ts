@@ -31,7 +31,6 @@ import {
 } from "./doctor-startup-migration-refusal.js";
 import { cleanupStartupPluginSourceCaptures } from "./startup-plugin-source-captures.js";
 
-// Persistent lease loss must reach the operator instead of retrying startup forever.
 const STARTUP_LEASE_ATTEMPTS = 3;
 export type StartupConfigPreflightOptions = {
   gateway: boolean;
@@ -45,7 +44,6 @@ export type StartupConfigPreflightResult = ReturnType<typeof result> & {
   pluginCache?: PluginCache;
 };
 
-/** Prepare runtime state, including backed-up client credential migration through Doctor custody. */
 export async function runStartupConfigPreflight(
   options: StartupConfigPreflightOptions,
 ): Promise<StartupConfigPreflightResult> {
@@ -96,9 +94,6 @@ async function prepareStartupConfig(
 ): Promise<StartupConfigPreflightResult> {
   let env = process.env;
   const measure: ConfigSnapshotReadMeasure = options.measure ?? (async (_name, run) => await run());
-  // Gateway startup reads under its migration lease and adopts the verified cache itself.
-  // Other commands read once before their action, so the invocation's cache keeps the
-  // plugin metadata for the plugin registry and the run instead of scanning it again.
   const readSnapshot = (readOptions?: Pick<ConfigSnapshotReadOptions, "isolateEnv">) =>
     snapshots.read({
       purpose: "startup",
@@ -135,7 +130,6 @@ async function prepareStartupConfig(
       beforeStatePreparation,
       prepareClientCredentials: async (snapshot) => {
         const { prepareStartupClientCredentials } = await import("./startup-client-credentials.js");
-        // Repair modes broadened by remount before strict startup credential reads.
         restorePrivateStateStoreModes(env);
         await prepareStartupClientCredentials({ env, config: snapshot.config });
       },
@@ -179,7 +173,6 @@ async function prepareStartupConfig(
       await withPluginLifecycleLease(
         { env, assertCurrent: assertLeaseCurrent, processBound: true },
         async (pluginLease) => {
-          // Refuse backup drift before a fresh plan can skip the changed candidate.
           read.recovery?.assertBackupUnchanged();
           read = await readAdmitted();
           if (!read.snapshot.valid) {
@@ -202,9 +195,6 @@ async function prepareStartupConfig(
     ]);
     await beforeStatePreparation(read.snapshot);
     assertLeaseCurrent();
-    // Native clients can create a version-zero catalog before the first Gateway.
-    // Finish that producer's bootstrap after read admission releases its snapshot,
-    // before webhook history or other runtime tables are consumed.
     if (!isStatePostgres()) {
       const [
         { initializeFreshDaemonRuntimePinMigration },
@@ -217,20 +207,15 @@ async function prepareStartupConfig(
         import("../state/openclaw-state-db-contract.js"),
         import("../state/openclaw-state-db.paths.js"),
       ]);
-      // A concurrent CLI (e.g. `gateway status` loading the device identity) can hold a
-      // transient schema lease here. Both steps are idempotent, so wait for it within the
-      // busy timeout; offline maintenance (Doctor, migrations) still refuses immediately.
-      await measureDoctorConfigPreflightStep("native-state-cold-admission", () =>
-        withStateDatabaseColdAdmission(
-          {
-            databasePath: resolveOpenClawStateSqlitePath(env),
-            busyTimeoutMs: OPENCLAW_SQLITE_BUSY_TIMEOUT_MS,
-          },
-          () => {
-            initializeNativeOpenClawStateDatabase({ env });
-            initializeFreshDaemonRuntimePinMigration(env);
-          },
-        ),
+      withStateDatabaseColdAdmission(
+        {
+          databasePath: resolveOpenClawStateSqlitePath(env),
+          busyTimeoutMs: OPENCLAW_SQLITE_BUSY_TIMEOUT_MS,
+        },
+        () => {
+          initializeNativeOpenClawStateDatabase({ env });
+          initializeFreshDaemonRuntimePinMigration(env);
+        },
       );
     }
     const {
@@ -238,12 +223,9 @@ async function prepareStartupConfig(
       prepareUnwrittenWebhookCompletion,
       readWebhookCompletion,
     } = await import("./doctor/shared/legacy-webhook-pins.js");
-    const webhookCompletion = await measureDoctorConfigPreflightStep(
-      "webhook-completion-read",
-      () =>
-        withLiveStateReads(() => readWebhookCompletion(read.snapshot.sourceConfig, env), {
-          startupConfig: true,
-        }),
+    const webhookCompletion = await withLiveStateReads(
+      () => readWebhookCompletion(read.snapshot.sourceConfig, env),
+      { startupConfig: true },
     );
     const pendingWebhookChannels =
       webhookCompletion === true

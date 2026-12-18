@@ -207,7 +207,6 @@ async function validatePackageEntryForInstall(params: {
   return { ok: false, error: `${params.entryKind} entry not found: ${params.entry}` };
 }
 
-/** Validates package extension/setup entries before installing a plugin package. */
 export async function validatePackageExtensionEntriesForInstall(params: {
   packageDir: string;
   extensions: string[];
@@ -328,7 +327,6 @@ function resolvePackageRuntimeEntrySource(
     runtimeEntryPath?: string;
     runtimeEntryLabel?: string;
     origin: PluginOrigin;
-    // undefined preserves the origin default; false explicitly allows source fallback.
     requireBuiltRuntimeEntry?: boolean;
   },
 ): string | null {
@@ -358,7 +356,6 @@ function resolvePackageRuntimeEntrySource(
     if (candidate) {
       return resolvePackageEntrySource({ ...params, entryPath: candidate });
     }
-    // Installed packages must ship compiled JS for TS entries; only trusted source paths fall back.
     if (
       (params.requireBuiltRuntimeEntry ?? params.origin === "global") &&
       isTypeScriptPackageEntry(safeEntry.relativePath)
@@ -393,7 +390,6 @@ function resolvePackageRuntimeEntrySource(
   );
 }
 
-/** Resolves the runtime setup source for a plugin package manifest. */
 export function resolvePackageSetupSource(params: {
   packageDir: string;
   packageRootRealPath?: string;
@@ -423,14 +419,12 @@ export function resolvePackageSetupSource(params: {
   });
 }
 
-/** Resolves runtime extension sources for a plugin package manifest. */
 export function resolvePackageRuntimeExtensionSources(
   params: Parameters<typeof resolvePackageRuntimeExtensions>[0],
 ): string[] {
   return resolvePackageRuntimeExtensions(params).map((entry) => entry.source);
 }
 
-/** Keeps declarations paired with their runtime sources when earlier entries cannot resolve. */
 export function resolvePackageRuntimeExtensions(params: {
   packageDir: string;
   packageRootRealPath?: string;
@@ -461,7 +455,6 @@ export function resolvePackageRuntimeExtensions(params: {
   });
 }
 
-/** Only package discovery supplies a runtime spelling; index and manual candidates keep their ID. */
 export type PackEntryIdHints = { idHint: string; runtimeIdHint?: string };
 
 export function preparePackEntryIds(
@@ -476,7 +469,6 @@ export function preparePackEntryIds(
   return (entry: string, runtimeId: string): PackEntryIdHints => {
     const name = path.win32.parse(entry).name;
     const idHint = packageId + "/" + name;
-    // Keep the released ids when a declaration would take a sibling's name.
     return extensions.length > 1 &&
       declared.get(name.toLowerCase())?.length === 1 &&
       released.get(runtimeId.toLowerCase())?.length === 1 &&

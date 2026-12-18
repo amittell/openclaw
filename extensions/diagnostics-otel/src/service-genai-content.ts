@@ -24,8 +24,6 @@ function textPart(content: string): Record<string, unknown> {
   return { type: "text", content };
 }
 
-// Shared text-part reading for gen_ai message normalization: OpenClaw emits
-// {type:"text", text}; some harness shapes carry {type:"text", content}.
 function textPartContent(part: Record<string, unknown>): string | undefined {
   if (part.type !== "text") {
     return undefined;
@@ -36,9 +34,6 @@ function textPartContent(part: Record<string, unknown>): string | undefined {
   return typeof part.content === "string" ? part.content : undefined;
 }
 
-// Tool results usually arrive as arrays of text parts. Flatten pure-text arrays
-// into one plain string so the part's `response` renders as readable text in
-// trace viewers; mixed/structured results keep their raw (bounded, redacted) shape.
 function toolCallResponseValue(value: unknown): unknown {
   if (!Array.isArray(value)) {
     return value;
@@ -65,9 +60,6 @@ function toolCallResponsePart(part: Record<string, unknown>): Record<string, unk
   return {
     type: "tool_call_response",
     ...(typeof part.id === "string" ? { id: part.id } : {}),
-    // Semconv gen_ai.*.messages requires the `response` key on tool_call_response
-    // parts (gen-ai-input-messages.json, since v1.37). Schema-validating viewers
-    // (e.g. Phoenix) silently drop parts keyed `result`, hiding tool output.
     response: toolCallResponseValue(
       part.response ?? part.result ?? part.content ?? part.details ?? "",
     ),
@@ -156,14 +148,9 @@ function redactInternalReasoningParts(value: unknown): unknown {
       return part;
     }
     const redacted = { ...part };
-    // Replay signatures carry opaque provider reasoning state even when attached
-    // to visible text or tool calls. Preserve the visible part, not replay state.
     for (const field of INTERNAL_REASONING_PART_FIELDS) {
       delete redacted[field];
     }
-    // Image bytes too large for any attribute could only be exported as a truncated,
-    // undecodable base64 prefix, yet redacting them dominated content capture.
-    // Keep the part and its MIME type; drop the bytes.
     if (
       part.type === "image" &&
       typeof part.data === "string" &&
@@ -180,9 +167,6 @@ function redactInternalReasoningFromMessage(value: unknown): unknown {
     return value;
   }
   const redacted = { ...value };
-  // Compatible provider replay payloads can attach reasoning beside `content`
-  // instead of using OpenClaw's normalized thinking blocks. Those fields are
-  // transport-private too and must not survive compatibility serialization.
   for (const field of INTERNAL_REASONING_MESSAGE_FIELDS) {
     delete redacted[field];
   }
@@ -300,9 +284,6 @@ export function assignOtelToolIdentityAttributes(
   attributes: Record<string, string | number | boolean>,
   evt: { toolCallId?: string },
 ): void {
-  // Semconv execute_tool identity, span-only by design: metric attrs must stay
-  // low-cardinality, and unlike the dropped openclaw.toolCallId passthrough keys
-  // (DROPPED_OTEL_ATTRIBUTE_KEYS) the semconv id is a deliberate per-span export.
   attributes["gen_ai.operation.name"] = GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL;
   const toolCallId = evt.toolCallId?.trim();
   if (toolCallId) {
@@ -318,9 +299,6 @@ export function assignOtelModelContentAttributes(
   if (!captureContent) {
     return;
   }
-  // Provider-native thinking blocks are not user-visible model output. Keep only
-  // a structural marker on compatibility attributes and omit them from semconv
-  // message parts, whose reasoning schema requires exportable content.
   const redactedInput = redactInternalReasoningFromMessages(content?.inputMessages);
   const redactedOutput = redactInternalReasoningFromMessages(content?.outputMessages);
   const inputMessages = normalizeGenAiMessages(redactedInput, "user");
@@ -354,8 +332,6 @@ export function assignOtelToolContentAttributes(
   if (!captureContent) {
     return;
   }
-  // Mirror captured content onto the semconv keys next to the shipped
-  // openclaw.content.* names; normalize once so both copies stay byte-identical.
   const toolInput = normalizeOtelContentValue(content?.toolInput);
   if (toolInput) {
     attributes[ATTR_GEN_AI_TOOL_CALL_ARGUMENTS] = toolInput;

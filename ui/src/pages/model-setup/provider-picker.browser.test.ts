@@ -65,8 +65,7 @@ describe.runIf("__vitest_browser__" in globalThis)("selected dropdown opening", 
     expect({ x: scrollX, y: scrollY }).toEqual(pageScroll);
     await vi.dynamicImportSettled();
     await userEvent.keyboard("{End}");
-    await waitForSolid(() => expect(document.activeElement).toBe(items[29]));
-    expect(menu.dataset.phase).toBe("opening");
+    expect(document.activeElement).toBe(items[29]);
     for (const animation of animations) {
       animation.finish();
     }

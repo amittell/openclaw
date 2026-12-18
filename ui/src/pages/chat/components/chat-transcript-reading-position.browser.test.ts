@@ -61,19 +61,6 @@ function readingPosition(offset: number, presented = () => true) {
   return { viewport, rows, position, virtualizer, rowIndexes, queued, elements, distanceFromEnd };
 }
 
-it("does not anchor a jump to a retained row outside the destination viewport", () => {
-  const { viewport, rows, position } = readingPosition(680);
-  const { virtualizer } = position["host"];
-  const retained = rows.at(-1)!;
-  virtualizer.elementsCache.clear();
-  virtualizer.elementsCache.set(retained.dataset.virtualRowKey!, retained);
-  viewport.scrollTop = 200;
-  position.onScroll();
-  retained.style.marginTop = "54px";
-  position.reconcile();
-  expect(viewport.scrollTop).toBe(200);
-});
-
 it("queues reconciliation again after a hidden pane dropped the last request", () => {
   let presented = false;
   const { position, queued } = readingPosition(200, () => presented);
@@ -281,6 +268,24 @@ it.each(["resize clamp", "native return"] as const)(
     }
   },
 );
+
+it("keeps the revealed message when its programmatic scroll is acknowledged before a resize", () => {
+  const { viewport, rows, position, elements } = readingPosition(200);
+  const bubble = rows[4]!.appendChild(document.createElement("div"));
+  bubble.dataset.messageId = "original";
+  bubble.style.height = "20px";
+  elements.set("original", bubble);
+  const top = bubble.getBoundingClientRect().top;
+  position.pinMessage("original", "4", top - viewport.getBoundingClientRect().top);
+  position.reconcile();
+  position["host"].offsetState.maintenanceScrollOffset = viewport.scrollTop;
+
+  position.onScroll();
+  rows[3]!.style.height = "180px";
+  position.reconcile();
+
+  expect(bubble.getBoundingClientRect().top).toBe(top);
+});
 
 it("restores a search return at its viewport point after the filtered viewport clamps", () => {
   const { viewport, rows, position, elements } = readingPosition(200);

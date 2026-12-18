@@ -105,17 +105,37 @@ export async function activateDecisionRegistry(
   return registry;
 }
 
-export async function loadDecisionProviderRuntime(
+export async function warmRegisteredDecisionProvider(
   registry: Awaited<ReturnType<typeof activateDecisionRegistry>>,
   provider: string,
-  pluginRoot: string,
+  httpModel?: { id: string; baseUrl: string },
 ) {
-  const record = registry.plugins.find((plugin) => plugin.id === provider);
+  const entry = registry.decisionProviders.find(({ host }) => host.provider.id === provider);
+  const evaluator = entry?.host.provider;
+  const record = registry.plugins.find((plugin) => plugin.id === entry?.pluginId);
   const instance = record && getPluginInstance(record);
-  if (!instance) {
+  if (!instance || evaluator?.contractVersion !== 2) {
     throw new Error(`Decision fixture did not activate ${provider}`);
   }
-  await instance.loadModule(path.join(pluginRoot, "decision-provider.runtime.ts"));
+  // A supported HTTP model loads the lazy transport but cannot dispatch without credentials.
+  await expect(
+    instance.runInRegistry(registry, () =>
+      evaluator.evaluate(
+        {
+          state: { type: "text", text: "Fixture setup" },
+          questions: { ready: { type: "boolean", ...(httpModel && { instructions: "Ready?" }) } },
+        },
+        {
+          model: { id: "fixture-unsupported", name: "Fixture setup", provider, ...httpModel },
+          config: {},
+          auth: { mode: "api-key" },
+          signal: new AbortController().signal,
+          deadlineMonotonicMs: Number.POSITIVE_INFINITY,
+          isAdmissible: () => false,
+        },
+      ),
+    ),
+  ).resolves.toEqual(unavailable(httpModel ? "credentials-unavailable" : "unsupported-input"));
 }
 
 export function prepareDecisionRuntime(
@@ -124,7 +144,6 @@ export function prepareDecisionRuntime(
   modelId: string,
   agentId = resolveDefaultAgentId(config),
 ) {
-  // Retain the same agent workspace and purpose that withPreparedModelInference acquires.
   return acquireAgentRunPreparedModelRuntime(
     {
       config,
@@ -201,7 +220,6 @@ export function withDecisionServer(
           headers.set(name, value);
         }
       }
-      // Count physical dispatch before body completion, including aborted requests.
       const captured: DecisionRequest = {
         url: `http://${request.headers.host}${request.url}`,
         headers,

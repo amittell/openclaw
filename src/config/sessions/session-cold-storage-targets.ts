@@ -40,9 +40,6 @@ export async function withSessionColdStorageInventory<T>(
     await prepareSessionStoreCandidatesInWorker({ inventory: true, ...captured }, undefined, signal)
   ).inventory!;
   if (kind === "maintenance") {
-    // First use creates an absent agent database; a captured absence would refuse that file, so
-    // maintenance leaves such an agent to the next pass. Only an agent-owned locator is decided
-    // here: shared and custom stores can own a persisted suffixed database instead.
     const absent = new Set(
       prepared.candidates.flatMap((candidate) =>
         candidate.identity && !candidate.identity.key.startsWith("file:")
@@ -140,7 +137,6 @@ export async function prepareSessionColdStorageTargets(
         result.available
           ? result.targets.flatMap((target, index) => {
               const read = reads[index]!;
-              // First use creates an absent database; its path identity would refuse that file.
               if (!read.readIdentity.key.startsWith("file:")) {
                 return [];
               }
@@ -148,7 +144,6 @@ export async function prepareSessionColdStorageTargets(
                 {
                   databaseOptions: {
                     ...read.database,
-                    // Archive paths and restore cooldowns retain the configured SQLite locator.
                     path: read.target.storePath,
                     env,
                   },

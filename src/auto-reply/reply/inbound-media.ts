@@ -6,7 +6,6 @@ import {
 } from "../../media/media-facts.js";
 import type { RuntimeMsgContext as MsgContext } from "../templating.js";
 
-/** Minimal inbound media fields used by media/audio detection. */
 type InboundMediaContext = Pick<MsgContext, "media"> & {
   Body?: unknown;
   StickerMediaIncluded?: unknown;
@@ -18,12 +17,10 @@ function meaningfulMedia(ctx: InboundMediaContext) {
   return normalizeMediaFacts(ctx.media).filter(isMeaningfulMediaFact);
 }
 
-/** Returns true when the context carries current-turn media or sticker data. */
 export function hasInboundMedia(ctx: InboundMediaContext): boolean {
   return Boolean(ctx.StickerMediaIncluded || ctx.Sticker || meaningfulMedia(ctx).length > 0);
 }
 
-/** Returns true when current-turn media still needs automatic understanding. */
 export function hasInboundMediaForUnderstanding(ctx: InboundMediaContext): boolean {
   if (!ctx.SkipStickerMediaUnderstanding) {
     return hasInboundMedia(ctx);

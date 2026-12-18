@@ -1,5 +1,3 @@
-// Covers core message-action send fallback, TTS application, and durable send
-// policy after plugin preparation is absent.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buffer } from "node:stream/consumers";

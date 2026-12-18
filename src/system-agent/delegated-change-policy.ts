@@ -7,10 +7,8 @@ import {
 } from "../shared/dot-path.js";
 import type { SystemAgentOperation } from "./operation-types.js";
 
-/** Only host-authored explanations may be attached to an exact approval request. */
 export class DelegatedChangeApprovalRequiredError extends Error {}
 
-/** Explicit session consent covers the admitted exact action, not implicit future authority. */
 export function describeDelegatedChangePolicyApproval(
   operation: SystemAgentOperation,
   config?: OpenClawConfig,
@@ -62,8 +60,6 @@ export function describeDelegatedChangePolicyApproval(
   if (!overlaps) {
     return undefined;
   }
-  // A direct reduction is safe. Parent replacement or deletion can remove an
-  // explicit false or introduce grants for other agents, so it needs a human.
   if (
     path.length === grant.length &&
     operation.kind === "config-set" &&
@@ -76,7 +72,6 @@ export function describeDelegatedChangePolicyApproval(
   let settingPath = "tools.openclaw.autoApproveChanges or the relevant per-agent override";
   if (path.length === grant.length && !indexedRoster) {
     settingPath = formatConcreteConfigPath(path);
-    // Show only this boolean policy, never arbitrary config/SecretRef values.
     const current = config ? readObjectPath(config, path) : undefined;
     const previous =
       typeof current === "boolean"

@@ -99,7 +99,6 @@ async function fixtureEnteredBeforeSettlement(
       throw new Error(`Child ${status} before writing ${filename}`, { cause });
     }
   };
-  // The peer writes the marker before its receipt or reply; separate transports can reorder.
   await withinTest(
     Promise.race([
       receipts.waitFor(filename, expected),
@@ -134,12 +133,6 @@ it.each([
       },
     },
   ],
-  [
-    "antigravity",
-    "Google Antigravity",
-    "browser",
-    { tools: { profile: "coding", alsoAllow: ["group:web", "group:media"] } },
-  ],
 ] satisfies Array<[string, string, string, OpenClawConfig]>)(
   "rejects %s's restricted native capabilities before effects",
   async (agent, label, tool, config) => {
@@ -155,6 +148,51 @@ it.each([
       config,
       {},
       agent,
+    );
+  },
+  60000,
+);
+
+it.each([
+  ["a coding profile", { tools: { profile: "coding" } }],
+  ...[
+    "ls",
+    "read",
+    "write",
+    "edit",
+    "exec",
+    "process",
+    "browser",
+    "web_fetch",
+    "web_search",
+    "sessions_spawn",
+    "sessions_send",
+    "sessions_list",
+    "subagents",
+    "skills_read",
+    "view_image",
+    "ask_user",
+    "automations",
+    "image_generate",
+  ].map((tool): [string, OpenClawConfig] => [`a deny of ${tool}`, { tools: { deny: [tool] } }]),
+] satisfies Array<[string, OpenClawConfig]>)(
+  "admits Antigravity under %s only in a contained session",
+  async (_label, config) => {
+    await withNativeAttempt(
+      async ({ native, attempt }) => {
+        const outcome = await runAgentHarnessAttempt(attempt.input);
+        assert(outcome.terminal.kind === "failed");
+        expect(outcome.terminal.error).toMatchObject({
+          userMessage: expect.stringContaining(
+            "Google Antigravity could not start a contained session for this restricted turn",
+          ),
+        });
+        expect(await peerStates(native.peerDirectory)).toEqual([]);
+        expect(await fs.readdir(path.join(native.peerDirectory, "effects"))).toEqual([]);
+      },
+      config,
+      {},
+      "antigravity",
     );
   },
   60000,
@@ -231,7 +269,6 @@ it("restores Antigravity's catalog effort after clearing an explicit level", asy
       const firstReply: { sessionId: string } = JSON.parse(first.assistantTexts.join(""));
       expect(firstReply).toMatchObject({ sessionId: expect.any(String), effort: "low" });
 
-      // /think default removes requestedThinkLevel; it does not start a new native session.
       const next = await attemptFor(state, config, "antigravity", "full");
       try {
         const second = await runAgentHarnessAttempt({ ...next.input, model });
@@ -458,7 +495,6 @@ it.for([
                 },
               }),
             );
-          // Observe upstream admission while the earlier native control keeps its queue occupied.
           run = runAgentHarnessAttempt(attempt.input);
           void run.catch(() => {});
           await withinTest(

@@ -42,15 +42,8 @@ export async function updateSessionStoreAfterAgentRun(params: {
   fallbackProvider?: string;
   fallbackModel?: string;
   result: RunResult;
-  /** Private committed owner and ordered context; an unknown snapshot invalidates older usage. */
   compactionAccounting?: Extract<CompactionAccountingFact, { kind: "durable" }>;
   touchInteraction?: boolean;
-  /**
-   * When true, preserve the pre-existing runtime model fields (model,
-   * modelProvider, contextTokens) on the session entry instead of overwriting
-   * them with the model used by this run. Used for turn-local fallback and
-   * scheduled runs so their model does not bleed into the session selection.
-   */
   preserveRuntimeModel?: boolean;
   preserveUserFacingSessionModelState?: boolean;
   /**
@@ -155,7 +148,6 @@ export async function updateSessionStoreAfterAgentRun(params: {
       model: modelUsed,
     });
   } else if (entry.model && entry.modelProvider) {
-    // The entry spread retains partial model state and context; normalize only a complete pair.
     setSessionRuntimeModel(next, { provider: entry.modelProvider, model: entry.model });
   }
   if (!preserveUserFacingRunState) {
@@ -196,7 +188,6 @@ export async function updateSessionStoreAfterAgentRun(params: {
       next.totalTokensVersion =
         totalTokens !== undefined ? SESSION_TOTAL_TOKENS_VERSION : undefined;
     } else {
-      // Empty-session zero is no longer current after a turn without usage.
       next.totalTokensFresh = false;
       next.totalTokensVersion = undefined;
     }
@@ -211,8 +202,6 @@ export async function updateSessionStoreAfterAgentRun(params: {
     : undefined;
   const metadataPatch = preserveUserFacingRunState
     ? {
-        // Preserved-state runs must not alter perceived session state, so the
-        // unread-driving lastActivityAt stays untouched here.
         updatedAt: next.updatedAt,
         ...(touchInteraction ? { lastInteractionAt: next.lastInteractionAt } : {}),
       }
@@ -231,8 +220,6 @@ export async function updateSessionStoreAfterAgentRun(params: {
           context.existingEntry &&
           !isSameSessionLifecycleOwner(context.existingEntry, expectedSession))
       ) {
-        // Successor acceptance owns identity changes. Finalizers may update only
-        // their exact still-current row and cannot recreate a deleted owner.
         return null;
       }
       const patch: Partial<SessionEntry> = preserveUserFacingRunState
@@ -242,13 +229,11 @@ export async function updateSessionStoreAfterAgentRun(params: {
         Object.assign(patch, reduceSessionBookkeeping(currentEntry, accessProgramRepair));
       }
       if (updatesContext) {
-        // This writer's context supersedes its request estimate independently of chat activity.
         patch.totalTokens = next.totalTokens;
         patch.totalTokensFresh = next.totalTokensFresh;
         patch.totalTokensVersion = next.totalTokensVersion;
       }
       if (touchActivity && !preserveUserFacingRunState && currentEntry.snoozedUntil !== undefined) {
-        // Clear the current snooze, including one set while this run was in flight.
         patch.snoozedUntil = undefined;
         patch.snoozedAt = undefined;
       }
@@ -261,7 +246,6 @@ export async function updateSessionStoreAfterAgentRun(params: {
         : { fallbackEntry: entry }),
       maintenanceConfig,
       onCommitted: (committed) => {
-        // Maintenance may yield to a newer writer before the patch promise returns.
         sessionStore[sessionKey] = committed;
       },
     },
@@ -279,7 +263,6 @@ function isSameSessionLifecycleOwner(
   );
 }
 
-/** Records CLI compaction metadata on the persisted session entry. */
 export async function recordCliCompactionInStore(params: {
   agentId: string;
   compactionKind: NonNullable<EmbeddedAgentCompactResult["compactionKind"]>;
@@ -299,7 +282,6 @@ export async function recordCliCompactionInStore(params: {
   }
 
   const next = { ...entry };
-  // A shared-history rewrite invalidates every binding; native compaction preserves its session.
   if (compactionKind === "context-engine") {
     clearAllCliSessions(next);
   }
@@ -337,7 +319,6 @@ export async function recordCliCompactionInStore(params: {
     {
       workerGuard: {},
       onCommitted: (committed) => {
-        // Retain the committed fact without overwriting a later writer's cache on return.
         committedEntry = committed;
         sessionStore[sessionKey] = committed;
       },

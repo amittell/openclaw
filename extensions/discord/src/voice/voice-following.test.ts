@@ -26,7 +26,13 @@ defineDiscordVoiceTests((h) => {
     botUserId?: string,
   ) => {
     h.configureVoiceStateGateway(client, states);
-    const manager = h.createManager(undefined, client, undefined, "default", botUserId);
+    const manager = h.createManager(
+      undefined,
+      client,
+      { plugins: { enabled: false } },
+      "default",
+      botUserId,
+    );
     expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({
       ok: true,
     });
@@ -362,7 +368,6 @@ defineDiscordVoiceTests((h) => {
     await manager.autoJoin();
     await manager.destroy();
 
-    // The bot slot needs no REST lookup after the followed user was found.
     expect(client.rest.get).toHaveBeenCalledTimes(63);
     expect(h.joinVoiceChannelMock).toHaveBeenCalledWith(
       expect.objectContaining({ guildId: "g1", channelId: "1001" }),

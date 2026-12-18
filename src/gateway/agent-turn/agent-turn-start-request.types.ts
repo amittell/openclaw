@@ -10,7 +10,6 @@ export type AgentTurnStartRequest = {
   admissionSignal?: AbortSignal;
   controllerInput?: SessionControllerInput;
   privateCompletion?: true;
-  /** Trusted input-owner policy; not accepted from the wire request. */
   replyExpectation?: ReplyExpectation;
   settleWakeReplay?: RequesterSettleWakeReplay;
   subagentCompletions?: readonly SubagentCompletion[];

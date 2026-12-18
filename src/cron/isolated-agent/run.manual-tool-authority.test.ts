@@ -54,7 +54,6 @@ it.each(["allowed", "senderless", "read-only", "disable", "remove"] as const)(
     const fixture = createCronFixture(undefined, config);
     const { context } = fixture;
     context.resolveGatewayContext = () => context;
-    // The real cron.list handler is the tool's final effect; the spy only counts calls.
     const listHandler = vi.fn((options: GatewayRequestHandlerOptions) =>
       expectDefined(cronHandlers["cron.list"], "cron.list")(options),
     );
@@ -70,7 +69,6 @@ it.each(["allowed", "senderless", "read-only", "disable", "remove"] as const)(
       withAuthorityTools(
         params,
         async (constructed) => {
-          // The embedded attempt applies the run allowlist after construction.
           const tools = applyEmbeddedAttemptToolsAllow(constructed, params.toolsAllow, {
             toolMeta: getPluginToolMeta,
           });
@@ -107,7 +105,6 @@ it.each(["allowed", "senderless", "read-only", "disable", "remove"] as const)(
       profileName: "manual-tool-authority",
       scopes: ["operator.read", "operator.write", "operator.admin"],
     });
-    // The admin request source lives through admission, then closes before the job's tool call.
     const source = expectDefined(
       await prepareGatewayOperatorRunAuthority({ client, context }),
       "operator request source",
@@ -136,7 +133,6 @@ it.each(["allowed", "senderless", "read-only", "disable", "remove"] as const)(
         dispatchGatewayMethodInProcessRaw("cron.run", { id: jobId, mode: "force" }),
       );
       expect(accepted).toMatchObject({ ok: true, payload: { enqueued: true } });
-      // Preparation finished under the stored job; now the admin request ends.
       await Promise.race([
         toolsReady.promise,
         finished.promise.then((event) => {
@@ -164,7 +160,6 @@ it.each(["allowed", "senderless", "read-only", "disable", "remove"] as const)(
       } else {
         expect(toolError).toBeUndefined();
         expect(listHandler).toHaveBeenCalledOnce();
-        // Admission keeps the same-job inventory after the admin caller closes.
         expect(toolResult).toMatchObject({
           details: { jobs: [{ id: jobId }] },
         });

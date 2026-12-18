@@ -1,7 +1,3 @@
-/**
- * Test harness mocks for embedded-run overflow compaction coverage.
- */
-
 import { matchesContextOverflowMessage } from "@openclaw/ai/internal/shared";
 import { type Mock, vi } from "vitest";
 import type { ThinkLevel } from "../../auto-reply/thinking.js";
@@ -65,8 +61,6 @@ export type TestRunEmbeddedAgent = (
   params: RunEmbeddedAgentInternalParams,
 ) => ReturnType<ProductionRunEmbeddedAgent>;
 
-// Shared Vitest harness for overflow, compaction, failover, and hook tests.
-// Tests import these mocks directly so each scenario can override one seam.
 type MockCompactionResult =
   | {
       ok: true;
@@ -380,10 +374,6 @@ const mockedHasUsableCustomProviderApiKey = vi.fn(() => false);
 const mockedMarkAuthProfileSuccess = vi.fn(async () => {});
 const mockedShouldPreferExplicitConfigApiKeyAuth = vi.fn(() => false);
 
-// No provider here means model resolution defaults to anthropic/test-model, which
-// the mocked codex harness does not claim: such runs select the built-in openclaw
-// host harness and pay its one-time source-compile cost. Suites proving plugin
-// harness behavior must pin provider "openai" (see run.session-permissions.test.ts).
 export function createOverflowRunParams(state: Pick<OpenClawTestState, "workspaceDir">) {
   return {
     agentId: "main",
@@ -396,10 +386,7 @@ export function createOverflowRunParams(state: Pick<OpenClawTestState, "workspac
   } as const;
 }
 
-/** Reset every mocked runner dependency to the default successful no-op state. */
 function resetRunOverflowCompactionHarnessMocks(): void {
-  // Loading and warmup can run inside an already-owned environment. Only the
-  // per-test reset restores stubbed env, before the next fixture applies it.
   resetCommandQueueStateForTest();
   resetMockCodexAgentHarness(mockedRunEmbeddedAttempt);
   mockedGlobalHookRunner.hasHooks.mockReset();
@@ -570,7 +557,6 @@ function resetRunOverflowCompactionHarnessMocks(): void {
   mockedSleepWithAbort.mockResolvedValue(undefined);
 }
 
-/** Reset only the seams mutated by the shared public-entry integration suites. */
 export function resetSharedRunIntegrationHarnessMocks(): void {
   vi.unstubAllEnvs();
   resetCommandQueueStateForTest();
@@ -639,7 +625,6 @@ export function resetSharedRunIntegrationHarnessMocks(): void {
   mockedSleepWithAbort.mockClear();
 }
 
-/** Install module mocks, import the runner, and return the mocked entrypoint. */
 export async function loadRunOverflowCompactionHarness(): Promise<{
   registerPreparedAgentHarness: typeof import("../harness/registry.js").registerAgentHarness;
   runEmbeddedAgent: TestRunEmbeddedAgent;
@@ -724,8 +709,6 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
     prepareProviderExtraParams: vi.fn(async () => ({})),
     wrapProviderStreamFn: vi.fn((_cfg: unknown, _model: unknown, fn: unknown) => fn),
   }));
-  // Runtime preparation already carries the fixture's provider facts. Keep the
-  // real handle shape without rediscovering every bundled provider plugin.
   vi.doMock("../../plugins/provider-hook-runtime.js", () => ({
     attachModelProviderRuntimePluginHandle: (model: object) => model,
     resolveLoadedProviderPluginsForHooks: vi.fn(() => undefined),
@@ -791,7 +774,6 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
 
   vi.doMock("../workspace-run.js", createRunWorkspaceMock);
 
-  // Capture real predicates/rendering once; only scenario-controlled exports are mocked.
   vi.doMock("../failover/classify.js", () => ({
     ...realFailoverClassify,
     classifyFailoverReason: mockedClassifyFailoverReason,
@@ -878,8 +860,6 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
     shouldPreferExplicitConfigApiKeyAuth: mockedShouldPreferExplicitConfigApiKeyAuth,
   }));
 
-  // Auth policy remains real; only manifest-derived discovery facts are
-  // prepared here so the shared runner does not rescan all bundled plugins.
   vi.doMock("../model-auth-env-vars.js", () => ({
     listKnownProviderEnvApiKeyNames: vi.fn(() => ["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]),
     listProviderEnvAuthLookupKeys: vi.fn(() => ["anthropic"]),
@@ -899,7 +879,6 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
 
   vi.doMock("../prepared-model-runtime.js", () => ({
     preparedModelRuntimeConfigsMatch,
-    // Standalone runner fixtures have no configured Gateway publication.
     loadPublishedGatewayReplyDispatchRuntime: vi.fn(async () => undefined),
     activateStandalonePreparedModelRuntime: vi.fn(async () => {}),
     acquireAgentRunPreparedModelRuntime: mockedAcquireAgentRunPreparedModelRuntime,
@@ -1009,7 +988,6 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
   };
 }
 
-/** Move one-time runner compilation out of individual behavior timings. */
 export async function warmRunOverflowCompactionHarness(
   runEmbeddedAgent: TestRunEmbeddedAgent,
   state: Pick<OpenClawTestState, "workspaceDir">,

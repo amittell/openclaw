@@ -16,7 +16,6 @@ export type NoticeRun = Pick<UpdateRunRecord, "status" | "reason"> &
     Pick<UpdateRunRecord, "phase" | "before" | "after" | "verification" | "steps" | "origin">
   >;
 
-/** Serving observation is independent of permission to restart or roll back. */
 export function resolveUpdateRunVerifiedServingVersion(
   verification: UpdateRunRecord["verification"],
   observation: Pick<UpdateRunRecord["steps"][number], "failureFacts" | "exitCode"> | undefined,
@@ -65,7 +64,6 @@ export const UPDATE_RUN_DETAILS =
   "For details, open Settings → Updates in the OpenClaw app or run `openclaw update status` in your terminal.";
 const PLUGIN_RETRY_FACT = "plugin-maintenance-retry";
 
-/** Keep generated advice in its own bounded ledger field, never in plugin output. */
 export function createPluginMaintenanceRetry(
   action: "update" | "reload",
   ids: readonly unknown[],
@@ -73,7 +71,6 @@ export function createPluginMaintenanceRetry(
 ) {
   const prefix = `openclaw plugins ${action}`;
   const reload = action === "reload";
-  // The plain update command shows the widened capabilities and asks before applying them.
   const format = (command: string, plugins: string) =>
     consent
       ? `${plugins} new permissions: run \`${command}\` to review and approve.`
@@ -88,7 +85,6 @@ export function createPluginMaintenanceRetry(
     command,
     `${new Intl.ListFormat("en", { type: "conjunction" }).format(safeIds)} ${safeIds.length === 1 ? "wants" : "want"}`,
   );
-  // The failure fact has its own 200-character cap. Never truncate a command or emit an unsafe ID.
   if (!command || message.length > 200) {
     command = `${prefix} ${reload ? "--help" : "--all"}`;
     message = reload
@@ -98,7 +94,6 @@ export function createPluginMaintenanceRetry(
   return { command, fact: { check: "plugins", code: PLUGIN_RETRY_FACT, message } };
 }
 
-/** One factual completion summary for the CLI, update views, and final notice. */
 export function renderUpdateRunSummary(
   run: NoticeRun,
   options: { manualCommand?: string } = {},

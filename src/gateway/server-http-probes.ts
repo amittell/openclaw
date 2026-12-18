@@ -65,7 +65,6 @@ function startupProbeBody(
   });
 }
 
-/** Handles live/ready/startup probe endpoints before normal gateway routing. */
 export async function handleGatewayProbeRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -108,7 +107,6 @@ export async function handleGatewayProbeRequest(
     body = JSON.stringify({ live: false, phase: "shutting_down" });
   } else if ((status === "ready" && getReadiness) || status === "startup") {
     const ingress = readPreparedGatewayIngressAttribution(req);
-    // Subsystem details belong only to local direct or authenticated callers.
     async function shouldIncludeGatewayProbeDetails(): Promise<boolean> {
       if (ingress?.kind === "direct-local" || (!ingress && isLocalDirectRequest(req))) {
         return true;
@@ -149,7 +147,6 @@ export async function handleGatewayProbeRequest(
       } else {
         const result = getStartup?.() ?? { ok: true, status: "started", uptimeMs: 0 };
         statusCode = result.ok ? 200 : 503;
-        // The boot observation requires listener attribution and a loopback socket on both ends.
         const includeBootId =
           req.url === "/startupz" &&
           req.headers["x-openclaw-startup-boot-id"] === "1" &&
@@ -187,8 +184,6 @@ export async function handleGatewayProbeRequest(
   if (statusCode === 503) {
     res.setHeader("Retry-After", "1");
   }
-  // Node suppresses the HEAD body but never synthesizes Content-Length; set it
-  // explicitly so probes keep GET/HEAD header parity (RFC 9110 §8.6).
   res.setHeader("Content-Length", String(Buffer.byteLength(body)));
   res.end(method === "HEAD" ? undefined : body);
   return true;

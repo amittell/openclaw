@@ -38,12 +38,6 @@ function resolveLegacyMemoryOwner(config: OpenClawConfig): {
     : { agentId: resolveDefaultAgentId(config), label: "default" };
 }
 
-// Doctor deletes rows containing a complete known legacy sentinel line, a legacy
-// label followed by a fenced JSON body, or the complete legacy external-content
-// header line. Bare label-like prose and partial header prefixes survive.
-// Accepted tradeoff: deleting a genuinely contaminated row can also discard
-// salvageable trailer text stored in that row; doctor-only keeps this destructive
-// cleanup behind explicit operator intent.
 const LEGACY_ENVELOPE_SENTINELS = [
   "Conversation info (untrusted metadata):",
   "Sender (untrusted metadata):",
@@ -106,8 +100,6 @@ const SYSTEM_TURN_ROWS: RowCleanup = {
 
 async function scanMatchingRowIds(table: LanceDbTable, cleanup: RowCleanup): Promise<string[]> {
   const matchingIds: string[] = [];
-  // Stream record batches instead of toArray(): scan holds one batch of
-  // id/text at a time so large or remote tables do not materialize fully.
   for await (const batch of table.query().select(["id", "text"])) {
     for (const row of batch.toArray() as Array<Record<string, unknown>>) {
       if (!cleanup.matches(row.text)) {
@@ -150,7 +142,6 @@ function resolveConfiguredDbPath(
   if (configured.startsWith("~")) {
     return path.resolve(configured.replace(/^~(?=$|[\\/])/, () => resolveHome(env)));
   }
-  // Plugin runtime api.resolvePath() anchors relative paths at this same root.
   return path.resolve(pluginRoot, configured);
 }
 
@@ -178,10 +169,6 @@ async function openMemoryTable(params: {
   env: NodeJS.ProcessEnv;
   pluginRoot: string;
   stateDir: string;
-  /**
-   * Migrations hold a usage lease. Detection takes none so it never writes into the
-   * user's table directory; `ltm optimize` prunes no versions, so its files survive.
-   */
   custody?: true;
 }): Promise<{
   connection: LanceDbConnection | null;

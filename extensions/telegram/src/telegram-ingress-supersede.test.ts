@@ -57,7 +57,7 @@ function messageUpdate(params: {
   directMessagesTopicId?: number;
   entities?: Array<{ type: string; offset: number; length: number }>;
 }) {
-  const { updateId = 2, text = "stop", senderId = OWNER_ID } = params;
+  const { updateId = 2, text = "/stop", senderId = OWNER_ID } = params;
   return {
     update_id: updateId,
     message: {

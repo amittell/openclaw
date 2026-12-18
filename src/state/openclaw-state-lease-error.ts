@@ -11,7 +11,6 @@ export function isRetryableLeaseRenewalError(error: unknown): boolean {
   return isSqliteLockError(error) || error instanceof SqliteWorkerAdmissionTimeoutError;
 }
 
-/** Renewal diagnostics omit error prose, stacks, and database paths. */
 export function formatLeaseRenewalError(error: unknown): string {
   const name = toErrorObject(error, "State lease renewal failed").name;
   const code = extractErrorCode(error);
@@ -135,7 +134,6 @@ export function resolveOpenClawStateLeaseOperationError(
     return settledError;
   }
   if (settledError !== operationError && authorityError instanceof OpenClawStateLeaseError) {
-    // Nested owners retain the caller's authority code and all operation/drainage causes.
     const { code, message, loss } = authorityError;
     return createOpenClawStateLeaseError(code, message, settledError, loss);
   }

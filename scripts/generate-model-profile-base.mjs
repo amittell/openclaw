@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseAgentProfileV2Yaml } from "agentprofiles";
 import JSON5 from "json5";
 import { format } from "oxfmt";
@@ -47,7 +47,6 @@ if (process.argv.includes("--check")) {
   writeFileSync(target, generated);
 }
 
-// Keep SDK compatibility exports lightweight while YAML owns the profile data.
 for (const [name, exportName, sourcePath] of [
   ["gpt-5", "GPT5_MODEL_PROFILE", "../src/agents/model-profiles/gpt-5.yml"],
   [
@@ -131,60 +130,88 @@ for (const [name, exportName, sourcePath] of [
   }
 }
 
-// Each association names its authored profile and owning manifest, never a runtime model match.
+const deepSeekManifestPath = "../extensions/deepseek/openclaw.plugin.json";
 const manifestDefaultSources = [
   {
     profilePath: "../extensions/deepseek/model-profiles/v4-flash.yml",
-    manifestPath: "../extensions/deepseek/openclaw.plugin.json",
+    manifestPath: deepSeekManifestPath,
     provider: "deepseek",
     model: "deepseek-v4-flash",
+    pluginDefaultsPath: "../extensions/deepseek/model-profiles/defaults.generated.ts",
+    pluginDefaultsExport: "DEEPSEEK_MODEL_DEFAULTS",
   },
 ];
-const manifestDefaults = [];
-for (const { profilePath, manifestPath, provider, model } of manifestDefaultSources) {
-  const profile = parseAgentProfileV2Yaml(
-    readFileSync(new URL(profilePath, import.meta.url), "utf8"),
-  );
-  const manifestUrl = new URL(manifestPath, import.meta.url);
-  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
-  const rows = manifest.modelCatalog?.providers?.[provider]?.models?.filter(
-    (row) => row.id === model,
-  );
-  const defaultThinkingLevel = profile.spec.common?.behavior?.chat?.defaults?.reasoning?.level;
-  if (
-    !defaultThinkingLevel ||
-    !manifest.providerCatalogEntry ||
-    !manifest.providers?.includes(provider) ||
-    rows?.length !== 1
-  ) {
-    throw new Error("Invalid profile-to-manifest default association: " + profilePath);
-  }
-  // Installed plugins read the manifest without the host's private provenance table.
-  const [row] = rows;
-  if (row.compat?.defaultThinkingLevel !== defaultThinkingLevel) {
-    if (process.argv.includes("--check")) {
-      console.error(
-        `Regenerate ${manifestPath} with node scripts/generate-model-profile-base.mjs.`,
-      );
-      process.exitCode = 1;
-    } else {
-      row.compat = { ...row.compat, defaultThinkingLevel };
-      writeFileSync(manifestUrl, await formatDefaultTable(manifestUrl, JSON.stringify(manifest)));
+const manifestDefaults = manifestDefaultSources.map(
+  ({ profilePath, manifestPath, provider, model }) => {
+    const profile = parseAgentProfileV2Yaml(
+      readFileSync(new URL(profilePath, import.meta.url), "utf8"),
+    );
+    const manifest = JSON.parse(readFileSync(new URL(manifestPath, import.meta.url), "utf8"));
+    const defaultThinkingLevel = profile.spec.common?.behavior?.chat?.defaults?.reasoning?.level;
+    if (
+      !defaultThinkingLevel ||
+      !manifest.providerCatalogEntry ||
+      !manifest.providers?.includes(provider) ||
+      !manifest.modelCatalog?.providers?.[provider]?.models?.some((row) => row.id === model)
+    ) {
+      throw new Error("Invalid profile-to-manifest default association: " + profilePath);
     }
-  }
-  manifestDefaults.push({
-    profileId: `${profile.metadata.namespace}/${profile.metadata.name}`,
-    pluginId: manifest.id,
-    providerCatalogEntry: manifest.providerCatalogEntry,
-    provider,
-    model,
-    defaultThinkingLevel,
-  });
-}
+    return {
+      profileId: `${profile.metadata.namespace}/${profile.metadata.name}`,
+      pluginId: manifest.id,
+      providerCatalogEntry: manifest.providerCatalogEntry,
+      provider,
+      model,
+      defaultThinkingLevel,
+    };
+  },
+);
 const manifestDefaultsTarget = new URL(
   "../src/plugins/provider-manifest-defaults.generated.ts",
   import.meta.url,
 );
+// Installed plugins read the manifest before provider discovery, without the bundled binding.
+const deepSeekTarget = new URL(deepSeekManifestPath, import.meta.url);
+const deepSeek = JSON.parse(readFileSync(deepSeekTarget, "utf8"));
+const flashRows = deepSeek.modelCatalog.providers.deepseek.models.filter(
+  (row) => row.id === "deepseek-v4-flash",
+);
+const isFlash = (entry) =>
+  entry.pluginId === "deepseek" &&
+  entry.provider === "deepseek" &&
+  entry.model === "deepseek-v4-flash";
+const flashDefault = manifestDefaults.find(isFlash);
+if (flashDefault) {
+  if (flashRows.length !== 1) {
+    throw new Error("Expected exactly one DeepSeek V4 Flash manifest row.");
+  }
+  const [flash] = flashRows;
+  if (flash.compat?.defaultThinkingLevel !== flashDefault.defaultThinkingLevel) {
+    if (process.argv.includes("--check")) {
+      console.error(
+        "Regenerate DeepSeek manifest with node scripts/generate-model-profile-base.mjs.",
+      );
+      process.exitCode = 1;
+    } else {
+      flash.compat = { ...flash.compat, defaultThinkingLevel: flashDefault.defaultThinkingLevel };
+      writeFileSync(
+        deepSeekTarget,
+        await formatDefaultTable(deepSeekTarget, JSON.stringify(deepSeek, null, 2)),
+      );
+    }
+  }
+} else if (existsSync(manifestDefaultsTarget)) {
+  const previous = readFileSync(manifestDefaultsTarget, "utf8");
+  const retired = JSON5.parse(
+    previous.slice(previous.indexOf("["), previous.lastIndexOf("]") + 1),
+  ).find(isFlash);
+  if (
+    retired &&
+    flashRows.some((row) => row.compat?.defaultThinkingLevel === retired.defaultThinkingLevel)
+  ) {
+    throw new Error("Remove the obsolete DeepSeek V4 Flash manifest default before regenerating.");
+  }
+}
 const manifestDefaultsGenerated = await formatDefaultTable(
   manifestDefaultsTarget,
   [
@@ -202,4 +229,34 @@ if (process.argv.includes("--check")) {
   }
 } else {
   writeFileSync(manifestDefaultsTarget, manifestDefaultsGenerated);
+}
+
+const pluginDefaults = new Map();
+for (const [index, associationSource] of manifestDefaultSources.entries()) {
+  let output = pluginDefaults.get(associationSource.pluginDefaultsPath);
+  if (!output) {
+    output = { exportName: associationSource.pluginDefaultsExport, models: [] };
+    pluginDefaults.set(associationSource.pluginDefaultsPath, output);
+  }
+  const { model: id, defaultThinkingLevel } = manifestDefaults[index];
+  output.models.push({ id, compat: { defaultThinkingLevel } });
+}
+for (const [outputPath, { exportName, models }] of pluginDefaults) {
+  const outputTarget = new URL(outputPath, import.meta.url);
+  const outputGenerated = await formatDefaultTable(
+    outputTarget,
+    [
+      "// Generated by node scripts/generate-model-profile-base.mjs.",
+      `export const ${exportName} = ${JSON.stringify(models)} as const;`,
+      "",
+    ].join("\n"),
+  );
+  if (process.argv.includes("--check")) {
+    if (readFileSync(outputTarget, "utf8") !== outputGenerated) {
+      console.error("Regenerate model profiles with node scripts/generate-model-profile-base.mjs.");
+      process.exitCode = 1;
+    }
+  } else {
+    writeFileSync(outputTarget, outputGenerated);
+  }
 }

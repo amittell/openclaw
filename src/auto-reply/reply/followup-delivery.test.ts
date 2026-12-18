@@ -1,4 +1,3 @@
-// Tests follow-up reply delivery and route preservation.
 import { expectDefined } from "@openclaw/normalization-core/expect";
 import { describe, expect, it, vi } from "vitest";
 import { createChatSendLateFollowupDisposition } from "../../gateway/server-methods/chat-send-late-followup.js";
@@ -114,10 +113,8 @@ describe("resolveFollowupDeliveryDecision", () => {
       turn.queued.originatingChannel = turn.queued.run.messageProvider = channel;
       turn.queued.run.inputProvenance = { kind: "internal_system", sourceTool };
       turn.queued.run.suppressNextUserMessagePersistence = suppressNextUserMessagePersistence;
-      // WebChat automatic turns can already require a result before the person joins.
       turn.queued.run.terminalReplyExpectation =
         channel === "webchat" ? "result-required" : "optional";
-      // The person's message joined the operation while the automatic run was working.
       markReplyOperationUserReplyAccepted(turn.operation, "result-required");
       const execution = createSettledExecution(text);
       const decision = await decide(
@@ -341,7 +338,6 @@ describe("resolveFollowupDeliveryDecision", () => {
         { assistantTranscriptOwned: true, deliverDespiteSourceReplySuppression: true },
       );
       const earlier = setReplyPayloadMetadata({ text: "Earlier" }, { precedingInputAnswer: true });
-      // Message-tool-only mode keeps plain final text private, earlier answers included.
       const kept = sourceReplyDeliveryMode === "automatic" ? [{ text: "Earlier" }] : [];
       const decision = await decide(
         turn,
@@ -710,7 +706,6 @@ describe("resolveFollowupDeliveryDecision", () => {
       kind: "internal_system",
       sourceTool: "session_goal_continue",
     };
-    // The person joined the automatic run; its ordinary final never reached the message tool.
     markReplyOperationUserReplyAccepted(turn.operation, "result-required");
     const execution = createSettledExecution("Here is the answer.");
     const decision = await decide(
@@ -726,6 +721,61 @@ describe("resolveFollowupDeliveryDecision", () => {
 });
 
 describe("deliverFollowupDecision", () => {
+  it("hands a queued WebChat media reply to its source owner with the committed message id", async () => {
+    const source = vi.fn(async () => {});
+    const turn = createTurn();
+    turn.queued.originatingChannel = turn.queued.run.messageProvider = "webchat";
+    turn.queued.queuedFollowupReplyDisposition = { kind: "deliver", deliver: source };
+    const reply = setReplyPayloadMetadata(
+      { text: "Here are both renders.", mediaUrls: ["/work/a.png", "/work/b.png"] },
+      { assistantTranscriptSource: { committedMessageId: "committed-1" } },
+    );
+    const execution = createSettledExecution();
+    const decision = await decide(turn, execution, createAccounting([reply]));
+    expect(decision.kind).toBe("deliver");
+    if (decision.kind !== "deliver") {
+      return;
+    }
+    expect(getReplyPayloadMetadata(decision.payloads[0] ?? {})?.assistantTranscriptSource).toEqual({
+      committedMessageId: "committed-1",
+    });
+    const delivered = await deliverDecision({ turn, decision, runId: turn.runId });
+    expect(source).not.toHaveBeenCalled();
+    const payloads = expectDefined(delivered.payloads, "queued payloads");
+    expect(payloads.map((payload) => payload.mediaUrls)).toEqual([["/work/a.png", "/work/b.png"]]);
+    expect(getReplyPayloadMetadata(payloads[0] ?? {})?.assistantTranscriptSource).toEqual({
+      committedMessageId: "committed-1",
+    });
+  });
+
+  it.each([true, false])(
+    "tags queued tool progress for its source owner without rewriting it (owns completion: %s)",
+    async (ownsCompletion) => {
+      const source = Object.assign(
+        vi.fn(async () => {}),
+        { ownsCompletion: () => ownsCompletion },
+      );
+      const turn = createTurn();
+      turn.queued.originatingChannel = turn.queued.run.messageProvider = "webchat";
+      turn.queued.queuedFollowupReplyDisposition = { kind: "deliver", deliver: source };
+      const payloads = [{ text: "run_command (completed): ok" }];
+      await deliverDecision({
+        turn,
+        defaults: createDefaults(vi.fn()),
+        runId: "queued-run",
+        kind: "tool",
+        decision: { kind: "deliver", payloads },
+      });
+      expect(source).toHaveBeenCalledExactlyOnceWith({
+        kind: "queued-followup",
+        runId: "queued-run",
+        originatingChannel: "webchat",
+        payloads,
+        completion: { kind: "progress", toolResult: true },
+      });
+    },
+  );
+
   it("retains the event source delivery owner through progress and final settlement", async () => {
     const source = vi.fn(async () => {});
     const laterDispatcher = vi.fn(async () => {});
@@ -794,7 +844,7 @@ describe("deliverFollowupDecision", () => {
         });
         expect(result).toEqual({ kind: "completed", payloads: matching ? payloads : [] });
         expect(deliveryState.routeReply).toHaveBeenCalledTimes(matching ? 0 : 1);
-        expect(source).not.toHaveBeenCalled(); // The runner publishes the one terminal batch.
+        expect(source).not.toHaveBeenCalled();
       } finally {
         deliveryState.followupRoute = undefined;
       }

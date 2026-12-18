@@ -23,10 +23,6 @@ import type { CodexAppServerRequestResult, v2 } from "./protocol.js";
 import { withTimeout } from "./timeout.js";
 
 const CODEX_PLUGINS_REMOTE_MARKETPLACE_NAME = `${CODEX_PLUGINS_MARKETPLACE_NAME}-remote`;
-// Codex serves the curated catalog under this wire name for API-key/Bedrock
-// accounts (codex-rs/core-plugins is_openai_curated_marketplace_name). It is
-// the same logical catalog, so configured `openai-curated` plugins resolve
-// from it and marketplace refs normalize back to CODEX_PLUGINS_MARKETPLACE_NAME.
 const CODEX_PLUGINS_API_MARKETPLACE_NAME = "openai-api-curated";
 const PLUGIN_SEARCH_PAGE_LIMIT = 16;
 const PLUGIN_SEARCH_MAX_PAGES = 8;
@@ -67,7 +63,6 @@ const pluginSearchPage = z.object({
 
 export type CodexPluginRuntimeRequest = (method: string, params?: unknown) => Promise<unknown>;
 
-/** Adapts plugin discovery requests to the two app inventory methods and optional thread. */
 export function createCodexAppInventoryRequest(params: {
   request: CodexPluginRuntimeRequest;
   threadId?: string;
@@ -108,7 +103,6 @@ export type CodexPluginOwnedApp = {
   name: string;
   accessible: boolean;
   toolSummaries?: CodexAppInventorySnapshot["apps"][number]["toolSummaries"];
-  /** Current non-read-only tool keys; absent when Codex omits tool metadata. */
   approvalOverrideToolConfigKeys?: readonly string[];
 };
 
@@ -282,7 +276,6 @@ export async function readCodexPluginInventory(
     });
   }
 
-  // Saved configuration is a discovery request, not proof of a runtime plugin.
   const missingKeys = new Set<string>();
   for (const diagnostic of diagnostics) {
     if (diagnostic.code === "plugin_missing" || diagnostic.code === "marketplace_missing") {
@@ -303,7 +296,6 @@ export async function readCodexPluginInventory(
   };
 }
 
-/** Finds a configured plugin only in its authorized marketplace identity. */
 export function findCodexMarketplacePluginSummary(
   listed: CodexPluginMarketplaceResponse,
   marketplaceName: CodexPluginMarketplaceName,
@@ -318,7 +310,6 @@ export function findCodexMarketplacePluginSummary(
     : undefined;
 }
 
-/** Builds plugin/read or plugin/install params from a marketplace reference. */
 export function pluginReadParams(
   marketplace: CodexPluginMarketplaceRef,
   pluginName: string,
@@ -367,8 +358,6 @@ export async function listCodexPluginMetadata(
     requestParams,
     request: async (method, listedParams) =>
       (await params.request(method, listedParams)) as v2.PluginListResponse,
-    // Upstream can fail open to local-only results when fetching remote
-    // catalogs. Never settle a negative without the requested marketplace.
     cacheable: (response: v2.PluginListResponse) =>
       response.marketplaces.some((marketplace) => isOpenAiCuratedMarketplaceName(marketplace.name)),
   });
@@ -635,7 +624,6 @@ export function toCodexPluginOwnedAccountApp(
   };
 }
 
-/** Returns current tool keys whose overrides could bypass the requested reviewer. */
 function resolveOwnedAppApprovalOverrideKeys(
   app: Pick<CodexAppServerRequestResult<"app/read">["apps"][number], "name" | "toolSummaries">,
 ): Pick<CodexPluginOwnedApp, "approvalOverrideToolConfigKeys"> {
@@ -644,9 +632,6 @@ function resolveOwnedAppApprovalOverrideKeys(
   }
   const appName = app.name.trim();
   const prefixes = [...new Set([appName, appName.toLowerCase()])].filter(Boolean);
-  // Agents: app/read includes disabled tools. Keep every non-read-only alias,
-  // including collisions with read-only titles; retired names cannot authorize
-  // a current tool and must not prevent the entire app from being admitted.
   const keys = new Set<string>();
   for (const tool of app.toolSummaries) {
     if (tool.isReadOnly) {
@@ -686,7 +671,6 @@ function findConfiguredMarketplacePlugin(
   plugin: Pick<ResolvedCodexPluginPolicy, "marketplaceName" | "pluginName">,
 ): { marketplace: v2.PluginMarketplaceEntry; summary: v2.PluginSummary } | undefined {
   if (plugin.marketplaceName === CODEX_PLUGINS_WORKSPACE_MARKETPLACE_NAME) {
-    // Workspace display names are not unique; use the exact configured catalog id.
     const marketplace = listed.marketplaces.find(
       (entry) => entry.name === CODEX_PLUGINS_WORKSPACE_MARKETPLACE_NAME,
     );

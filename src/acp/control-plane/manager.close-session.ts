@@ -177,8 +177,6 @@ export async function runManagerCloseSession(params: {
           });
           assertCurrent();
         }
-        // Treat unavailable backends as terminal for this cached handle so a
-        // later operation cannot reuse an unusable runtime.
         params.runtimeHandles.clear(params);
         runtimeNotice ??= acpError.message;
       } else {

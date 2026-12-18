@@ -81,7 +81,6 @@ export {
 export { resolveUpdatedGatewayRestartPort } from "./update-command-service-plan.js";
 export { maybeRestartServiceAfterFailedMutableUpdate } from "./update-command-service-recovery.js";
 
-/** Returns why the refresh is still owed, or nothing once completion is current. */
 export async function tryInstallShellCompletion(opts: {
   root: string;
   jsonMode: boolean;
@@ -144,7 +143,6 @@ export async function tryInstallShellCompletion(opts: {
     if (status.usesSlowPattern || !status.profileInstalled) {
       await installCompletion(status.shell, status.usesSlowPattern, CLI_NAME);
     }
-    // A missing cache was just generated; an existing one is still the copy that failed to refresh.
     return status.cacheExists ? failure : undefined;
   } catch (err) {
     const message = formatErrorMessage(err);
@@ -201,7 +199,6 @@ export async function maybeRestartService(
     defaultRuntime[params.opts.json ? "error" : "log"](`Gateway readiness (${stage}): ${reason}`);
   };
   const failed = async (outcome: "failed" | "restart-health-failed" = "failed") => {
-    // A restart can fail before health verification starts; recovery owns that phase.
     await recordPhase("verifying");
     if (!lastVerification) {
       await recordFailedUpdateGatewayState(run, serviceEnv, assertCurrent, params.timeoutMs);
@@ -224,7 +221,6 @@ export async function maybeRestartService(
       params.requireRunningServiceAfterRestart || params.gitReleaseRestartMode === "native",
     allowGitReleaseRestartSignal: params.gitReleaseRestartMode === "signal",
     signal: run?.deadline?.signal,
-    // A default update step must not truncate a Windows service's cold-start budget.
     timeoutMs:
       process.platform === "win32" && params.opts.timeout === undefined
         ? Math.max(params.timeoutMs, resolveGatewayStartupTiming().deadlineMs)
@@ -460,8 +456,6 @@ export async function maybeRestartService(
         );
       }
     }
-    // Rebind the next start to the launcher without activating it. Staging skips a service
-    // that already names the launcher; the link can name the npm package a switch keeps.
     if (activation.result.mode === "git" && (await serviceUsesUpdatedRoot()) !== null) {
       await stageUpdatedInstallGatewayService(activation, preserveDefinition);
     }
@@ -480,8 +474,6 @@ export async function maybeRestartService(
     defaultRuntime.log("");
     defaultRuntime.log(theme.heading("Restarting service..."));
   }
-  // Give the serving Gateway time to complete its cooperative restart before verifying.
-  // A native restart from inside its service job (update.run) would end this updater.
   if (
     preserveDefinition &&
     activation.gitReleaseRestartMode !== "native" &&
@@ -494,7 +486,6 @@ export async function maybeRestartService(
     assertCurrent();
     const outcome = await verifyRestartedGateway({
       requireRunningService: true,
-      // A missing owner row proves neither turnover nor that the service stopped.
       recoverHealth: handoff.status === "no-incumbent" ? "stopped-stale" : false,
       unverifiedGitHandoff:
         handoff.status === "changed" ? undefined : { ...handoff, waitStartedAtMs },
@@ -521,8 +512,6 @@ export async function maybeRestartService(
       try {
         await recordPhase("restarting");
         await runUpdatedInstallGatewayCommand(activation, "install");
-        // Windows /Run can retain A even after the task script points at B.
-        // Reconcile its process with an explicit restart before accepting health.
         if (
           expectedGatewayVersion &&
           (isPackageUpdate || expectedGatewayBuildId) &&
@@ -567,15 +556,11 @@ export async function maybeRestartService(
           params.onVerificationFailure?.("service-definition-rollback-unverified");
           throw err;
         }
-        // The update continues on the previous definition, so its refresh is owed.
         recordOwedUpdateStep(run, { id: "service-definition", reason: warning });
-        // An install the previous definition does not start (a Git release) is not served.
         if (requiresInstallRootRefresh || (await serviceUsesUpdatedRoot()) === false) {
           return await reconciliationPending();
         }
         if (DEFINITION_DENIAL.test(String(err))) {
-          // A writer denial is not a lifecycle grant: revalidate the retained
-          // command and manager before using native activation without repair.
           preserveDefinition = true;
           if (verdict?.kind !== "owned") {
             throw err;
@@ -634,7 +619,6 @@ export async function maybeRestartService(
         return await reconciliationPending();
       }
     }
-    // Keep the install's observation, including a pending startup, without restarting it again.
     if (refreshedGatewayHealth) {
       const healthy = await verifyRestartedGateway(
         { requireRunningService: true, health: refreshedGatewayHealth },
@@ -672,7 +656,6 @@ export async function maybeRestartService(
         if (!(error instanceof GatewayRestartHealthError)) {
           throw error;
         }
-        // Activation succeeded; the update verifier owns the longer readiness budget.
         skipFurtherHealthRecovery = true;
         defaultRuntime.error("Gateway is not ready yet; continuing update readiness verification.");
         return "accepted" as const;
@@ -720,8 +703,6 @@ export async function maybeRestartService(
       }
     }
     if (err instanceof GatewayRestartHealthError && !needsServiceRootProof) {
-      // The installed CLI owns restart retries; observe its final health result
-      // without another native mutation.
       const healthy = await verifyRestartedGateway({
         requireRunningService: true,
         recoverHealth: false,

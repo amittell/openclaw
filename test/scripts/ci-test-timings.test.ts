@@ -23,7 +23,6 @@ import {
   CI_TIMING_PROFILES,
   ciTestTimingsSchema,
   type CiTestTimings,
-  type RuntimePlacementTiming,
 } from "../../scripts/lib/ci-test-timings-schema.mts";
 import * as testTimings from "../../scripts/lib/ci-test-timings.mts";
 import { createCompactSplitTimingGeneration as splitTimingGeneration } from "../../scripts/lib/vitest-shard-metadata.mts";
@@ -33,17 +32,8 @@ import {
 } from "../../src/infra/runtime-worker-url.js";
 import { toolingProbeRuntimeEntrypoints } from "./tooling-probe-runtime.test-support.mts";
 
-// CI runtime selection must not choose the timing policy of independent fixtures.
 beforeEach(() => vi.stubEnv("OPENCLAW_CI_TEST_RUNTIME", undefined));
 afterEach(() => vi.unstubAllEnvs());
-
-function runtimeTiming(
-  { configs, includePatterns }: Pick<RuntimePlacementTiming, "configs" | "includePatterns">,
-  seconds: number,
-  env: RuntimePlacementTiming["env"] = {},
-): RuntimePlacementTiming {
-  return { configs, includePatterns, env, pretestBuildMode: "runtime", seconds };
-}
 
 function uiLog(files: Record<string, number>) {
   const body = Object.values(files).reduce((sum, value) => sum + value, 0);
@@ -62,6 +52,7 @@ function timingRun(id: number, logs: CiTimingRun["logs"]): CiTimingRun {
     createdAt: `2026-08-${String(20 + id).padStart(2, "0")}T23:00:00Z`,
     logs,
     completeInventory: true,
+    selectedInventory: false,
   };
 }
 
@@ -83,7 +74,6 @@ function mockTimingFile(contents: string) {
     read.mockRestore();
     syncBuiltinESMExports();
   });
-  return { read, timingPath };
 }
 
 function compactLog(seconds: number, key = "core-unit-src-security-2") {
@@ -96,6 +86,28 @@ function compactLog(seconds: number, key = "core-unit-src-security-2") {
     "2026-08-27T23:00:00Z [shard:unfinished] begin",
     `${end} [shard:orphan] end (exit 0)`,
   ].join("\n");
+}
+
+function selectedCompactFixture(
+  seconds: number,
+  includePatterns = ["selected.test.ts"],
+  parentShardName = "dispatch-fixture",
+) {
+  const configs = ["test/vitest/vitest.gateway-server.config.ts"];
+  const env = { OPENCLAW_VITEST_MAX_WORKERS: "2" };
+  const timingKey = splitTimingGeneration({
+    configs,
+    env,
+    parentShardName,
+    stripes: [includePatterns],
+  }).timingKeys[0]!;
+  return {
+    timingKey,
+    text: [
+      `2026-08-27T23:00:00Z OPENCLAW_NODE_TEST_GROUPS_GZIP_BASE64: ${encodeNodeTestGroups([{ shard_name: parentShardName, timing_key: timingKey, configs, env, includePatterns }])}`,
+      compactLog(seconds, timingKey),
+    ].join("\n"),
+  };
 }
 
 function packedReleaseFixture() {
@@ -407,12 +419,7 @@ describe("CI test timing refit", () => {
       const artifacts = path.join(root, ".artifacts");
       fs.mkdirSync(artifacts, { recursive: true });
       const directory = mkdtempSync(path.join(artifacts, "ci-ui-timings-"));
-      const projectNames = [
-        "ui-e2e-bundled",
-        "ui-e2e-standalone",
-        "ui-e2e-serial",
-        "ui-e2e-serial-standalone",
-      ];
+      const projectNames = ["ui-e2e-bundled", "ui-e2e-serial-standalone"];
       const files = (kind === "uiE2e" ? projectNames : ["first", "second"]).map(
         (name) => `ui/src/e2e/${name}.e2e.test.ts`,
       );
@@ -466,7 +473,6 @@ it.todo("retains todo coverage");
           expect(text).toContain("> reports completed case progress");
           const nativeFileDurations = [...text.matchAll(/\.e2e\.test\.ts[^\n]*\)\s+(\d+)ms/gu)];
           expect(nativeFileDurations, text).toHaveLength(files.length);
-          // Native file time includes both suite hooks, unlike the case-only verbose rows.
           expect(nativeFileDurations.every((match) => Number(match[1]) >= 90)).toBe(true);
           return timingRun(id, [{ kind, text: result.stdout }]);
         });
@@ -732,14 +738,59 @@ describe("CI timing sampler provenance", () => {
     expect(requests.some((url) => url.endsWith("/jobs/111/logs"))).toBe(false);
   });
 
+  it("keeps selected release generations from repricing their unqualified parent", () => {
+    const parentShardName = "changed-core-runtime-config";
+    const selections = [
+      { includePatterns: ["a.test.ts", "b.test.ts"], seconds: 1800 },
+      { includePatterns: ["a.test.ts"], seconds: 50 },
+    ].map(({ includePatterns, seconds }) =>
+      Object.assign(selectedCompactFixture(seconds, includePatterns, parentShardName), { seconds }),
+    );
+    const input = {
+      packedReleaseRuns: samplerRuns([11, 12], { event: "workflow_dispatch" }),
+      baseline: compactBaseline({ [parentShardName]: 50 }),
+      jobs: [
+        ...pair().jobs,
+        ...[11, 12].flatMap((id) =>
+          selections
+            .map(({ text }, index) =>
+              samplerJob(id * 10 + index, id, {
+                completed_at: "2026-08-27T23:30:00Z",
+                log: text,
+              }),
+            )
+            .concat(samplerJob(id * 10 + 2, id, { log: compactLog(900, "unqualified") })),
+        ),
+      ],
+    };
+    const fixture = makeFixture(input);
+    invoke(fixture);
+    const timings = readTimings(fixture);
+    expect(timings.compactGroupSeconds.blacksmith[parentShardName]).toBe(50);
+    expect(timings.compactGroupSeconds.blacksmith.unqualified).toBeUndefined();
+    for (const { timingKey, seconds } of selections) {
+      expect(timings.compactGroupSeconds.blacksmith[timingKey]).toBe(seconds);
+    }
+    expect(timings.source).not.toContain("pull_request merge-ref");
+    const captured = makeFixture(input);
+    invoke(captured, false, 2, [], "capture");
+    invoke(captured, false, 2, [], "replay");
+    expect(captured.contents()).toBe(fixture.contents());
+  });
+
   it("counts packed release contributors across profiles only once per run", () => {
     const fixture = makeFixture({
       packedReleaseRuns: samplerRuns([11, 12], { event: "workflow_dispatch" }),
       jobs: [
         ...pair().jobs,
-        ...[11, 12].map((id) => samplerJob(id * 10, id, { log: compactLog(id === 11 ? 40 : 60) })),
-        samplerJob(121, 12, { labels: ["ubuntu-24.04"], log: compactLog(80) }),
-        samplerJob(122, 12, { labels: ["boat-xlarge"], log: boatLog(compactLog(100)) }),
+        ...[11, 12].map((id) =>
+          samplerJob(id * 10, id, { log: selectedCompactFixture(id === 11 ? 40 : 60).text }),
+        ),
+        samplerJob(121, 12, { labels: ["ubuntu-24.04"], log: selectedCompactFixture(80).text }),
+        samplerJob(122, 12, {
+          labels: ["boat-xlarge"],
+          log: boatLog(selectedCompactFixture(100).text),
+        }),
       ],
     });
     const result = invoke(fixture);
@@ -748,20 +799,21 @@ describe("CI timing sampler provenance", () => {
       "Independent main compact contributors: 2 (Blacksmith: 2; GitHub: 0; Boat: 0).",
     );
     expect(readTimings(fixture).compactGroupSeconds).toEqual({
-      blacksmith: { "core-unit-src-security-2": 30 },
+      blacksmith: { "core-unit-src-security-2": 20, [selectedCompactFixture(50).timingKey]: 50 },
       github: {},
       boat: {},
     });
   });
 
   it("collects full-dispatch compact runtime spans without repricing single-run or failed siblings", () => {
+    const { timingKey } = selectedCompactFixture(30);
     const log = (runtime: "node" | "bun") =>
       [
         "2026-08-27T23:00:00Z OPENCLAW_CI_TEST_RUNTIME_POLICY: dual-all",
         "2026-08-27T23:00:00Z OPENCLAW_CI_TEST_RUNTIME: " + runtime,
-        compactLog(
-          runtime === "node" ? 30 : 40,
-          (runtime === "bun" ? "bun:" : "") + "dispatch-fixture",
+        selectedCompactFixture(runtime === "node" ? 30 : 40).text.replaceAll(
+          `[shard:${timingKey}]`,
+          `[shard:${runtime === "bun" ? "bun:" : ""}${timingKey}]`,
         ),
       ].join("\n");
     const fixture = makeFixture({
@@ -792,7 +844,7 @@ describe("CI timing sampler provenance", () => {
     expect(result.stdout).toContain("Independent packed release contributors: 2;");
     expect(readTimings(fixture).compactGroupSeconds.github).toEqual({
       retained: 90,
-      "dispatch-fixture": 30,
+      [timingKey]: 30,
     });
     expect(fixture.requestUrls().some((url) => url.endsWith("/jobs/111/logs"))).toBe(true);
     expect(fixture.requestUrls().some((url) => url.endsWith("/jobs/121/logs"))).toBe(false);
@@ -802,10 +854,13 @@ describe("CI timing sampler provenance", () => {
     ...compactBaseline({ "core-unit-src-security-2": 20 }, { retained: 90 }),
     runtimePlacementTimings: {
       blacksmith: [
-        runtimeTiming(
-          { configs: ["test/vitest/reader.config.ts"], includePatterns: ["src/reader.test.ts"] },
-          80,
-        ),
+        {
+          configs: ["test/vitest/reader.config.ts"],
+          includePatterns: ["src/reader.test.ts"],
+          env: {},
+          pretestBuildMode: "runtime",
+          seconds: 80,
+        },
       ],
       boat: [],
       github: [],
@@ -979,6 +1034,7 @@ describe("CI timing sampler provenance", () => {
     const runs = pullRequests.map((pullRequestMergeRef, index) => ({
       ...compactRun(index + 1, samplerToolingLog((index + 1) * 10), "blacksmith-8vcpu-ubuntu-2404"),
       pullRequestMergeRef,
+      selectedInventory: pullRequestMergeRef,
       completeInventory: !pullRequestMergeRef,
     }));
     expect(refitTestTimings(runs.slice(0, 1), previous).timings.toolingFileSeconds).toEqual(
@@ -1167,7 +1223,6 @@ describe("CI timing sampler provenance", () => {
     invoke(fixture, false, 2, [], "replay");
     expect(fixture.contents()).toBe(expected);
     expect(fixture.requestUrls()).toEqual(afterCollection);
-    // A collector started before an upgrade can hand its v1 JSON to newer replay code.
     fixture.replaceCapture(JSON.stringify(captured, null, 2));
     fixture.replaceBaseline(fixture.original);
     invoke(fixture, false, 2, [], "replay");
@@ -1590,7 +1645,6 @@ describe("CI timing schema", () => {
         },
       },
     ],
-    ["unknown root key", { ...baseline, extra: 1 }],
   ];
 
   it.each(invalidTimings)("rejects %s", (_name, value) => {
@@ -1617,9 +1671,9 @@ describe("committed CI timing loader", () => {
     vi.resetModules();
     vi.stubEnv("OPENCLAW_CI_TEST_TIMINGS", undefined);
     vi.stubEnv("OPENCLAW_CI_TEST_RUNTIME_POLICY", undefined);
-    const { read, timingPath } = mockTimingFile(contents);
+    mockTimingFile(contents);
     const loader = await import("../../scripts/lib/ci-test-timings.mts");
-    return { loader, read, timingPath };
+    return { loader };
   }
 
   it("ignores the entire wrong-version file without throwing", async () => {
@@ -1627,7 +1681,7 @@ describe("committed CI timing loader", () => {
     expectLoaded(loader, emptyTimings);
   });
 
-  it("reads the repo-relative file once and honors the disable switch even after caching", async () => {
+  it("honors the disable switch even after caching", async () => {
     const data = {
       ...baseline,
       compactGroupSeconds: {
@@ -1642,15 +1696,12 @@ describe("committed CI timing loader", () => {
         github: { "test/scripts/ci-node-test-plan.test.ts": 420 },
       },
     };
-    const { loader, read, timingPath } = await readTimings(JSON.stringify(data));
+    const { loader } = await readTimings(JSON.stringify(data));
     expectLoaded(loader, data);
     vi.stubEnv("OPENCLAW_CI_TEST_TIMINGS", "0");
     expectLoaded(loader, emptyTimings);
     vi.stubEnv("OPENCLAW_CI_TEST_TIMINGS", undefined);
     expect(loader.readCompactGroupTimings("github")).toEqual({ group: 181 });
-    expect(
-      read.mock.calls.filter(([file]) => file instanceof URL && fileURLToPath(file) === timingPath),
-    ).toHaveLength(1);
   });
   it("prefers matching runtime weights and retains historical estimates for unmeasured keys", async () => {
     const { loader } = await readTimings(

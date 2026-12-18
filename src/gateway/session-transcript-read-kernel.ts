@@ -96,7 +96,6 @@ export function projectSqliteHistoryEvents(
   return messages;
 }
 
-// Raw admission bounds decoding; this cap also accounts for projected event metadata.
 function capAnchorEventsByBytes(
   events: SessionTranscriptMessageEvent[],
   options: TranscriptAnchorPageOptions,
@@ -143,7 +142,6 @@ function filterSessionMessagesMatchingId(messages: unknown[], messageId: string)
   );
 }
 
-/** Select and format one admitted projection; acquisition and archive fallback stay outside. */
 function selectSessionTranscriptProjection<Selection extends SessionTranscriptProjectionSelection>(
   projection: CurrentTranscriptProjection,
   selection: Selection,
@@ -304,7 +302,6 @@ function visitProjectionMessages(
   return count;
 }
 
-/** Apply display visibility to an exact read without reacquiring its archive generation. */
 export async function filterSessionMessageHistoryVisibility(
   selected: ReadSessionMessageByIdResult,
   scope: SessionTranscriptReadScope,
@@ -334,7 +331,6 @@ export async function filterSessionMessageHistoryVisibility(
     };
   }
   if (isPendingAssistantError(result.message)) {
-    // Recovery needs later turn context; keep those bounded indexed reads in this worker.
     const archive = historyContext?.transcriptPath
       ? new ArchivedTranscriptReader({
           exactArchivePath: historyContext.transcriptPath,
@@ -364,11 +360,9 @@ export async function filterSessionMessageHistoryVisibility(
       maxBytes: MAX_PAYLOAD_BYTES,
       sessionStartedAt: visibility.sessionStartedAt,
     });
-    // The scanner may stop at a user boundary before appending its final chunk.
     const projected = projectChatDisplayMessagesWithState([result.message, ...context], {
       maxChars: MAX_PAYLOAD_BYTES,
       subagentCoordination: readers.subagentCoordination,
-      // Visibility does not need names; the response owner prepares forwarded labels.
       resolveCronJobName: () => undefined,
     });
     const projectedMessage = projected.messages.find(
@@ -396,7 +390,6 @@ export async function filterSessionMessageHistoryVisibility(
   return result;
 }
 
-/** Share pagination and archive policy while the caller owns acquisition and restoration. */
 export function createSessionTranscriptReader(access: SessionTranscriptReadAccess) {
   async function visitSessionMessagesAsync(
     scope: SessionTranscriptReadScope,
@@ -432,8 +425,6 @@ export function createSessionTranscriptReader(access: SessionTranscriptReadAcces
         options,
       );
     } catch (error) {
-      // Count and exact-ID reads retain their existing missing-store result.
-      // History reads suppress the error only to try a reset archive.
       if (
         error instanceof SessionTranscriptStorageUnavailableError &&
         error.reason === "database-missing" &&
@@ -508,7 +499,6 @@ export function createSessionTranscriptReader(access: SessionTranscriptReadAcces
     );
   }
 
-  /** Read exact membership with current visibility and empty-only archive fallback. */
   async function readSessionMessagesMatchingIdAsync(
     scope: SessionTranscriptReadScope,
     messageId: string,
@@ -553,7 +543,6 @@ export function createSessionTranscriptReader(access: SessionTranscriptReadAcces
     (scope, options) => readMessagePage(scope, { kind: "recent", options });
   const readSessionMessagesPageWithStatsAsync: SessionTranscriptReader["readSessionMessagesPageWithStatsAsync"] =
     (scope, options) => readMessagePage(scope, { kind: "page", options });
-  /** Reads one message-id-anchored page from a single transcript snapshot. */
   async function readSessionMessagesAroundIdWithStatsAsync(
     scope: SessionTranscriptReadScope,
     opts: TranscriptAnchorPageOptions & SessionTranscriptReadOptions,

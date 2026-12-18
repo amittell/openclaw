@@ -24,7 +24,6 @@ import type {
   SessionParticipantProjection,
 } from "./session-membership-facts.types.js";
 
-/** The read-only worker projects a store once, then only keys named by committed publications. */
 export function readSessionMembershipFactsInDatabase(
   database: Pick<OpenClawAgentDatabase, "agentId" | "db">,
   sessionKeys?: readonly string[],
@@ -41,7 +40,6 @@ export function readSessionMembershipFactsInDatabase(
   };
 }
 
-/** Connection-bound catalog rows; the transport supplies its own store identity. */
 function readSessionMembershipRowsInDatabase(
   database: Pick<OpenClawAgentDatabase, "agentId" | "db">,
   sessionKeys?: readonly string[],
@@ -121,8 +119,6 @@ function readSessionMembershipRowsInDatabase(
           ...(levels.has(sessionKey) ? ([levels.get(sessionKey)!] as const) : ([] as const)),
         ]);
       }
-      // Sharing survives worker transport; the Gateway freezes these snapshots before use.
-      // The complete ordered identity key and its lookup live only for this database read.
       const participants = new Map<string, SessionParticipantProjection>();
       for (const [sessionKey, records] of participantRecordsBySessionKey(
         database.db,

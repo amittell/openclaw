@@ -17,6 +17,7 @@ import {
   createDecisionConsumer,
   decisionEnv,
   decisionOptions,
+  warmRegisteredDecisionProvider,
 } from "./decision-inference.test-support.js";
 import { resetPreparedModelRuntimeSnapshotsForTest } from "./prepared-model-runtime.test-support.js";
 
@@ -58,8 +59,6 @@ it.each(["profile", "environment", "missing-native", "exchange", "foreign-profil
       exchanged?: string | string[];
       body: unknown;
     }> = [];
-    // The fixture replaces only Liquid's HTTP service, not the guarded transport.
-    // Hosted entitlement and model quality still require separate live proof.
     await withServer(
       (request, response) => {
         arrivals += 1;
@@ -93,8 +92,6 @@ it.each(["profile", "environment", "missing-native", "exchange", "foreign-profil
           }
         }
         if (authSource === "exchange" || authSource === "foreign-profile") {
-          // Capture the synthetic hook in every prepared registry generation;
-          // the real native plugin, auth owner and guarded transport remain intact.
           fs.renameSync(
             path.join(pluginRoot, "index.ts"),
             path.join(pluginRoot, "provider-entry.ts"),
@@ -125,8 +122,6 @@ export default {
         if (!catalog) {
           throw new Error("Missing Liquid model catalog");
         }
-        // Native Decision capabilities are route-bound. Declare only the fixture
-        // endpoint; the registered plugin code and guarded transport stay unchanged.
         catalog.baseUrl = baseUrl;
         fs.writeFileSync(path.join(pluginRoot, "openclaw.plugin.json"), JSON.stringify(declared));
         const cfg: OpenClawConfig = {
@@ -230,8 +225,11 @@ export default {
             if (!runtime || provider?.contractVersion !== 2) {
               throw new Error("Missing registered Liquid Decision provider");
             }
-            // Compile source-only preparation before the caller's operation deadline starts.
             await import("./decision-inference.js");
+            await warmRegisteredDecisionProvider(registry, "liquid-ai", {
+              id: "d1-ultra",
+              baseUrl,
+            });
             const batch = {
               state: { type: "text" as const, text: "Synthetic evidence" },
               questions: { urgent: { type: "boolean" as const, instructions: "Is it urgent?" } },
@@ -242,9 +240,6 @@ export default {
                 purpose: "liquid-ai-native-fixture",
                 rubricVersion: "1",
               });
-            // The exchange key and profile must never authenticate a native Decision call.
-            // A resolvable foreign pin must not reach exchange or HTTP, even with
-            // compatible profile and environment fallbacks available.
             if (authSource === "missing-native" || authSource === "foreign-profile") {
               expect(await runtime.evaluateV2(batch, options())).toMatchObject({
                 status: "unavailable",
@@ -355,8 +350,6 @@ export default {
             const evaluate = provider.evaluate.bind(provider);
             let revokedDuringPreparation = false;
             vi.spyOn(provider, "evaluate").mockImplementationOnce((offered, context) => {
-              // Guarded fetch yields while preparing its dispatcher. Revoke the real
-              // selected-model authority before its final physical-dispatch check.
               queueMicrotask(() => {
                 revokedDuringPreparation = true;
                 setRuntimeConfigSnapshot({

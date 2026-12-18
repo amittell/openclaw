@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { RUNTIME_CONTEXT_FOOTER, RUNTIME_CONTEXT_HEADER } from "@openclaw/llm-core";
 import { expectDefined } from "@openclaw/normalization-core";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { expect, it } from "vitest";
@@ -28,7 +27,6 @@ import { createChatFixture, sendChatAndWait } from "./gateway-chat-fixture.test-
 import { KERNEL_TEST_ENV } from "./test-helpers.env.js";
 
 const PLUGIN_ID = "recall-commands";
-// The bridge lets the test hold a handler open; everything else is a real plugin on disk.
 const PLUGIN_SOURCE = `module.exports = { id: "${PLUGIN_ID}", register(api) {
   const handler = async (ctx) => {
     globalThis.openclawRecallRuns = (globalThis.openclawRecallRuns ?? 0) + 1;
@@ -130,10 +128,8 @@ it(
             respond: async (body) =>
               body.includes("conversationLabelSource") ? "Recall test" : "Fixture reply complete.",
           });
-          // The provider request list is the model-call boundary for every case below.
           const recallRequests = () =>
             fixture.requests.filter((body) => body.includes("RECALL_PROMPT"));
-          // One foreground provider request per turn; title generation is a separate request.
           const captureTurn = async (send: () => Promise<unknown>) => {
             const before = fixture.requests.length;
             await send();
@@ -143,7 +139,6 @@ it(
             expect(turn).toHaveLength(1);
             return snapshotProviderPrefix("openai-responses", JSON.parse(turn[0]!));
           };
-          // Turn N+1 and N+2 must replay every byte turn N sent, then only append.
           const assertRewrittenTurnReplays = async (params: {
             label: string;
             turnN: ReturnType<typeof snapshotProviderPrefix>;
@@ -152,38 +147,17 @@ it(
           }) => {
             const next = await captureTurn(() => params.send(`FOLLOW_UP_ONE ${params.label}`));
             const replay = await captureTurn(() => params.send(`FOLLOW_UP_TWO ${params.label}`));
-            // Only a standalone, trailing runtime-context carrier is request-local. If the
-            // producer emitted none, the final history item is part of the byte-exact prefix.
-            const prefixLength = (turn: ReturnType<typeof snapshotProviderPrefix>) => {
-              const last = turn.history.at(-1);
-              const item = last === undefined ? undefined : asOptionalRecord(JSON.parse(last));
-              const content = item?.content;
-              const block =
-                Array.isArray(content) && content.length === 1
-                  ? asOptionalRecord(content[0])
-                  : undefined;
-              const isCarrier =
-                item?.type === "message" &&
-                item.role === "user" &&
-                block?.type === "input_text" &&
-                typeof block.text === "string" &&
-                block.text.startsWith(`${RUNTIME_CONTEXT_HEADER}\n`) &&
-                block.text.endsWith(`\n${RUNTIME_CONTEXT_FOOTER}`);
-              return turn.history.length - (isCarrier ? 1 : 0);
-            };
+            expect(params.turnN.history.at(-1)).toContain(params.prompt);
+            expect(next.history.at(-1)).toContain(`FOLLOW_UP_ONE ${params.label}`);
             assertStableProviderPrefix(params.turnN, next, {
               label: `${params.label} N+1`,
-              historyLength: prefixLength(params.turnN),
             });
             assertStableProviderPrefix(next, replay, {
               label: `${params.label} N+2`,
-              historyLength: prefixLength(next),
             });
             assertStableProviderPrefix(params.turnN, replay, {
               label: `${params.label} N+2 against N`,
-              historyLength: prefixLength(params.turnN),
             });
-            // The replayed user item is the rewritten prompt, not the typed command.
             const replayedUser = next.history.find((item) => item.includes(params.prompt));
             expect(replayedUser).toBeDefined();
             expect(replayedUser).not.toContain("/recall");
@@ -192,8 +166,6 @@ it(
             async () => {
               await fixture.start();
 
-              // Gateway chat commits the typed input before commands run, so the record keeps
-              // the command and the replacement is its model projection (core /learn's shape here).
               const plain = "agent:main:recall-plain";
               const plainTurn = await captureTurn(() =>
                 sendChatAndWait(fixture.client, plain, "/recall alpha"),
@@ -213,8 +185,6 @@ it(
                 send: (message) => sendChatAndWait(fixture.client, plain, message),
               });
 
-              // A subagent-capable command commits its input before exposing subagents; the
-              // continuation keeps that record and the model still receives the replacement.
               const panel = "agent:main:recall-panel";
               const panelTurn = await captureTurn(() =>
                 sendChatAndWait(fixture.client, panel, "/recall-panel beta"),
@@ -235,9 +205,7 @@ it(
                 send: (message) => sendChatAndWait(fixture.client, panel, message),
               });
 
-              // Native surfaces (Telegram, Discord) run the command, then hand the dispatch over.
               const cfg = getRuntimeConfig();
-              // The same channel ingress a native surface uses for every inbound turn.
               const channelTurn = async (params: {
                 body: string;
                 sessionKey: string;
@@ -316,12 +284,9 @@ it(
                 .poll(() => recallRequests().filter((body) => body.includes("gamma")).length)
                 .toBe(1);
 
-              // Channel ingress commits nothing before commands, so the record is the prompt itself
-              // (the core /learn shape on channels).
               expect(userRows(nativeSession).map(rowText)).toEqual([
                 "RECALL_PROMPT gamma subagents=false",
               ]);
-              // The recorder still freezes the model text, which here equals the record itself.
               expect(readModelPromptProjection(userRows(nativeSession)[0]!)).toBe(
                 "RECALL_PROMPT gamma subagents=false",
               );
@@ -333,7 +298,6 @@ it(
                   channelTurn({ body: message, sessionKey: nativeSession, authorized: true }),
               });
 
-              // Three handler runs so far: alpha, beta and gamma; the handoff did not rerun gamma.
               expect(globalThis.openclawRecallRuns).toBe(3);
               const runsBefore = globalThis.openclawRecallRuns;
               const requestsBefore = fixture.requests.length;
@@ -352,8 +316,6 @@ it(
               expect(globalThis.openclawRecallRuns).toBe(runsBefore);
               expect(fixture.requests).toHaveLength(requestsBefore);
 
-              // The handler stays open until the test releases it, then the requester loses
-              // access before the continued turn reaches the reply pipeline.
               const gate = createDeferredCore();
               globalThis.openclawRecallGate = gate;
               const released = (async () => {

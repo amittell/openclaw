@@ -7,9 +7,13 @@ import type {
 } from "openclaw/plugin-sdk/plugin-entry";
 import { isProviderApiKeyConfiguredAsync } from "openclaw/plugin-sdk/provider-auth";
 import { runLiveProviderCatalog } from "openclaw/plugin-sdk/provider-catalog-live-runtime";
+import type { ProviderCatalogContext } from "openclaw/plugin-sdk/provider-catalog-shared";
 import { defineSingleProviderPluginEntry } from "openclaw/plugin-sdk/provider-entry";
 import { readProviderJsonResponse } from "openclaw/plugin-sdk/provider-http";
-import { buildProviderReplayFamilyHooks } from "openclaw/plugin-sdk/provider-model-shared";
+import {
+  buildProviderReplayFamilyHooks,
+  type ModelProviderConfig,
+} from "openclaw/plugin-sdk/provider-model-shared";
 import { defaultToolStreamExtraParams } from "openclaw/plugin-sdk/provider-stream-shared";
 import {
   buildUsageHttpErrorSnapshot,
@@ -261,8 +265,6 @@ function shouldExposeXaiBilledTool(params: {
   if (!activeProvider || params.enabled === false) {
     return false;
   }
-  // Cross-provider billing requires explicit consent; xAI models retain the
-  // credential-backed default. Unknown providers fail closed.
   return isXaiProviderId(activeProvider) || params.enabled === true;
 }
 
@@ -300,11 +302,6 @@ function createLazyCodeExecutionTool(ctx: OpenClawPluginToolContext) {
   );
 }
 
-/**
- * Grok OAuth runs x_search on the user's SuperGrok/X Premium subscription, so a known
- * non-xAI model needs no cross-provider billing opt-in. Execution then uses only that
- * OAuth credential; an explicit `enabled: false` still wins.
- */
 function canExposeXSearchWithSubscription(ctx: OpenClawPluginToolContext): boolean {
   const enabled = resolveEffectiveXSearchConfig(ctx.runtimeConfig ?? ctx.config)?.enabled;
   return (
@@ -339,6 +336,26 @@ function createLazyXSearchTool(ctx: OpenClawPluginToolContext) {
     }
     return await tool.execute(toolCallId, args, signal);
   });
+}
+
+function xaiCatalogResult(provider: ModelProviderConfig, ctx: ProviderCatalogContext) {
+  const defaults = ctx.manifestModelDefaults?.models;
+  if (!defaults?.length) {
+    return { provider };
+  }
+  const models = provider.models.map((row, index) => {
+    const match = defaults.find(({ id }) => id === row.id);
+    if (
+      !match ||
+      row.inference?.chat === false ||
+      !row.compat?.thinkingLevels?.length ||
+      provider.models.some((other, i) => i !== index && other.id === row.id)
+    ) {
+      return row;
+    }
+    return { ...row, compat: { ...row.compat, ...match.compat } };
+  });
+  return { provider: { ...provider, models } };
 }
 
 export default defineSingleProviderPluginEntry({
@@ -379,7 +396,6 @@ export default defineSingleProviderPluginEntry({
         const grokProxy = isXaiGrokProxyBaseUrl(
           ctx.config.models?.providers?.[PROVIDER_ID]?.baseUrl,
         );
-        // Static token material can already be ready in a cold command or worker.
         const resolvedAuth =
           auth.mode === "token" && grokProxy && auth.discoveryApiKey
             ? { ...auth, apiKey: auth.discoveryApiKey }
@@ -389,12 +405,10 @@ export default defineSingleProviderPluginEntry({
                 ...(ctx.agentDir ? { agentDir: ctx.agentDir } : {}),
                 ...(ctx.workspaceDir ? { workspaceDir: ctx.workspaceDir } : {}),
                 ...(auth.profileId ? { profileId: auth.profileId, lockedProfile: true } : {}),
-                // Prepared direct auth must not reopen failed profile candidates.
                 ...(!auth.profileId && auth.mode !== "none"
                   ? { allowAuthProfileFallback: false }
                   : {}),
               }).catch(() => undefined);
-        // Static token storage does not distinguish subscription tokens from Console API tokens.
         const subscriptionToken =
           (resolvedAuth?.mode === "token" || auth.mode === "token") && grokProxy;
         if (subscriptionToken && (!resolvedAuth?.apiKey || resolvedAuth.mode !== "token")) {
@@ -414,14 +428,15 @@ export default defineSingleProviderPluginEntry({
         return await runLiveProviderCatalog({
           providerId: PROVIDER_ID,
           profileId: selectedAuth.profileId,
-          run: async () => ({
-            provider: selectedAuth.oauth
+          run: async () => {
+            const provider = selectedAuth.oauth
               ? await buildLiveXaiOAuthProvider({
                   discoveryApiKey: apiKey,
                   authMode: selectedAuth.mode === "token" ? "token" : "oauth",
                 })
-              : await buildLiveXaiProvider(selectedAuth),
-          }),
+              : await buildLiveXaiProvider(selectedAuth);
+            return xaiCatalogResult(provider, ctx);
+          },
         });
       },
       staticRun: async (ctx) => {
@@ -433,17 +448,13 @@ export default defineSingleProviderPluginEntry({
                 isXaiGrokProxyBaseUrl(ctx.config.models?.providers?.[PROVIDER_ID]?.baseUrl)
               ? "token"
               : undefined;
-        return { provider: buildXaiProvider("openai-responses", authMode) };
+        return xaiCatalogResult(buildXaiProvider("openai-responses", authMode), ctx);
       },
     },
     ...buildProviderReplayFamilyHooks({ family: "openai-compatible" }),
     prepareExtraParams: (ctx) => defaultToolStreamExtraParams(ctx.extraParams),
     wrapStreamFn: (ctx) => wrapXaiProviderStream(ctx),
     wrapSimpleCompletionStreamFn: (ctx) => wrapXaiSimpleCompletionStream(ctx),
-    // Provider-specific fallback auth stays owned by the xAI plugin so core
-    // auth/discovery code can consume it generically without parsing xAI's
-    // private config layout. Callers may receive a real key from the active
-    // runtime snapshot or a non-secret SecretRef marker from source config.
     resolveSyntheticAuth: ({ config }) => {
       const fallbackAuth = resolveFallbackXaiAuth(config);
       if (!fallbackAuth) {
@@ -506,9 +517,6 @@ export default defineSingleProviderPluginEntry({
         const billing = resolveBilling(config);
         const plan =
           parsePlan(payload?.["subscription_tier"] ?? payload?.["subscriptionTier"]) ?? "SuperGrok";
-        // xAI omits default-zero included-usage scalars on valid weekly/monthly
-        // billing responses. Do not invent a percent, and do not read on-demand
-        // pay-as-you-go counters as SuperGrok subscription quota.
         if (
           window ||
           ((config["creditUsagePercent"] ?? config["credit_usage_percent"]) === undefined &&

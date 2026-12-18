@@ -442,7 +442,6 @@ describe("Muse native MSP harness", () => {
     const bootstrapWorkspace = await mkdtemp(join(workspace, "bootstrap-retry-"));
     await writeFile(join(bootstrapWorkspace, "SOUL.md"), "Speak like a patient astronomer.");
 
-    // Abort during transcript admission: after the session opened, before Muse got the turn.
     const controller = new AbortController();
     const createRecorder = await loadUserTurnTranscriptRecorderFactoryForTest();
     const recorder = createRecorder({
@@ -625,7 +624,6 @@ describe("Muse native MSP harness", () => {
     try {
       await firstStarted;
       readHistory.mockImplementationOnce(async () => {
-        // Abort after the shared host and session open, before the turn is dispatched.
         secondController.abort();
         return SessionManager.inMemory();
       });
@@ -647,8 +645,6 @@ describe("Muse native MSP harness", () => {
 
   it("reports SDK-rejected approval feedback and settles without granting the command", async () => {
     const { harness, run, log } = setup(true);
-    // Inject an invalid decision at the SDK boundary to exercise its real rejection;
-    // the harness itself never attaches feedback to an approval choice.
     const registration = vi.spyOn(Session.prototype, "onApproval").mockImplementation(function (
       this: Session,
       handler,
@@ -831,7 +827,6 @@ describe("Muse native MSP harness", () => {
       await expect(harness.verifySetup({ ...verification, modelId: full })).rejects.toThrow(
         `cannot access meta/${full}`,
       );
-      // Keep meaningful provider labels and unknown future IDs without guessing an offering.
       const rows = Object.entries({
         [full]: "Official Full Subscriber Label",
         "muse-wonder-2.0-contributor": "muse-wonder-2.0-contributor",

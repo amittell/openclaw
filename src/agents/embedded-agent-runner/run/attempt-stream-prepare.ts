@@ -17,6 +17,7 @@ import type { ReplyToolAuthorityPreparation } from "../../../sessions/session-co
 import { emitSessionLifecycleEvent } from "../../../sessions/session-lifecycle-events.js";
 import { readRunOperatorAuthority } from "../../admitted-run-context.js";
 import { prepareAgentRunTerminalReply } from "../../agent-run-terminal-reply.js";
+import { DEFAULT_CONTEXT_TOKENS } from "../../defaults.js";
 import { countActiveToolExecutions } from "../../embedded-agent-subscribe.handlers.tools.start.js";
 import { subscribeEmbeddedAgentSession } from "../../embedded-agent-subscribe.js";
 import { cancelPendingAgentQuestionForSession } from "../../harness/gateway-question.js";
@@ -50,6 +51,7 @@ import {
   createPendingSteerToolControl,
   steerActiveSessionWithOptionalDeliveryWait,
 } from "./attempt-queue-message.js";
+import { deliverRunJobResults } from "./attempt-run-jobs.js";
 import {
   withEmbeddedAttemptSteeringAdmission,
   type EmbeddedAttemptSteeringAdmission,
@@ -86,6 +88,7 @@ function prepareStream(
   const { activeSession, hookRunner } = agentSession;
   let stalledModelRecoveryAccepted = false;
   let beforeAgentFinalizeRevisionReason: string | undefined;
+  let pluginForcedFinalize = false;
   let beforeAgentFinalizeRevisionEntryId: string | undefined;
   let finalPresentationCandidate:
     | { assistant: AssistantHistoryMessage; presentation: MessagePresentation }
@@ -101,9 +104,10 @@ function prepareStream(
   const canRevise = attempt.operation !== "settled-tool-finalization";
   const shouldRunBeforeAgentFinalize = canRevise && hookRunner?.hasHooks("before_agent_finalize");
   const completionCheck = prepareAttemptCompletionCheck(attempt, canRevise);
-  const onBeforeTerminalDelivery: Parameters<
+  type BeforeTerminalDelivery = Parameters<
     typeof subscribeEmbeddedAgentSession
-  >[0]["onBeforeTerminalDelivery"] =
+  >[0]["onBeforeTerminalDelivery"];
+  const finalizeBeforeTerminalDelivery: BeforeTerminalDelivery =
     shouldRunBeforeAgentFinalize || completionCheck
       ? async (
           event,
@@ -155,8 +159,6 @@ function prepareStream(
                 `attempts=${attempt.beforeAgentFinalizeRevisionAttempts ?? 0}/${maxRevisionAttempts}`,
             );
           }
-          // A queued user message wins over finalization. Close admission before
-          // awaiting the hook so no later steer can become a child of the draft.
           admission.accepting = false;
           if (
             activeQueueAdmissions > 0 ||
@@ -245,7 +247,7 @@ function prepareStream(
               }
             };
             if (outcome.action === "finalize") {
-              // An explicit plugin finalization also ends the saved plan's follow-up check.
+              pluginForcedFinalize = true;
               if (attempt.completionCheck) {
                 attempt.completionCheck.unfinishedPlan = false;
               }
@@ -310,6 +312,49 @@ function prepareStream(
           }
         }
       : undefined;
+  const runJobScopeKey = attempt.sessionKey?.trim() || attempt.sessionId;
+  let acknowledgeSentJob: (() => void) | undefined;
+  const onBeforeTerminalDelivery: BeforeTerminalDelivery =
+    finalizeBeforeTerminalDelivery || attempt.oneShotCliRun
+      ? async (event) => {
+          if (!event.isError && !isRunStopped()) {
+            acknowledgeSentJob?.();
+          }
+          const outcome = await finalizeBeforeTerminalDelivery?.(event);
+          const state = input.getRunState();
+          if (
+            outcome ||
+            pluginForcedFinalize ||
+            !attempt.oneShotCliRun ||
+            event.willRetry ||
+            event.isError ||
+            (event.lastAssistant?.role === "assistant" &&
+              event.lastAssistant.stopReason !== "stop") ||
+            isRunStopped() ||
+            state.yieldDetected ||
+            state.promptError ||
+            state.timedOut ||
+            activeSession.agent.hasQueuedMessages()
+          ) {
+            return outcome;
+          }
+          acknowledgeSentJob = await deliverRunJobResults({
+            scopeKey: runJobScopeKey,
+            signal: input.runAbortController.signal,
+            watchdogAttempt: input.diagnosticOwner.watchdogAttempt,
+            contextWindowTokens: () =>
+              attempt.contextTokenBudget ?? attempt.model.contextWindow ?? DEFAULT_CONTEXT_TOKENS,
+            context: {
+              agentId: input.hookAgentId,
+              sessionId: attempt.sessionId,
+              sessionKey: attempt.sessionKey ?? attempt.sandboxSessionKey,
+              runId: attempt.runId,
+            },
+            send: (message) => activeSession.sendCustomMessage(message, { deliverAs: "followUp" }),
+          });
+          return acknowledgeSentJob ? { continueCurrentTurn: true } : undefined;
+        }
+      : undefined;
 
   const clearActiveRun = () =>
     detachActiveEmbeddedRun(
@@ -320,11 +365,8 @@ function prepareStream(
       undefined,
       registration,
     );
-  // Terminal callbacks run after queue construction; keep the queue in this
-  // phase so active-run clearing and subscription teardown share one owner.
   let deferredLifecycleOwner: EmbeddedAttemptDeferredLifecycleOwner | undefined;
   const streamSubscription = subscribeEmbeddedAgentSession({
-    // Keep the transcript session key; the sandbox key is only authority context.
     runId: attempt.runId,
     sessionId: attempt.sessionId,
     sessionKey: attempt.sessionKey,
@@ -399,7 +441,6 @@ function prepareStream(
         ? AGENT_RUN_RESTART_ABORT_STOP_REASON
         : undefined,
     onBeforeLifecycleTerminal: async () => {
-      // Clear active-run state before terminal events and post-completion cleanup.
       if (!deferredLifecycleOwner) {
         clearActiveRun();
       }
@@ -437,8 +478,6 @@ function prepareStream(
 
   let externalAbortAccepted = false;
   const abortActiveRunExternally = (reason?: "user_abort" | "restart" | "superseded") => {
-    // Reply cancellation can synchronously re-enter through this same backend.
-    // Latch before callbacks so the first reason owns every abort side effect.
     if (externalAbortAccepted) {
       return;
     }
@@ -459,8 +498,6 @@ function prepareStream(
     isCurrentEmbeddedRunAttachment(registration) &&
     ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.get(attempt.runId) === registration;
   const hasCurrentRegistration = () => {
-    // The session awaits transcript/question preparation after the global queue
-    // check. Revalidate this exact publication and its live scope at the effect.
     registration?.toolAuthority?.assertActive();
     return isCurrentRegistration();
   };
@@ -484,8 +521,6 @@ function prepareStream(
     ) {
       throw new Error("Accepted user input lost its reply owner");
     }
-    // The operation outlives this run, so delivery and failure handling still see the person.
-    // A person who joins an automatic run is owed a result: an authored NO_REPLY is no answer.
     markReplyOperationUserReplyAccepted(
       attempt.replyOperation,
       options.terminalReplyExpectation === "result-required" ||
@@ -511,7 +546,6 @@ function prepareStream(
       }
     },
   });
-  // The shipped V1 entry retains backend-only authority; V2 requires the host assertion.
   const queueMessage = async (
     text: string,
     options?: EmbeddedAgentQueueMessageOptions,
@@ -576,6 +610,7 @@ function prepareStream(
     });
   const messageInjection = {
     version: 2 as const,
+    supportsDeferredContext: true,
     isAvailable: canInject,
     steerNow: createPendingSteerToolControl(activeSession, canInject),
     queueMessage,
@@ -619,7 +654,6 @@ function prepareStream(
             await applyPermissionMode(mode, revokeApprovals);
             return canApplyPermissionMode();
           } catch (error) {
-            // A partially rebuilt surface must never resume its revoked tools.
             input.abortRun(false, error);
             throw error;
           }
@@ -647,8 +681,6 @@ function prepareStream(
     recoverStalledModelCall: recoverStalledModelCall
       ? () => {
           if (stalledModelRecoveryAccepted) {
-            // Keep recovery eligible during settlement, but stop shielding a
-            // parent cancelled by Stop or bounded lane reclamation.
             return (
               !externalAbortAccepted && !attempt.abortSignal?.aborted && isCurrentRegistration()
             );
@@ -700,7 +732,6 @@ function prepareStream(
     try {
       attempt.onDeferredLifecycleOwner(deferredLifecycleOwner);
     } catch (error) {
-      // Release ownership synchronously; the cleanup scope tracks the diagnostic flush.
       void deferredLifecycleOwner.discard();
       throw error;
     }

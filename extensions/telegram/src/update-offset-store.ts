@@ -203,8 +203,6 @@ export async function prepareTelegramAccount(params: {
     }
     params.abortSignal?.throwIfAborted();
     if (!parsed || rotation) {
-      // Keep the old identity until purge commits, then replace it without an absent-marker window.
-      // Webhook-only accounts need this marker even though they have no polling cursor.
       await store.register(accountId, updateOffsetState(null, params.botToken, apiRoot));
     }
     return rotation ? null : (parsed?.lastUpdateId ?? null);

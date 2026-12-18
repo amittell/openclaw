@@ -32,27 +32,17 @@ vi.mock("../infra/bun-sqlite-library.js", async (importOriginal) => ({
   ensureSqliteLibrarySelected: mock.selectSqlite,
   getSqliteRuntimeCapabilities: mock.capabilities,
 }));
-const poolFactoryScope = vi.hoisted(() => ({ stateRead: false }));
-vi.mock("./openclaw-state-read-pool.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./openclaw-state-read-pool.js")>();
-  return {
-    ...actual,
-    createStateReadPool: (...args: Parameters<typeof actual.createStateReadPool>) => {
-      poolFactoryScope.stateRead = true;
-      try {
-        return actual.createStateReadPool(...args);
-      } finally {
-        poolFactoryScope.stateRead = false;
-      }
-    },
-  };
-});
 vi.mock("../infra/worker-task-pool.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../infra/worker-task-pool.js")>();
+  const { resolveRuntimeProcessEntrypointUrl } = await import("../infra/runtime-process-url.js");
+  const workerPath = resolveRuntimeProcessEntrypointUrl("stateRead").pathname;
+  const workerName = workerPath.slice(workerPath.lastIndexOf("/"));
   return {
     ...actual,
     createOwnedWorkerTaskPool: (...args: Parameters<typeof actual.createOwnedWorkerTaskPool>) =>
-      poolFactoryScope.stateRead ? mock.create(...args) : actual.createOwnedWorkerTaskPool(...args),
+      args[0].workerUrl.pathname.endsWith(workerName)
+        ? mock.create(...args)
+        : actual.createOwnedWorkerTaskPool(...args),
   };
 });
 
@@ -108,14 +98,12 @@ beforeEach(() => {
 export function source(name = "source.sqlite") {
   const root = tempDirs.make("openclaw-read-owned-task-");
   const pathname = path.join(root, name);
-  // Only filesystem identity is real; no mocked task opens SQLite.
   fs.writeFileSync(pathname, "mock worker source");
   return { root, pathname, options: { path: pathname, env: { OPENCLAW_STATE_DIR: root } } };
 }
 
 export function queueTask(dispatchReady: Promise<void> = Promise.resolve()) {
   const result = createDeferredCore<OpenClawStateReadReply>();
-  // Fixture cleanup may reject a queued task that the subject never submitted.
   void result.promise.catch(() => undefined);
   const submitted = createDeferredCore<OwnedWorkerTaskOptions<OpenClawStateReadRequest>>();
   const captured = createDeferredCore<OpenClawStateReadRequest>();

@@ -32,7 +32,6 @@ function isPendingNodeCompletion({ req, client, context }: RequestEntryOptions):
   );
 }
 
-/** One Gateway's preparation leases; handler execution belongs to its existing runtime owner. */
 export class GatewayRequestEntryLifetime {
   private readonly stopping = new AbortController();
   private readonly retained = new AbortController();
@@ -80,7 +79,6 @@ export class GatewayRequestEntryLifetime {
     this.stopping.abort();
   }
 
-  /** Accepted ingress authority outlives admission until restart custody is recorded. */
   retire(reason?: Error): void {
     this.retained.abort(reason);
   }

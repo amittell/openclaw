@@ -247,7 +247,6 @@ suite.define(() => {
       expect(await sidebar.locator("[data-online-user-id]").count()).toBe(120);
       await onlineWrite.evaluate(({ done }) => done);
       await onlineWrite.dispose();
-      // People opened Activity; return to the deep-linked dashboard.
       await page.goBack();
 
       const dashboard = page
@@ -274,51 +273,77 @@ suite.define(() => {
           scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1
         );
       });
-      // Use the gutter outside widget frames and sample after native wheel delivery.
       await thread.hover({ position: { x: 24, y: 24 } });
-      const coverage = await thread.evaluateHandle((element) => {
-        const initialTop = element.scrollTop;
-        const padding = getComputedStyle(element);
-        const topPadding = Number.parseFloat(padding.paddingTop);
-        const bottomPadding = Number.parseFloat(padding.paddingBottom);
-        const wheel = new Promise<void>((resolve) => {
-          element.addEventListener("wheel", () => resolve(), { once: true, passive: true });
+      // Keep the compact opening in place for the entire first wheel sample. A prepend
+      // changes the scroll origin, so exercise the expanded range separately as well.
+      const checkWheelCoverage = async () => {
+        const coverage = await thread.evaluateHandle((element) => {
+          const initialTop = element.scrollTop;
+          const padding = getComputedStyle(element);
+          const topPadding = Number.parseFloat(padding.paddingTop);
+          const bottomPadding = Number.parseFloat(padding.paddingBottom);
+          const wheel = new Promise<void>((resolve) => {
+            element.addEventListener("wheel", () => resolve(), { once: true, passive: true });
+          });
+          return {
+            sample: wheel.then(async () => {
+              const frames: Array<{ scrollTop: number; covered: boolean }> = [];
+              for (let frame = 0; frame < 20; frame++) {
+                await new Promise<void>((resolve) => {
+                  requestAnimationFrame(() => resolve());
+                });
+                const viewport = element.getBoundingClientRect();
+                const rows = [...element.querySelectorAll(".chat-virtual-row")].map((row) =>
+                  row.getBoundingClientRect(),
+                );
+                const top = viewport.top + topPadding;
+                const firstRowTop = Math.min(...rows.map((row) => row.top));
+                // At the start of a page the history control precedes the virtual rows.
+                const boundary = element.querySelector(".chat-history-boundary");
+                const header = boundary?.checkVisibility({
+                  visibilityProperty: true,
+                  opacityProperty: true,
+                })
+                  ? boundary.getBoundingClientRect()
+                  : null;
+                frames.push({
+                  scrollTop: element.scrollTop,
+                  covered:
+                    (firstRowTop <= top + 1 ||
+                      (header !== null &&
+                        header.top <= top + 1 &&
+                        header.bottom >= firstRowTop - 1)) &&
+                    Math.max(...rows.map((row) => row.bottom)) >=
+                      viewport.bottom - bottomPadding - 1,
+                });
+              }
+              return { initialTop, frames };
+            }),
+          };
         });
-        return {
-          sample: wheel.then(async () => {
-            const frames: Array<{ scrollTop: number; covered: boolean }> = [];
-            for (let frame = 0; frame < 20; frame++) {
-              await new Promise<void>((resolve) => {
-                requestAnimationFrame(() => resolve());
-              });
-              const viewport = element.getBoundingClientRect();
-              const rows = [...element.querySelectorAll(".chat-virtual-row")].map((row) =>
-                row.getBoundingClientRect(),
-              );
-              frames.push({
-                scrollTop: element.scrollTop,
-                covered:
-                  Math.min(...rows.map((row) => row.top)) <= viewport.top + topPadding + 1 &&
-                  Math.max(...rows.map((row) => row.bottom)) >= viewport.bottom - bottomPadding - 1,
-              });
-            }
-            return { initialTop, frames };
-          }),
-        };
-      });
-      await page.mouse.wheel(0, -1800);
-      const sampled = await coverage.evaluate(({ sample }) => sample);
-      await coverage.dispose();
-      expect(
-        sampled.frames.some((frame) => frame.scrollTop < sampled.initialTop),
-        JSON.stringify(sampled),
-      ).toBe(true);
-      expect(
-        sampled.frames.every((frame) => frame.covered),
-        JSON.stringify(sampled),
-      ).toBe(true);
+        await page.mouse.wheel(0, -1800);
+        const sampled = await coverage.evaluate(({ sample }) => sample);
+        await coverage.dispose();
+        expect(
+          sampled.frames.some((frame) => frame.scrollTop < sampled.initialTop),
+          JSON.stringify(sampled),
+        ).toBe(true);
+        expect(
+          sampled.frames.every((frame) => frame.covered),
+          JSON.stringify(sampled),
+        ).toBe(true);
+        return sampled.initialTop;
+      };
+      await gateway.deferNext("chat.history", { sessionKey: fixture.selectedSessionKey });
+      const openingTop = await checkWheelCoverage();
+      await thread.locator('.chat-history-boundary__action[aria-busy="true"]').waitFor();
+      await gateway.resolveDeferred("chat.history");
+      await thread.locator(".chat-history-boundary").waitFor({ state: "detached" });
+      await expect
+        .poll(() => thread.evaluate((element) => element.scrollTop))
+        .toBeGreaterThan(openingTop);
+      await checkWheelCoverage();
 
-      // A conversation always shows the Sessions sidebar.
       await navigateToControlUiSession(page, fixture.selectedSessionKey);
       const details = await openChatDetails(page);
       const sectionSelector = '[data-details-group], [data-progress-card-placement="details"]';
@@ -422,7 +447,6 @@ suite.define(() => {
       for (const [control, method] of controls) {
         expect(await control.getAttribute("aria-disabled")).toBe("true");
         expect(await control.getAttribute("disabled")).toBeNull();
-        // Forced inputs still need settled disclosure geometry to hit their intended controls.
         await control.scrollIntoViewIfNeeded();
         await waitForLayoutSettled(
           page,
@@ -504,7 +528,6 @@ suite.define(() => {
             "cron.list": queryHandler("cron.list", (params) => fixture.listCronJobs(params)),
           },
         });
-        // Native HTTP, including ticketed media, must retain Chromium's real cache.
         await page.unroute("**/control-ui-config.json");
         const media = ["/api/artifacts/download/", "/__openclaw__/assistant-media"].map((path) =>
           page.waitForResponse(
@@ -626,9 +649,12 @@ suite.define(() => {
           measuredPaint: true,
           visualChanges: 0,
         });
-        // ResizeObserver can leave a 1/64 px rounding residual after cached row hydration.
         expect(Math.abs(proof.heightDelta ?? Infinity)).toBeLessThanOrEqual(0.5);
         expect(proof.maximumHeightChange).toBeLessThanOrEqual(0.5);
+        expect(proof.firstFrame.images).toHaveLength(2);
+        for (const frame of proof.firstFrame.images) {
+          expect(JSON.parse(frame)[2]).toEqual([[expect.stringMatching(/^blob:/), true, 480, 240]]);
+        }
         for (const kind of ["links", "images", "notices", "avatars"]) {
           expect(proof.firstFrame[kind].length).toBeGreaterThan(0);
         }

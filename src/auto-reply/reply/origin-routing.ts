@@ -2,7 +2,6 @@ import { normalizeMessageChannel } from "../../utils/message-channel.js";
 import type { OriginatingChannelType } from "../templating.js";
 import type { FollowupRun } from "./queue/types.js";
 
-/** Resolves the original message provider before reply redirection. */
 export function resolveOriginMessageProvider(params: {
   originatingChannel?: OriginatingChannelType;
   provider?: string;
@@ -24,7 +23,6 @@ export function resolveFollowupReplyOrigin(queued: FollowupRun) {
         : (queued.messageIdChannel ?? undefined),
   });
   const userMessage = provenance?.kind === undefined || provenance.kind === "external_user";
-  // Restart continuations carry a separate platform anchor. Their messageId belongs to the gateway.
   const currentMessageId =
     provenance?.kind === "internal_system" && provenance.sourceTool === "restart-sentinel"
       ? queued.originatingReplyToId
@@ -35,7 +33,6 @@ export function resolveFollowupReplyOrigin(queued: FollowupRun) {
     sameChannelOrigin,
     crossChannelOrigin: Boolean(origin && provider && origin !== provider),
     currentMessageId,
-    // Older envelopes supplied their stored provider to channel-owned resolvers.
     transportCurrentMessageId:
       queued.messageIdChannel === undefined && !inboundChannel && sameChannelOrigin && userMessage
         ? queued.messageId

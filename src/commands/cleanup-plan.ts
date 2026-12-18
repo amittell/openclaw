@@ -75,7 +75,6 @@ export async function resolveCleanupPlanForDryRun(runtime: RuntimeEnv) {
   });
 }
 
-/** Resolve destructive cleanup inputs without mutating the state being guarded. */
 export async function resolveCleanupPlanForRemoval(runtime: RuntimeEnv) {
   const snapshot = await readConfigFileSnapshot({ observe: false, pluginValidation: "core-only" });
   const workspacePaths = new Set([

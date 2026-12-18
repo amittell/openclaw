@@ -157,7 +157,6 @@ const createRelocation = (receipt: SessionPendingInputReceipt) => {
 
 beforeEach(async () => {
   setRuntimeConfigSnapshot({ session: { store: fixture.storePath() } });
-  // Raw custody/savepoint fixtures need their native handle before worker writes start.
   database();
   await upsertSessionEntryCore(scope(), { sessionId, updatedAt: 1 });
 });
@@ -303,7 +302,6 @@ it.each([
     const transcript = await readTranscript();
     const prepare = vi.fn((input: PersistedUserTurnMessage) => input);
     const execute = vi.fn();
-    // v2026.9.2 compares the unprefixed hash before consumed-receipt handling.
     await expect(stage(runId, { prepareMessageAfterIdempotencyCheck: prepare })).rejects.toThrow(
       "idempotency key conflicts",
     );

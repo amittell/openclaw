@@ -28,8 +28,6 @@ export function prepareOpenShellAgentWorkspace(
   runtimeConfig: OpenClawConfig,
 ) {
   const entry = config.plugins?.entries?.["file-transfer"];
-  // The loader's activation policy decides; enabling a default-off File Transfer is this
-  // function's job, so only an operator restriction refuses.
   if (
     !resolveEffectiveEnableState({
       id: "file-transfer",
@@ -122,8 +120,6 @@ export function prepareOpenShellAgentWorkspace(
       ...previous,
       policyVersion: 2,
       workspaces: { ...workspaces, [workspace.agentId]: binding },
-      // Display-name selectors also precede wildcard policies. An exact-ID
-      // grant could shadow one, so only seed an entirely new policy map.
       nodes: Object.keys(nodes).length > 0 ? nodes : { [nodeId]: policy },
     },
   };

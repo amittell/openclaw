@@ -97,7 +97,6 @@ type DiscordStickerAssetCandidate = {
 const NON_DEFINITIVE_MEDIA_TYPES = new Set([
   "application/octet-stream",
   "binary/octet-stream",
-  // Discord can report this container type without identifying whether it holds audio or video.
   "application/ogg",
 ]);
 
@@ -118,11 +117,6 @@ function resolveDiscordMediaClassification(params: {
     undefined;
   const mime = normalizeMimeType(contentType);
   const definitive = isDefinitiveMediaType(contentType);
-  // Discord now sends duration_secs on ordinary video/image attachments, so a
-  // bare duration is no longer a voice-note signal. A waveform remains the
-  // definitive native voice-note marker and keeps overriding a conflicting
-  // MIME; a duration-only hint only implies audio when the type is not a
-  // definitive visual one.
   const definitiveVisual =
     mime?.startsWith("video/") === true || mime?.startsWith("image/") === true;
   const audioKind =
@@ -141,8 +135,6 @@ function resolveDiscordMediaClassification(params: {
     (!definitive ? (isImageAttachment(params.attachment) ? "image" : "document") : undefined);
 
   return {
-    // Inbound projection prefers MIME over kind. A native voice classification
-    // or filename fallback must replace a non-definitive MIME rather than be masked by it.
     contentType:
       (audioKind && !mime?.startsWith("audio/")) || (kind && !definitive) ? undefined : contentType,
     ...(kind ? { kind } : {}),
@@ -180,9 +172,6 @@ async function resolveMessageMedia(
       });
     } catch {
       const id = attachment.id ?? "attachment";
-      // Warn on the default path: the failed download becomes a path-less fact
-      // that core drops from the media projection, so this log plus the body
-      // notice are the only records of the missing attachment.
       getChildLogger({ module: "discord-media" }).warn(`${attachmentErrorPrefix} ${id}`);
       operation.out.push(resolveDiscordMediaClassification({ attachment }));
     }
@@ -207,12 +196,9 @@ async function resolveMessageMedia(
         });
         downloaded = true;
         break;
-      } catch {
-        // Try the next supported sticker format without logging response content.
-      }
+      } catch {}
     }
     if (!downloaded) {
-      // Same visibility contract as failed attachments: path-less fact + warn.
       getChildLogger({ module: "discord-media" }).warn(`${stickerErrorPrefix} ${sticker.id}`);
       operation.out.push({
         contentType: inferStickerContentType(sticker),
@@ -319,7 +305,6 @@ async function fetchDiscordMedia(
     saveRemoteMedia({
       ...params,
       maxBytes: operation.maxBytes,
-      // Endpoint media owns its pinned transport; an account proxy must not replace it.
       fetchImpl: endpointGuard ? undefined : operation.fetchImpl,
       ssrfPolicy: endpointGuard?.ssrfPolicy ?? operation.ssrfPolicy,
       ...(endpointGuard ? { maxRedirects: endpointGuard.maxRedirects } : {}),
@@ -375,7 +360,6 @@ function isImageAttachment(attachment: APIAttachment): boolean {
   return /\.(avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/.test(name);
 }
 
-/** Renders native Discord media only for transcript surfaces that cannot carry facts. */
 export function formatDiscordMediaText(params: {
   attachments?: APIAttachment[];
   stickers?: APIStickerItem[];

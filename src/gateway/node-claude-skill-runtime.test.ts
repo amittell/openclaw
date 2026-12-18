@@ -9,6 +9,7 @@ import { prepareSystemAgentRunAdmission } from "../agents/admitted-run-context.j
 import * as execApprovalRequests from "../agents/bash-tools.exec-approval-request.js";
 import { buildPreparedCliRunContext } from "../agents/cli-runner.test-helpers.js";
 import { executeNodeClaudeRun } from "../agents/cli-runner/execute-node-claude.js";
+import { resolveCliMcpToolOwnership } from "../agents/cli-runner/prepare-mcp.js";
 import { createSkillLibraryTool } from "../agents/tools/skill-library-tool.js";
 import {
   clearRuntimeConfigSnapshot,
@@ -22,6 +23,8 @@ import { resolveNodeHostGatewayPlatformIdentity } from "../node-host/gateway-pla
 import { decodeClaudeCliNodeRunParams } from "../node-host/invoke-agent-cli-claude-params.js";
 import { runClaudeCliNodeCommand } from "../node-host/invoke-agent-cli-claude.js";
 import type { NodeInvokeRequestPayload } from "../node-host/invoke-types.js";
+import type { CliBackendPlugin } from "../plugins/cli-backend.types.js";
+import { loadBundledPluginPublicArtifactModuleSync } from "../plugins/public-surface-loader.js";
 import { withPluginRuntimeGatewayContextResolver } from "../plugins/runtime/gateway-request-scope.js";
 import type { OpenClawPluginNodeHostCommandIo } from "../plugins/types.js";
 import { createDeferredCore } from "../shared/deferred.js";
@@ -77,7 +80,24 @@ async function fixture(
   const workspace = path.join(root, "project");
   await fs.mkdir(workspace);
   const executable = path.join(root, "claude.cjs");
-  await fs.writeFile(executable, `#!${process.execPath}\n${source}\n`, { mode: 0o700 });
+  await fs.writeFile(
+    executable,
+    `#!${process.execPath}\nif (process.argv.at(-1) === "--version") { process.stdout.write("2.1.299 (Claude Code)\\n"); process.exit(0); }\n${source}\n`,
+    { mode: 0o700 },
+  );
+  if (options.managed && options.capability !== false) {
+    // Load the real lazy policy and its process SDK before the wire idle clock starts.
+    // The node command still validates the executable again during the actual turn.
+    const policy = loadBundledPluginPublicArtifactModuleSync<{
+      assertClaudeManagedRuntimeSupported: NonNullable<CliBackendPlugin["validateExecution"]>;
+    }>({ dirName: "anthropic", artifactBasename: "cli-runtime-policy-api.js" });
+    await policy.assertClaudeManagedRuntimeSupported({
+      command: executable,
+      leadingArgv: [],
+      cwd: workspace,
+      env: process.env,
+    });
+  }
   const profile = ensureProfileForEmail("requester@example.test");
   const registry = new NodeRegistry({
     resolveCurrentPairingState: options.resolveCurrentPairingState,
@@ -169,10 +189,8 @@ async function fixture(
     skillsSnapshot: snapshot,
     timeoutMs: 10_000,
   });
-  // Use the real admission/capability; the factory only supplies irrelevant CLI defaults.
   context.params.admittedRunContext = admitted;
   context.params.skillLibraryAuthoring = capability;
-  context.nodeSkillWorkshop = capability ? createSkillLibraryTool(capability) : undefined;
   const controller = new AbortController();
   const tasks: Promise<void>[] = [];
   let endpoint: ReturnType<typeof createNodeDuplexEndpoint> | undefined;
@@ -292,6 +310,19 @@ async function fixture(
     } as GatewayWsClient,
     { pairingIdentity: "node-1", pairingGeneration: "generation-1" },
   );
+  const { nodeWorkshopEnabled } = withPluginRuntimeGatewayContextResolver(
+    () => gateway,
+    () =>
+      resolveCliMcpToolOwnership(context.params, {
+        backend: context.backendResolved,
+        enabled: false,
+        nodePlacement: true,
+        skipPreparation: false,
+      }),
+  );
+  if (nodeWorkshopEnabled && capability) {
+    context.nodeSkillWorkshop = createSkillLibraryTool(capability);
+  }
   vi.spyOn(execApprovalRequests, "registerExecApprovalRequestForHostOrThrow").mockRejectedValue(
     new Error("unexpected approval"),
   );
@@ -388,7 +419,7 @@ let input = ''; process.stdin.on('data', b => input += b); process.stdin.on('end
       const result = await f.execute(
         `Read ${selected.filePath}; run ${selected.baseDir}/scripts/check.sh`,
       );
-      expect(result.result.exitCode).toBe(0);
+      expect(result.result.exitCode, result.result.stderr).toBe(0);
       const actual = JSON.parse(f.output()) as Record<
         "skillPath" | "prompt" | "input" | "instruction" | "readRoot" | "hash" | "executed",
         string
@@ -409,7 +440,6 @@ let input = ''; process.stdin.on('data', b => input += b); process.stdin.on('end
       expect(f.requests[0]).toMatchObject({ skillRuntime: true });
       expect(JSON.stringify(f.requests)).not.toContain("files");
       expect(f.maxWireBytes()).toBeLessThan(16 * 1024);
-      // The result can precede descendant extinction and its artifact-removal continuation.
       artifactRoot = actual.readRoot;
       if (removedPaths.has(artifactRoot)) {
         artifactRemoval.resolve();
@@ -428,15 +458,19 @@ let input = ''; process.stdin.on('data', b => input += b); process.stdin.on('end
     }
   }));
 
-it("keeps the original request and raw progress for turns without managed skills or authoring", async () => {
-  await using f = await fixture(
-    "let s='';process.stdin.on('data',b=>s+=b);process.stdin.on('end',()=>console.log(JSON.stringify({type:'result',result:s,args:process.argv.slice(2)})));",
-  );
-  const executed = await f.execute();
-  expect(executed.result.exitCode, executed.result.stderr).toBe(0);
-  expect(f.requests[0]).not.toHaveProperty("skillRuntime");
-  expect(JSON.parse(f.output())).toEqual({ type: "result", result: "hello", args: ["-p"] });
-});
+it.each([false, true])(
+  "keeps ordinary node requests without a skill bridge (optional authoring: %s)",
+  async (authoring) => {
+    await using f = await fixture(
+      "let s='';process.stdin.on('data',b=>s+=b);process.stdin.on('end',()=>console.log(JSON.stringify({type:'result',result:s,args:process.argv.slice(2)})));",
+      authoring ? { authoring, capability: false } : {},
+    );
+    const executed = await f.execute();
+    expect(executed.result.exitCode, executed.result.stderr).toBe(0);
+    expect(f.requests[0]).not.toHaveProperty("skillRuntime");
+    expect(JSON.parse(f.output())).toEqual({ type: "result", result: "hello", args: ["-p"] });
+  },
+);
 
 it("requires the additive node capability before dispatching a selected bundle", async () => {
   await using f = await fixture("process.exit(99)", { managed: true, capability: false });

@@ -18,7 +18,6 @@ import {
 } from "./provider-attribution.js";
 import { getModelProviderRequestRouteFacts } from "./provider-request-config.js";
 
-/** Capture light policy with the private catalog owner; published row reads cannot load plugins. */
 export function createModelSpeedPolicyResolver(params: {
   cfg: OpenClawConfig;
   agentId: string;
@@ -113,8 +112,6 @@ export function createModelSpeedPolicyResolver(params: {
         }),
     };
   };
-  // These are local request-mapping facts, not account readiness or service-tier observations.
-  // The catalog owner retires this resolver with its config, metadata and auth generation.
   const prepared = new WeakMap<
     ModelCatalogEntry,
     Array<{

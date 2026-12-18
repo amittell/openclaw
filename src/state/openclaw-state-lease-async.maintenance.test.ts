@@ -130,7 +130,6 @@ function fixture(
                 throw new SqliteWorkerAdmissionTimeoutError();
               }
               expiresAt = Date.now() + leaseMs;
-              // The independent child can renew while the actor is denied its writer turn.
               if (startup.renewal === "busy") {
                 throw busy;
               }
@@ -227,7 +226,6 @@ function fixture(
       },
     };
   });
-  // Insert first: phase ordering, rather than insertion ordering, must protect it.
   maintenance.own({}, "shared-resources", f.closeActor);
   return f;
 }
@@ -275,7 +273,6 @@ describe("async lease maintenance ownership", () => {
       await finishCallback.promise;
       return "completed";
     });
-    // The caller borrows the captured context without enrolling its Promise in the other scope.
     const { operation } = other.run(() => ({
       operation: withOpenClawStateLeaseAsync(f.options, f.context, callback),
     }));

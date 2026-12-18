@@ -1,4 +1,3 @@
-// Preserve module setup before modules that consume it.
 // oxfmt-ignore
 import { runSubagentStateWorkerOperation, useSubagentControlFixture } from "./subagent-control.test-support.js";
 import { expectDefined } from "@openclaw/normalization-core/expect";
@@ -185,7 +184,6 @@ it.each([
     const entry = subagentRuns.get(runId)!;
     expect(entry.childSessionIdentity).toEqual({ sessionId, lifecycleRevision: original });
     if (retired) {
-      // An explicitly unbound retired row must not adopt a later same-ID source.
       clearGatewayContextResolver(entry);
       retireSubagentGatewayBinding(entry);
     }
@@ -321,7 +319,6 @@ function observeExecutionJoin(entry: RpcSourceRef, selected: () => void) {
       state = "rejected";
     },
   );
-  // Observe the cleanup owner joining this source, not earlier reads while capturing it.
   executionJoinObservers.set(entry, selected);
   return {
     get status() {
@@ -377,7 +374,6 @@ it.each([
       vi.spyOn(lifecycle, "waitForSessionControllerSettlement").mockImplementation(
         (settled, timeoutMs) => {
           const draining = waitForSettlement(settled, timeoutMs);
-          // Retire the idle fixture only after Stop selects and begins draining it.
           if (replacement?.entry?.input.settlement.promise === settled) {
             replacement.cleanup();
           }
@@ -434,7 +430,6 @@ it.each([
         expect(getRpcSource(runId)?.input.abortSignal.aborted).toBe(false);
       }
       releaseTail.resolve();
-      // A revocation after the Stop was admitted applies to the caller's next request.
       await expect(pending).resolves.toMatchObject({ found: true });
       expect(settlement.status).toBe("fulfilled");
       expect(subagentRuns.get(runId)?.execution.status).toBe("terminal");
@@ -544,7 +539,6 @@ it.for(["canonical", "raw"] as const)(
       expect(untouchedSettlement.status).toBe("pending");
       expect(untouched.controller.signal.aborted).toBe(false);
       releaseCancelled.resolve();
-      // The admitted Stop finishes and reports, although its own abort revoked the caller.
       await expect(withinTest(pending, signal)).resolves.toMatchObject({ found: true });
       expect(cancelledSettlement.status).toBe("fulfilled");
       expect(untouchedSettlement.status).toBe("pending");
@@ -591,7 +585,6 @@ it("joins an execution registered while its accepted Stop awaits kill-claim pers
   let pending: ReturnType<typeof killSubagentRunAdmin> | undefined;
   const onResult = vi.fn(() => undefined);
   try {
-    // The fence blocks new admission. This existing lease is adopted after capture.
     admission = await beginSessionEffect({
       scope: storePath,
       identities: [sessionKey, sessionId],
@@ -653,8 +646,6 @@ it("joins an execution registered while its accepted Stop awaits kill-claim pers
     nativeAdmission.setAdmittedRunAbort(activeRegistration);
     const owner = activeRegistration.entry!;
     owner.input.abortSignal.addEventListener("abort", onAbort, { once: true });
-    // Request preparation is already running under the adopted effect; cancellation
-    // must retain its raw disposal even though no model turn has started yet.
     execution = (async () => {
       try {
         await interrupted.promise;
@@ -814,7 +805,6 @@ it.each([
               if (next?.suppressCompletionDelivery && !next.requesterSettleWake) {
                 const current = expectDefined(subagentRuns.get(root.runId), "wake owner");
                 expect(getGatewayContextResolver(current)).toBe(resolver);
-                // Retiring the registry projection does not revoke the controller input.
                 clearGatewayContextResolver(current);
                 bindingLost = true;
               }

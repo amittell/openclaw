@@ -33,7 +33,6 @@ export function readSessionEnvironmentToolCaller(client: GatewayRequestHandlerOp
   );
 }
 
-/** Binds machine effects to the authenticated conversation and its current incarnation. */
 export async function resolveSessionEnvironmentCaller(
   options: GatewayRequestHandlerOptions,
   requested: { sessionKey?: string; agentId?: string } = {},

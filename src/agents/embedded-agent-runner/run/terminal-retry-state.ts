@@ -1,5 +1,9 @@
 import type { ConversationScribeWork } from "../../knowledge-conversation-scribe.js";
 import { createMemoryScribeWork, type MemoryScribeWork } from "../../knowledge-memory-scribe.js";
+import {
+  createUncheckedFileChanges,
+  type UncheckedFileChanges,
+} from "../../unchecked-file-changes.js";
 
 export const MAX_BEFORE_AGENT_FINALIZE_REVISIONS = 3;
 // Bounded to one continuation per run so a model that refuses to use the
@@ -7,10 +11,10 @@ export const MAX_BEFORE_AGENT_FINALIZE_REVISIONS = 3;
 export const MAX_SILENT_STOP_NUDGES = 1;
 
 export type EmbeddedRunCompletionCheck = {
-  /** The latest plan this run saved still lists unfinished steps; reported on the run result. */
   unfinishedPlan: boolean;
   conversationScribe?: ConversationScribeWork;
   memoryScribe?: MemoryScribeWork;
+  uncheckedFileChanges?: UncheckedFileChanges;
 };
 
 export type EmbeddedRunTerminalRetryState = {
@@ -32,6 +36,7 @@ export function createEmbeddedRunTerminalRetryState(
   return {
     completionCheck: {
       unfinishedPlan: false,
+      uncheckedFileChanges: createUncheckedFileChanges(),
       ...(memoryScribe ? { memoryScribe } : {}),
     },
     reasoningOnlyAttempts: 0,

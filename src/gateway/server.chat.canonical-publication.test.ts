@@ -19,7 +19,6 @@ import { captureEnv, setTestEnvValue } from "../test-utils/env.js";
 import {
   closeProvider,
   listenProvider,
-  offersResponsesTool,
   writeToolCallResponse,
 } from "./gateway-provider-fixture.test-support.js";
 import { readSseEvent } from "./session-history-fixtures.test-support.js";
@@ -88,7 +87,6 @@ it(
     }
     const toolResults: unknown[] = [];
     let selected: (typeof cases)[number] = cases[0];
-    let modelRequests = 0;
     let primaryRequests = 0;
     let firstRequest = createDeferred();
     let releaseTool = createDeferred();
@@ -109,11 +107,10 @@ it(
         if (!isRecord(body)) {
           throw new Error("Invalid synthetic endpoint request");
         }
-        const isProofModel = body.model === "canonical-proof";
-        if (isProofModel) {
-          modelRequests += 1;
-        }
-        if (!isProofModel || !offersResponsesTool(body, "message")) {
+        const hasMessageTool =
+          Array.isArray(body.tools) &&
+          body.tools.some((tool) => isRecord(tool) && tool.name === "message");
+        if (body.model !== "canonical-proof" || !hasMessageTool) {
           writeOpenAiResponsesText(response, {
             text: "Attachment requested.",
             messageId: `summary_${selected.name}`,
@@ -141,7 +138,6 @@ it(
               filename: "proof.txt",
               contentType: "text/plain",
               ...(selected.name === "dry-run" ? { dryRun: true } : {}),
-              // Keep a follow-up request open so cancellation happens after delivery.
               ...(selected.name === "cancel" ? { final: false } : {}),
             }),
           };
@@ -169,7 +165,6 @@ it(
             defaults: {
               workspace,
               skipBootstrap: true,
-              utilityModel: "",
               skills: [],
               model: { primary: "openai/canonical-proof", fallbacks: [] },
               models: { "openai/canonical-proof": { agentRuntime: { id: "openclaw" } } },
@@ -186,7 +181,6 @@ it(
               },
             },
           },
-          // This provider scripts direct message calls to prove publication, not discovery.
           tools: { profile: "messaging", toolSearch: false },
           plugins: {
             allow: ["openai"],
@@ -347,11 +341,11 @@ it(
           expect.soft([response.status, bytes], scenario.name).toEqual([200, attachment]);
           expect(response.headers.get("content-type")).toBe("text/plain");
         }
-        const requestsBeforeReplay = modelRequests;
+        const requestsBeforeReplay = primaryRequests;
         const replay = await send();
         expect(replay.runId).toBe(started.runId);
         await wait(replay.runId);
-        expect(modelRequests, scenario.name).toBe(requestsBeforeReplay);
+        expect(primaryRequests, scenario.name).toBe(requestsBeforeReplay);
         const reloaded = await readHistory();
         expect(reloaded.messages).toEqual(history.messages);
         expect(await listArtifacts()).toEqual(listed);

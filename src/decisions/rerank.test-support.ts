@@ -1,10 +1,9 @@
-// Shared /rerank fixture: a local HTTP server behind the real bundled rerank
-// plugin, prepared model runtime and Decision registry.
 import path from "node:path";
 import { resolveAgentDir } from "../agents/agent-scope.js";
 import {
   activateDecisionRegistry,
   resetDecisionTestRuntime,
+  warmRegisteredDecisionProvider,
 } from "../agents/decision-inference.test-support.js";
 import { acquireAgentRunPreparedModelRuntime } from "../agents/prepared-model-runtime.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -26,7 +25,6 @@ function rerankConfig(root: string, origin: string, apiKey?: string) {
         rerank: {
           baseUrl: origin + "/v1",
           ...(apiKey ? { apiKey } : {}),
-          // The row authors no inference block; the plugin declares Decision facts.
           models: [
             {
               id: "bge-reranker-v2-m3",
@@ -47,7 +45,6 @@ function rerankConfig(root: string, origin: string, apiKey?: string) {
 type Recorded = { path?: string; auth?: string; body: Record<string, unknown> };
 type Run = Awaited<ReturnType<typeof acquireAgentRunPreparedModelRuntime>>;
 
-/** A /rerank fixture server behind the real bundled plugin, prepared model runtime and registry. */
 export async function withRerank(
   field: "documents" | "texts",
   apiKey: string | undefined,
@@ -113,6 +110,11 @@ export async function withRerank(
               cache: false,
             });
             try {
+              await import("../agents/decision-inference.js");
+              await warmRegisteredDecisionProvider(registry, "rerank", {
+                id: "bge-reranker-v2-m3",
+                baseUrl: config.models.providers.rerank.baseUrl,
+              });
               await using run = await acquireAgentRunPreparedModelRuntime(
                 {
                   config,
@@ -136,7 +138,6 @@ export async function withRerank(
           },
         );
       } finally {
-        // Retire native catalog workers before the fixture deletes their capture root.
         await resetDecisionTestRuntime();
       }
     },

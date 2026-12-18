@@ -28,7 +28,6 @@ export class RuntimeAuthDeadlineError extends Error {
   }
 }
 
-/** Bound caller-owned exchanges; native OAuth owners retain durable refresh settlement. */
 export function createRuntimeAuthDeadline(params: {
   provider: string;
   timeoutMs: number;
@@ -48,7 +47,6 @@ export function createRuntimeAuthDeadline(params: {
     requestSignal?: AbortSignal,
   ): Promise<T> => {
     const signal = requestSignal ? AbortSignal.any([authSignal, requestSignal]) : authSignal;
-    // Command-queue deadlines are epochs; only our startup budget is process-local.
     const deadline = params.getDeadline?.();
     const remainingMs = deadline
       ? deadline.kind === "bounded"

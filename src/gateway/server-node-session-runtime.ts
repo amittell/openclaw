@@ -112,8 +112,6 @@ export function createGatewayNodeSessionRuntime(params: {
     entries: Iterable<Entry>,
     createSend: (entry: Entry) => () => ReturnType<typeof nodeSendEvent>,
   ): Promise<void> => {
-    // Build sender closures before yielding without retaining iterator tuples.
-    // Settle failures because public Gateway callers fire-and-forget this fanout.
     await Promise.allSettled(
       Array.from(entries, (entry) => Promise.resolve().then(createSend(entry))),
     );
@@ -194,8 +192,6 @@ export function createGatewayNodeSessionRuntime(params: {
     ) {
       return;
     }
-    // Remove reverse session indexes before deleting the node index so session
-    // fanout cannot retain disconnected node ids.
     for (const sessionKey of nodeEntry.sessionKeys.keys()) {
       const sessionMap = sessionSubscribers.get(sessionKey);
       if (sessionMap?.get(normalizedNodeId)?.pairingGeneration === nodeEntry.pairingGeneration) {
@@ -336,7 +332,6 @@ export function createGatewayNodeSessionRuntime(params: {
       (projection.text !== undefined &&
         !isLiveTextAppend(previousPublication?.text, projection.text));
 
-    // Each representation is serialized only if a current recipient needs it.
     let snapshotJSON: SerializedEventPayload | null | undefined;
     let deltaJSON: SerializedEventPayload | null | undefined;
     group.pending.add(publication);
@@ -441,8 +436,6 @@ export function createGatewayNodeSessionRuntime(params: {
       }),
   );
   setNodeRunnerStateChangedListener(nodeRegistry, (nodeId, change) => {
-    // Lifecycle listeners advance the session-list cache fence before clients
-    // can react to either broadcast and issue an immediate refresh.
     params.onRunnerStateChanged?.(nodeId, change);
     if (change.inventoryChanged || change.availabilityChanged) {
       params.broadcast(
@@ -498,8 +491,6 @@ export function createGatewayNodeSessionRuntime(params: {
     for (const node of nodeRegistry.listConnected()) {
       const pairingGeneration = node.pairingGeneration;
       if (!pairingGeneration) {
-        // Pending first-surface sessions have no command authority yet, but
-        // their authenticated pairing identity still fences compatibility broadcasts.
         if (node.pairingIdentity) {
           void nodeRegistry
             .sendEventForPairingIdentity({
@@ -513,8 +504,6 @@ export function createGatewayNodeSessionRuntime(params: {
         }
         continue;
       }
-      // Voice-wake broadcasts are fire-and-forget, but each node send still
-      // resolves persistent generation before crossing its transport.
       void nodeRegistry
         .sendEventRawForPairingGeneration(node.nodeId, pairingGeneration, event, payloadJSON)
         .catch(() => undefined);
@@ -528,8 +517,6 @@ export function createGatewayNodeSessionRuntime(params: {
     params.broadcast("voicewake.routing.changed", { config }, { dropIfSlow: true });
     sendVoiceWakeEventToCurrentNodes("voicewake.routing.changed", { config });
   };
-  // Talk node detection accepts either the explicit talk capability or talk.*
-  // commands so older and newer node clients both enable talk routing.
   const hasTalkNodeConnected = async () => {
     return (await nodeRegistry.listCurrentConnected()).some(
       (node) =>

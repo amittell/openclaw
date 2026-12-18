@@ -26,7 +26,6 @@ export type SessionStorePathScope = {
   storePath?: string;
 };
 
-/** Incognito key identity takes precedence over an explicit durable store path. */
 export function resolveExplicitSessionStorePathForScope(
   scope: SessionStorePathScope,
 ): string | undefined {
@@ -65,7 +64,6 @@ export function resolveDefaultSessionStorePath(agentId: string): string {
   return `${resolveSessionTranscriptsDirForAgent(agentId)}${path.sep}sessions.json`;
 }
 
-/** Store selectors and explicit databases share the owning agent's session artifact directory. */
 export function resolveSessionArtifactDirectory(storePath: string): string {
   const storeDir = path.dirname(storePath);
   return path.basename(storeDir) === "agent"
@@ -126,7 +124,6 @@ function resolveSessionsDir(opts?: SessionFilePathOptions): string {
 type SessionPathProbe = { kind: "realpath" | "existing"; path: string };
 type SessionPathResolution<T> = Generator<SessionPathProbe, T, string | undefined>;
 
-// Keep containment and restored-root policy identical for sync and async callers.
 function resolveSessionPathSync<T>(steps: SessionPathResolution<T>): T {
   let step = steps.next();
   while (!step.done) {
@@ -150,19 +147,12 @@ function* resolvePathFromAgentSessionsDir(
     (yield { kind: "realpath", path: path.resolve(agentSessionsDir) }) ??
     path.resolve(agentSessionsDir);
   const relative = path.relative(agentBase, candidateAbsPath);
-  // The caller already resolved the candidate; resolve this fallback root for containment.
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
     return yield* resolveRerootedSessionPath(agentBase, candidateAbsPath);
   }
   return path.resolve(agentBase, relative);
 }
 
-// Absolute sessionFile paths recorded under another state root (restored
-// backups, moved OPENCLAW_STATE_DIR, rehearsal copies) never satisfy the
-// relative-containment check above. Re-root the canonical
-// `agents/<id>/sessions/<suffix>` tail onto the current sessions dir, but only
-// when the file exists there: genuine cross-root layouts keep their foreign
-// path via the structural fallback.
 function* resolveRerootedSessionPath(
   agentSessionsDir: string,
   candidateAbsPath: string,
@@ -187,8 +177,6 @@ function resolveSiblingAgentSessionsDir(
   baseSessionsDir: string,
   agentId: string,
 ): string | undefined {
-  // Multi-agent stores share a common .../agents/<id>/sessions shape; sibling resolution keeps
-  // persisted absolute files portable across active agent stores.
   const agentsDir = resolveAgentsDirFromSessionStorePath(
     path.join(baseSessionsDir, "sessions.json"),
   );
@@ -238,7 +226,6 @@ function resolveStructuralSessionFallbackPath(
     return undefined;
   }
   const relativeSegments = parts.slice(sessionsIndex + 1);
-  // Session transcripts are stored as direct files in "sessions/".
   if (relativeSegments.length !== 1) {
     return undefined;
   }
@@ -260,9 +247,6 @@ function* resolvePathWithinSessionsDir(
   }
   const resolvedBase = path.resolve(sessionsDir);
   const realBase = (yield { kind: "realpath", path: resolvedBase }) ?? resolvedBase;
-  // Normalize absolute paths that are within the sessions directory.
-  // Older versions stored absolute sessionFile paths in sessions.json;
-  // convert them to relative so the containment check passes.
   const realTrimmed = path.isAbsolute(trimmed)
     ? ((yield { kind: "realpath", path: trimmed }) ?? trimmed)
     : trimmed;
@@ -303,8 +287,6 @@ function* resolvePathWithinSessionsDir(
       if (resolvedFromPath) {
         return resolvedFromPath;
       }
-      // Cross-root compatibility for older absolute paths:
-      // keep only canonical .../agents/<agentId>/sessions/<file> shapes.
       const structuralFallback = resolveStructuralSessionFallbackPath(
         realTrimmed,
         extractedAgentId,
@@ -338,9 +320,7 @@ export function* resolveSessionFilePathCoreSteps(
       return yield* resolvePathWithinSessionsDir(sessionsDir, candidate, {
         agentId: opts?.agentId,
       });
-    } catch {
-      // Keep handlers alive when persisted metadata is stale/corrupt.
-    }
+    } catch {}
   }
   return yield* resolvePathWithinSessionsDir(sessionsDir, `${validateSessionId(sessionId)}.jsonl`);
 }
@@ -390,7 +370,6 @@ export function resolveSessionStorePathCore(
       homedir,
     });
   }
-  // Service working directories vary; configuration must select the same store after a restart.
   return path.isAbsolute(expandedStore)
     ? path.resolve(expandedStore)
     : path.resolve(resolveStateDir(env, homedir), expandedStore);

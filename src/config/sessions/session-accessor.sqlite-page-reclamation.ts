@@ -40,7 +40,6 @@ import { createSessionWorkerExecutionSource } from "./session-worker-execution-s
 
 export type SqliteSessionPageReclaimer = (maxPages?: number) => Promise<SqliteWalReclamationResult>;
 
-/** Preview reads share the history reader without waiting for archive or writer admission. */
 export async function readSqliteSessionArchivePruning(
   input: OpenClawAgentDatabaseOptions,
 ): Promise<SessionArchivePruningSnapshot | null> {
@@ -105,7 +104,6 @@ export async function readSqliteSessionArchivePruning(
   });
 }
 
-/** Retain source custody across the sweep; archive removals and page units admit separately. */
 export async function withSqliteSessionPageReclamation<T>(
   input: OpenClawAgentDatabaseOptions,
   run: (
@@ -118,7 +116,6 @@ export async function withSqliteSessionPageReclamation<T>(
   capturedSource?: SessionArchivePruningSource,
   callerSignal?: AbortSignal,
 ): Promise<T> {
-  callerSignal?.throwIfAborted();
   if (
     captureSessionActorStorageOwner(
       { ...input, storePath: input.path },
@@ -129,7 +126,6 @@ export async function withSqliteSessionPageReclamation<T>(
   }
   const options = resolveSessionReclamationDatabaseOptions(input);
   const nativeOwner = !supportsOpenClawAgentDatabaseExecution(options);
-  // Explicit native maintenance retains its synchronous capture and effect guards.
   const nativePhysical = nativeOwner
     ? (capturedSource?.readIdentity ?? readDatabasePathIdentitySync(options.path))
     : undefined;
@@ -161,11 +157,9 @@ export async function withSqliteSessionPageReclamation<T>(
           "foreground",
           signal,
         );
-      // Cold restoration takes archive admission before its writer; pruning must keep that order.
       return runExclusiveSqliteTranscriptArchiveWorker(write, signal);
     };
     if (nativePhysical) {
-      // Explicit Doctor/cleanup maintenance retains its native owner.
       const {
         readSessionArchivePruningInDatabase,
         deletePublishedSessionArchiveInDatabase,
@@ -379,7 +373,10 @@ export async function withSqliteSessionPageReclamation<T>(
               read: async () => {
                 assertPruningCurrent();
                 const result = await reader.readArchivePruning(
-                  { env: databaseOptions.env, expectedIdentity },
+                  {
+                    env: databaseOptions.env,
+                    expectedIdentity,
+                  },
                   signal,
                 );
                 assertPruningCurrent();

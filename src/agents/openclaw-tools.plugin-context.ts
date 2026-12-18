@@ -10,6 +10,7 @@ import { readWebchatMcpRequester } from "./agent-bundle-mcp-webchat-requester.js
 import { resolveAgentWorkspaceDir, resolveSessionAgentIds } from "./agent-scope.js";
 import { modelKey } from "./model-ref-shared.js";
 import type { OpenClawToolsOptions, OpenClawToolsWithListing } from "./openclaw-tools.types.js";
+import { captureUserMessageExcerptResolver } from "./tools/user-message-excerpt.js";
 import { resolveWorkspaceRoot } from "./workspace-dir.js";
 
 export type OpenClawPluginToolOptions = Pick<
@@ -40,6 +41,7 @@ export type OpenClawPluginToolOptions = Pick<
   | "senderIsOwner"
   | "memoryAudience"
   | "memoryFlush"
+  | "getCurrentUserMessages"
   | "conversationReadOrigin"
   | "requesterAgentIdOverride"
   | "sessionId"
@@ -63,18 +65,14 @@ export type OpenClawPluginToolOptions = Pick<
     pluginId: string;
     toolName: string;
   };
-  /** Factory metadata only: do not change tool policy for a directly admitted turn. */
   recordedInputProvenance?: OpenClawToolsOptions["inputProvenance"];
   activeProjectKeys?: readonly string[];
   approvalReviewerDeviceId?: string;
-  /** Plugin whose runtime tool grant this run carries (a plugin-started fork). */
   runtimePluginToolOwnerId?: string;
 };
 
-/** Construction can carry plugin-only facts without lending them to core tool policy. */
 export type ToolFactoryOptions = OpenClawToolsOptions &
   Pick<OpenClawPluginToolOptions, "recordedInputProvenance" | "pluginToolSandbox"> & {
-    /** Names owned by tools assembled before this factory. */
     existingToolNames?: ReadonlySet<string>;
   };
 
@@ -111,8 +109,6 @@ export function resolveOpenClawPluginToolInputs(params: {
           ...(modelProvider && modelId ? { modelRef: modelKey(modelProvider, modelId) } : {}),
         }
       : undefined;
-  // Delivery context is normalized once here so plugin tools receive the same
-  // channel/account/thread shape as gateway-delivered agent tools.
   const deliveryContext = normalizeDeliveryContext({
     channel: options?.agentChannel,
     to: options?.agentTo ?? options?.currentMessagingTarget ?? options?.currentChannelId,
@@ -120,6 +116,7 @@ export function resolveOpenClawPluginToolInputs(params: {
     threadId: options?.agentThreadId,
   });
 
+  const getCurrentUserMessages = options?.getCurrentUserMessages;
   const forkSource = readSessionForkSource(options?.inputProvenance);
   return {
     context: {
@@ -139,7 +136,6 @@ export function resolveOpenClawPluginToolInputs(params: {
         ? {
             backgroundRun: {
               sourceSessionKey: forkSource,
-              // Only a plugin's own fork carries its tool grant; core forks have no plugin owner.
               ...(options?.runtimePluginToolOwnerId
                 ? { ownerPluginId: options.runtimePluginToolOwnerId }
                 : {}),
@@ -173,7 +169,12 @@ export function resolveOpenClawPluginToolInputs(params: {
       requesterProfile: readWebchatMcpRequester({ sessionKey })?.initiatingProfile,
       senderIsOwner: options?.senderIsOwner,
       memoryAudience: options?.memoryAudience,
-      memoryFlush: options?.memoryFlush,
+      memoryFlush: options?.memoryFlush && { flushId: options.memoryFlush.flushId },
+      resolveUserMessageExcerpt: options?.memoryFlush
+        ? options.memoryFlush.resolveUserMessageExcerpt
+        : getCurrentUserMessages &&
+          ((excerpt: string) =>
+            captureUserMessageExcerptResolver(getCurrentUserMessages())(excerpt)),
       assertMemoryAudienceCurrent: options?.memoryAudience
         ? () => assertMemoryAudienceCurrent(options.memoryAudience!)
         : undefined,

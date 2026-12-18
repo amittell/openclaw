@@ -58,10 +58,8 @@ export function makeCronJob(name: string, overrides: Partial<CronJobCreate> = {}
   };
 }
 
-/** Minimal Gateway fixtures execute scheduled events through ordinary reply admission. */
 export async function installCronSystemEventConsumer(summary = "hello") {
   await prepareGatewayReplyRuntimeForTest({ force: true });
-  // Match production readiness; the minimal Gateway fixture mocks its warmup hook.
   await prewarmReplyRunRuntimes();
   const model = vi.mocked(runEmbeddedAgent);
   const previousReply = gatewayReplyMock.getMockImplementation();
@@ -127,7 +125,6 @@ export async function runCronJobAndWaitForFinished(ws: WebSocket, jobId: string)
   return await finished;
 }
 
-/** The finished cron event precedes the alert commit and any in-app fallback turn. */
 export async function runCronJobAndWaitForFailureAlert(
   ws: WebSocket,
   jobId: string,

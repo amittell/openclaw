@@ -444,8 +444,6 @@ class LocalSqliteSnapshotProvider {
         `SQLite restore parent changed after durable creation: ${trustedRestoreParentPath}`,
       );
     }
-    // Existing databases need a crash-recoverable main/WAL/SHM swap protocol.
-    // This path is deliberately fresh-only and refuses every preexisting sidecar.
     await assertFreshRestoreTarget(trustedTargetPath);
 
     return await withPrivateSqliteStagingDirectory({
@@ -717,8 +715,6 @@ async function ensurePrivateDirectory(directoryPath: string, scopeLabel: string)
     expectedExistingIdentity = await lstatIfExists(directoryPath);
     if (expectedExistingIdentity) {
       assertDirectory(expectedExistingIdentity, directoryPath, scopeLabel);
-      // Repair only after ownership and ancestors prove another user cannot
-      // redirect chmod, then bind the durability pin to that exact directory.
       const realPath = await assertTrustedStagingRoot(expectedExistingIdentity, directoryPath, {
         allowModeRepair: true,
       });
@@ -946,7 +942,6 @@ async function commitPendingSnapshot(
     requireDirectorySync(await snapshotDirectory.sync(), scopeLabel);
   }
 
-  // A creator and a recovery reader can commit the same verified payloads.
   const pendingPath = path.join(snapshotPath, SNAPSHOT_PENDING_FILENAME);
   const pendingIdentity = readPendingSnapshotIdentity(pendingPath);
   if (pendingIdentity) {
@@ -1103,7 +1098,6 @@ async function withPrivateSqliteStagingDirectory<T>(options: {
   return outcome.value;
 }
 
-/** Create or strictly admit a Git repository through the local snapshot root trust policy. */
 export async function ensurePrivateSnapshotRepositoryRoot(
   rootPath: string,
   admit?: () => Promise<void>,

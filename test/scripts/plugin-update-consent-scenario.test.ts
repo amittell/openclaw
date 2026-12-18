@@ -31,7 +31,6 @@ vi.mock("../../scripts/e2e/lib/update-first-hop-package-fixtures.mjs", () => ({
   packFutureUpdateFixture: adapters.future,
 }));
 
-import { settlePluginUpdate } from "../../scripts/e2e/lib/plugin-update/activation.mjs";
 import { runConsentScenario } from "../../scripts/e2e/lib/plugin-update/consent-scenario.mjs";
 
 type Observation = { code: number; children: Array<{ argv: string[]; postCore: boolean }> };
@@ -60,7 +59,6 @@ let available: number;
 let installed: number;
 let record: Record<string, unknown>;
 let timeoutExit: number | undefined;
-let releaseAware: boolean;
 let mutateDenial: ((result: Denial, repair: boolean, child: FixtureChild) => void) | undefined;
 const packages = new Map<number, { code: string; integrity: string }>();
 const coreVersions = new Map<string, string>();
@@ -101,7 +99,6 @@ function install(version: number) {
     throw new Error(`unprepared fixture ${version}`);
   }
   const tools = toolsFor(version);
-  // The key order is part of the scenario's surface hash.
   const surface: Record<string, string[]> = Object.fromEntries(
     "channels providers tools contracts hooks mcpServers cliCommands cliBackends skills dangerousConfigFlags"
       .split(" ")
@@ -126,8 +123,6 @@ function install(version: number) {
   saveConfig();
 }
 
-// The CLI and registry are test doubles; the complete exported scenario and all its
-// consent/payload assertions execute unchanged. No package install or service runs.
 function cliReply(args: string[], child: FixtureChild): string {
   if (args[0] === "update" && args.includes("--help")) {
     return "--accept-capabilities";
@@ -143,11 +138,6 @@ function cliReply(args: string[], child: FixtureChild): string {
     if (args[1] === "disable" || args[1] === "enable") {
       enabled = args[1] === "enable";
       saveConfig();
-      return "";
-    }
-    if (releaseAware && args[1] === "update") {
-      expect(args).toEqual(["plugins", "update", pluginId, "--accept-capabilities"]);
-      install(available);
       return "";
     }
     if (args[1] === "install") {
@@ -175,14 +165,6 @@ function cliReply(args: string[], child: FixtureChild): string {
   }
   if (!repair) {
     tagUpdates.push(args);
-    if (releaseAware) {
-      return JSON.stringify({
-        runId: coreVersion,
-        status: "running",
-        phase: "activating",
-        target: { version: coreVersion },
-      });
-    }
     writeJson(hostPackagePath(), { version: coreVersion });
     child.observation.children.push({ argv: ["node", "update", "post-core"], postCore: true });
   }
@@ -202,7 +184,6 @@ beforeEach(() => {
   tagUpdates.length = 0;
   mutateDenial = undefined;
   timeoutExit = undefined;
-  releaseAware = false;
   vi.stubEnv("OPENCLAW_E2E_COMMAND_TIMEOUT", "");
   vi.stubEnv("OPENCLAW_UPDATE_PACKAGE_SPEC", undefined);
   available = 1;
@@ -229,20 +210,6 @@ beforeEach(() => {
     installRecords: { [pluginId]: structuredClone(record) },
   }));
   adapters.observe.mockImplementation(async (child: FixtureChild) => child.observation);
-  vi.mocked(settlePluginUpdate).mockImplementation(async (_entry, run, version) => {
-    writeJson(hostPackagePath(), { version });
-    return {
-      receipt: run,
-      pluginStep: {
-        status: "failed",
-        failureFacts: [
-          {
-            message: `${pluginId} wants new permissions: run \`openclaw plugins update ${pluginId}\` to review and approve.`,
-          },
-        ],
-      },
-    };
-  });
   adapters.future.mockImplementation((_source: string, output: string, index: number) => {
     const targetVersion = `2026.9.${6 + index}`;
     coreVersions.set(output, targetVersion);
@@ -358,17 +325,6 @@ it("reports a core update timeout (exit 124) with retained diagnostics", async (
   expect(runs.at(-1)).toMatchObject({ label: "update-denied", code: 124 });
   const updateSpawn = adapters.spawn.mock.calls.find(([, args]) => args.includes("--tag"));
   expect(updateSpawn?.[2].env.OPENCLAW_E2E_COMMAND_TIMEOUT).toBe("900s");
-});
-
-it("requires a fresh explicit consent run after release-aware boot", async () => {
-  releaseAware = true;
-  await expect(runScenario()).resolves.toBeUndefined();
-  expect(installed).toBe(3);
-  expect(tagUpdates).toHaveLength(2);
-  const { snapshots } = JSON.parse(vi.mocked(console.log).mock.lastCall?.[0]);
-  const repaired = snapshots.find(({ label }: { label: string }) => label === "repaired");
-  expect(repaired).toBeDefined();
-  expect(snapshots).toContainEqual({ ...repaired, label: "boot-denied-preserved" });
 });
 
 it.each(["another plugin", "update widening", "repair widening", "restart"])(

@@ -1,4 +1,3 @@
-// One owner normalizes release intent, frozen lane inputs, and the dispatch envelope.
 import { canonicalizeJsonValue, compareAscii } from "./canonical-json.mjs";
 import { validateQualificationBaselines } from "./release-upgrade-baseline.mjs";
 const purposes = ["publish", "main-qualification", "postpublish-confidence"];
@@ -39,8 +38,8 @@ export function publicationSourceJson(value) {
   return json;
 }
 
-export function normalizePublicationIntent(purpose, selectionJson = "", { retained = false } = {}) {
-  if (!purposes.includes(purpose) && !(retained && purpose === "diagnostic")) {
+export function normalizePublicationIntent(purpose, selectionJson = "") {
+  if (!purposes.includes(purpose)) {
     throw new Error(`validation_purpose must be explicit: ${purposes.join(", ")}`);
   }
   if (purpose !== "publish") {
@@ -156,7 +155,6 @@ export function publicationIntentInputs(intent) {
   const normalized = normalizePublicationIntent(
     intent.validationPurpose,
     intent.publicationSelection === null ? "" : publicationSourceJson(intent.publicationSelection),
-    { retained: true },
   );
   return {
     validationPurpose: normalized.validationPurpose,
@@ -217,7 +215,7 @@ export function normalizePublicationLaneInputs(value) {
   );
 }
 
-export function decodePublicationDispatchEnvelope(raw, { retained = true } = {}) {
+export function decodePublicationDispatchEnvelope(raw) {
   if (typeof raw !== "string" || !raw || Buffer.byteLength(raw) > maximumBytes) {
     throw new Error("trusted_workflow_json requires a bounded source-admission envelope");
   }
@@ -274,7 +272,6 @@ export function decodePublicationDispatchEnvelope(raw, { retained = true } = {})
     ...normalizePublicationIntent(
       value.validationPurpose,
       value.publicationSelection === null ? "" : publicationSourceJson(value.publicationSelection),
-      { retained },
     ),
   };
 }
@@ -293,7 +290,6 @@ export function publicationDispatchEnvelope(
         ...(laneInputs ? { laneInputs } : {}),
         ...(qualificationAdmission === undefined ? {} : { qualificationAdmission }),
       }),
-      { retained: false },
     ),
   );
 }
@@ -301,8 +297,6 @@ export function publicationDispatchEnvelope(
 export const INITIAL_NPM_PREPARATION_JOB = "Prepare initial release npm artifacts";
 
 export function npmPreparationJobName(inputs) {
-  // Historical plans can predate the envelope. Their single npm producer keeps
-  // its original name; only a recorded scheduling opt-in selects the other slot.
   const envelope = inputs?.trusted_workflow_json && JSON.parse(inputs.trusted_workflow_json);
   return envelope?.laneInputs?.preflight_first === "true"
     ? INITIAL_NPM_PREPARATION_JOB
@@ -320,9 +314,7 @@ export function dispatchEnvelopeFromInputs(inputs) {
   ) {
     throw new Error("source intent must use only the trusted_workflow_json envelope");
   }
-  const envelope = decodePublicationDispatchEnvelope(inputs.trusted_workflow_json, {
-    retained: false,
-  });
+  const envelope = decodePublicationDispatchEnvelope(inputs.trusted_workflow_json);
   if (
     envelope.laneInputs?.preflight_first === "true" &&
     (envelope.validationPurpose !== "publish" || inputs.rerun_group !== "all")

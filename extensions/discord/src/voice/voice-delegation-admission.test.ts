@@ -182,7 +182,10 @@ defineDiscordVoiceTests(
           },
         },
       );
-      const manager = createManager(config, client, { channels: { discord: config } });
+      const manager = createManager(config, client, {
+        channels: { discord: config },
+        plugins: { enabled: false },
+      });
       expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({ ok: true });
       const entry = getSessionEntry(manager);
       const beginUtterance = async () => {
@@ -225,7 +228,6 @@ defineDiscordVoiceTests(
           fixture.setAllowed(true);
           await vi.advanceTimersByTimeAsync(1_000);
           expect(agentCommandMock).not.toHaveBeenCalled();
-          // A later, independently admitted utterance still reaches the agent.
           await fixture.beginUtterance();
           fixture.bridge.onTranscript?.("user", "Read the agenda", true);
           await vi.advanceTimersByTimeAsync(0);

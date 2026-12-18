@@ -1,4 +1,3 @@
-// SQLite readers for plugin install indexes produced during E2E scenarios.
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -181,8 +180,6 @@ function readSqlitePluginIndex(root, mode) {
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     const schemaVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    // v13 retired the wide row. Versioned databases must never cross-read the
-    // other schema; only unversioned E2E fixtures may probe current then legacy.
     if (schemaVersion >= 13) {
       return readCurrentSqlitePluginIndex(db, mode);
     }
@@ -203,7 +200,6 @@ function readSqlitePluginIndex(root, mode) {
 
 function readPluginIndex(options, mode) {
   const root = options.stateDir ?? stateDir();
-  // Failure diagnostics may inspect the persisted index without consulting config.
   const config =
     options.configPath === null ? {} : readJsonMaybe(options.configPath ?? configPath());
   const sqliteIndex = readSqlitePluginIndex(root, mode);

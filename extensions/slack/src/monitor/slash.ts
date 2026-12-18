@@ -97,7 +97,6 @@ type SlackCommandHandlerArgs = SlackCommandMiddlewareArgs &
   Pick<AllMiddlewareArgs, "context" | "client">;
 type SlackArgActionHandlerArgs = Omit<SlackActionMiddlewareArgs<BlockAction>, "respond"> &
   Pick<AllMiddlewareArgs, "context" | "client"> & {
-    // Bolt only supplies respond when the action has a response URL.
     respond?: SlackActionMiddlewareArgs<BlockAction>["respond"];
   };
 type SlackArgOptionsHandlerArgs = SlackOptionsMiddlewareArgs<"block_suggestion"> &
@@ -391,8 +390,6 @@ export function createSlackCommandHandler(params: {
         eventScope,
       });
 
-      // Privileged command surface: compute CommandAuthorized, don't assume true.
-      // Keep this aligned with the Slack message path (message-handler/prepare.ts).
       let channelConfig: SlackChannelConfigResolved | null = null;
       if (isDirectMessage) {
         const allowed = await authorizeSlackDirectMessage({
@@ -452,15 +449,11 @@ export function createSlackCommandHandler(params: {
         eventKind: "slash-command",
         modeWhenAccessGroupsOff: "configured",
       };
-      // The sender gate runs before route planning, which reads session state (and Slack) for
-      // threads; the turn itself starts under the decision bound to it below.
       const slashGate = await resolveSlackCommandIngress(slashIngressParams);
       if (isRoomish && slashGate.senderAccess.gate?.allowed === false) {
         await respondEphemeral("You are not authorized to use this command here.");
         return false;
       }
-      // DMs: allow chatting in dmPolicy=open, but keep privileged command gating intact by setting
-      // CommandAuthorized based on allowlists/access-groups (downstream decides which commands need it).
       if (isRoomish && ctx.useAccessGroups && !slashGate.commandAccess.authorized) {
         await respondEphemeral("You are not authorized to use this command.");
         return false;
@@ -534,7 +527,6 @@ export function createSlackCommandHandler(params: {
         sessionKeyCase: "lowercase",
       });
       const messageId = p.eventTs ?? command.trigger_id;
-      // As in message-handler/prepare.ts: the turn uses only this decision, bound to it.
       const slashIngress = await resolveSlackCommandIngress({
         ...slashIngressParams,
         contextBinding: {
@@ -566,7 +558,6 @@ export function createSlackCommandHandler(params: {
                 sessionKey: menuRoute.sessionKey,
               })
             : {};
-        // Native /think must not wait on provider discovery; persisted rows retain its metadata.
         const menuModelCatalog =
           commandDefinition.key === "think" && menuNeedsModelContext
             ? await loadCommandArgMenuModelCatalog({
@@ -656,7 +647,6 @@ export function createSlackCommandHandler(params: {
         timestamp: Date.now(),
         from,
         sender: { id: command.user_id, name: senderName },
-        // Finalization derives the label from the sender (DM) or the room subject.
         conversation: {
           kind: chatType,
           id: command.channel_id,
@@ -775,8 +765,6 @@ export function createSlackCommandHandler(params: {
         dispatchReplyFromConfig: ctx.dispatchReplyFromConfig,
         replyPipeline: { transformReplyPayload: sanitizeSlackMonitorReplyPayload },
         dispatcherOptions: {
-          // /login must expose its device code before the auth flow can finish. Other block
-          // streams stay batched so the response_url planner can honor Slack's five-call cap.
           onSettled: async () => {
             if (pendingSlashReplies.length === 0) {
               return;
@@ -801,7 +789,6 @@ export function createSlackCommandHandler(params: {
               const unsettledError = isChannelPartialDeliveryError(error)
                 ? (error.cause ?? error)
                 : error;
-              // Settled promises retain their outcome; reject the undispatched tail too.
               for (const entry of pending) {
                 entry.finalization.reject(unsettledError);
               }
@@ -810,8 +797,6 @@ export function createSlackCommandHandler(params: {
           },
         },
         delivery: {
-          // The response_url helper owns provider-finalized message_sent emission. Keep
-          // observeMessageSent unset or core would emit a second lifecycle event.
           deliver: async (payload, info) => {
             if (info.kind === "block" && shouldDeliverBlockImmediately) {
               let visibleReplySent = false;
@@ -915,7 +900,6 @@ export async function registerSlackMonitorSlashCommands(params: {
     });
   };
 
-  // Explicit single-command mode avoids preparing inactive native runtimes.
   if (slashCommand.enabled) {
     registerCommand(buildSlackSlashCommandMatcher(slashCommand.name));
     return { mode: "single", name: slashCommand.name };
@@ -985,9 +969,6 @@ export async function registerSlackMonitorSlashCommands(params: {
     });
   }
 
-  // Treat external arg-menu registration as best-effort: if Bolt's app.options()
-  // throws (e.g. from receiver init issues), disable external selects and fall back
-  // to static_select/button menus instead of crashing the entire provider startup.
   try {
     ctx.app.options(SLACK_COMMAND_ARG_ACTION_ID, async (args: SlackArgOptionsHandlerArgs) => {
       const { ack, body } = args;
@@ -1116,8 +1097,6 @@ export async function registerSlackMonitorSlashCommands(params: {
       command: commandPayload,
       ack: async () => {},
       respond: respondFn,
-      // Bolt's action responder uses response_url; only the postEphemeral fallback
-      // goes through the uncapped Web API path.
       responseTransport: respond ? "response-url" : "web-api",
       body,
       eventScope,

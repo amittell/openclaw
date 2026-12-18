@@ -89,7 +89,6 @@ export function shouldReadAnchoredWindow(params: {
   return Boolean(messageId) && !cliSessionId;
 }
 
-/** Assemble one page from admitted readers; host imports and profile discovery stay outside. */
 export async function readChatHistoryPageKernel(
   params: ChatHistoryPageParams,
   options: ChatHistoryPageKernelOptions,
@@ -148,7 +147,6 @@ export async function readChatHistoryPageKernel(
     } else if (messageId) {
       readPage = await readChatHistoryAnchorPage(options.readers, readScope, {
         messageId,
-        // Directional pages exclude the anchor; older pages also need preceding turn context.
         maxMessages: max + (direction === "older" ? 2 : direction === "newer" ? 1 : 0),
         direction,
         allowResetArchiveFallback: true,

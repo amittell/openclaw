@@ -193,7 +193,6 @@ export async function handleDirectiveOnly(
 
   const resolvedProvider = modelSelection?.provider ?? provider;
   const resolvedModel = modelSelection?.model ?? model;
-  // Thinking and fast mode are capabilities of a model; the other session settings apply without one.
   if (!resolvedModel && (directives.hasThinkDirective || directives.hasFastDirective)) {
     return rejectModelTransaction(NO_MODEL_CONFIGURED_MESSAGE);
   }
@@ -428,7 +427,6 @@ export async function handleDirectiveOnly(
       directives.fastMode !== undefined &&
       directives.fastMode !== currentFastMode) ||
     (directives.clearFastMode && currentFastMode !== fastModeState.mode);
-  // Validated, authorized directives have already named every field they can mutate.
   if (touchedSessionFields.length > 0) {
     const pinnedProfile =
       modelSelection && !profileOverride && sessionEntry.authProfileOverride?.trim();
@@ -512,7 +510,6 @@ export async function handleDirectiveOnly(
         target: params.stickyModelSelectionTarget,
       });
     }
-    // List projections must observe committed settings, not only model selections.
     if (sessionKey && (directiveFieldsUpdated || modelSelectionUpdated)) {
       emitSessionLifecycleEvent({
         sessionKey,
@@ -537,8 +534,6 @@ export async function handleDirectiveOnly(
       sessionKey &&
       ((modelSelection && modelSelectionUpdated) || touchedSessionFields.includes("thinkingLevel"))
     ) {
-      // Publish committed preferences to waiting turns without interrupting the
-      // active run. Thinking-only edits retain queued model/auth/fallback state.
       refreshQueuedFollowupSession({
         key: sessionKey,
         ...(modelSelection && modelSelectionUpdated
@@ -568,8 +563,6 @@ export async function handleDirectiveOnly(
       });
     }
   }
-  // Reasoning visibility is display-only, so a /reasoning change queues no model-facing event:
-  // telling a native-thinking model to write out its reasoning gets the turn refused.
   if (!params.persistenceState && elevatedChanged) {
     enqueueSystemEvent(formatElevatedEvent(sessionEntry.elevatedLevel), {
       sessionKey: resolveSystemEventQueueKey(sessionKey, activeAgentId),

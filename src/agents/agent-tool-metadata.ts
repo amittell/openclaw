@@ -42,11 +42,11 @@ export type AgentToolExecutionLocation =
 type ToolActionState = Readonly<{
   descriptor?: AgentToolActionDescriptor;
   executionLocation?: AgentToolExecutionLocation;
+  nodeInvocation?: { nodeId: string; command: string };
   gatewayPolicyControl?: true;
   listingScope?: string;
 }>;
 
-// Rebuilt tools retain prepared classification without adding weak-table edges.
 class ToolActionMetadata extends PluginHostObject {
   #state: ToolActionState;
 
@@ -68,7 +68,6 @@ class ToolActionMetadata extends PluginHostObject {
   }
 }
 
-/** Configuration/support variant, never live discovery or execution authority. */
 export function bindAgentToolListingScope(tool: AnyAgentTool, scope: string): void {
   ToolActionMetadata.set(tool, { listingScope: scope });
 }
@@ -77,7 +76,6 @@ export function getAgentToolListingScope(tool: AnyAgentTool): string | undefined
   return ToolActionMetadata.get(tool)?.listingScope;
 }
 
-/** Only host-owned catalog dispatchers bypass the target-tool allowlist. */
 export function bindGatewayToolPolicyControl<T extends AnyAgentTool>(tool: T): T {
   ToolActionMetadata.set(tool, { gatewayPolicyControl: true });
   return tool;
@@ -111,6 +109,17 @@ export function getAgentToolExecutionLocation(tool: AnyAgentTool): AgentToolExec
   );
 }
 
+export function bindAgentToolNodeInvocation(
+  tool: AnyAgentTool,
+  invocation: NonNullable<ToolActionState["nodeInvocation"]>,
+): void {
+  ToolActionMetadata.set(tool, { nodeInvocation: invocation });
+}
+
+export function getAgentToolNodeInvocation(tool: object): ToolActionState["nodeInvocation"] {
+  return ToolActionMetadata.get(tool)?.nodeInvocation;
+}
+
 export function bindAgentToolActionDescriptor(
   tool: AnyAgentTool,
   descriptor: AgentToolActionDescriptor,
@@ -124,7 +133,6 @@ export function getAgentToolActionDescriptor(
   return ToolActionMetadata.get(tool)?.descriptor;
 }
 
-/** Preserve only the metadata owned by a before-tool-call wrapper rebuild. */
 export function copyBeforeToolCallWrapperMetadata(
   source: AnyAgentTool,
   target: AnyAgentTool,
@@ -143,7 +151,6 @@ export function copyBeforeToolCallWrapperMetadata(
   copyOwnerOnlyToolStubMarker(source, target);
 }
 
-/** Bind the broad family at final assembly from private, process-stable owner metadata. */
 export function bindAssembledAgentToolActionDescriptor(tool: AnyAgentTool): void {
   if (getAgentToolActionDescriptor(tool)) {
     return;
@@ -153,10 +160,6 @@ export function bindAssembledAgentToolActionDescriptor(tool: AnyAgentTool): void
   bindAgentToolActionDescriptor(tool, memory ? memoryAction : openclawAction);
 }
 
-/**
- * Preserve identity-backed tool metadata that object spread cannot carry.
- * Losing it detaches policy, hooks, presentation, and control-flow ownership.
- */
 export function copyAgentToolMetadata<T extends AnyAgentTool>(
   source: AnyAgentTool,
   target: T,
@@ -165,7 +168,6 @@ export function copyAgentToolMetadata<T extends AnyAgentTool>(
   if (source === target) {
     return target;
   }
-  // Available provider adapters keep their prepared path; unavailable replacements do not.
   const retainsExecution =
     source.execute === target.execute ||
     wrapExecution !== undefined ||

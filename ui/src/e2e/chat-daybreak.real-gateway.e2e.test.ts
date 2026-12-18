@@ -37,7 +37,6 @@ let reasoningEfforts = ["medium"];
 const receipts: Array<{ model: string; access?: unknown; tier?: string; credential: string }> = [];
 let preparationGate: ServerResponse | undefined;
 const unentitledKey = "sk-synthetic-unentitled-fixture";
-const redOnlyKey = "sk-synthetic-red-only-fixture";
 const held = new Map<number, ServerResponse>();
 let holdNext = false;
 let inferenceRequests = 0;
@@ -77,13 +76,8 @@ const suite = createControlUiE2eSuite({
               preparationGate = response;
               return;
             }
-            const authorization = request.headers.authorization;
             const advertised =
-              authorization === "Bearer " + unentitledKey
-                ? []
-                : authorization === "Bearer " + redOnlyKey
-                  ? ["daybreak_red"]
-                  : programs;
+              request.headers.authorization === "Bearer " + unentitledKey ? [] : programs;
             if (url.pathname === "/v1/models") {
               response.setHeader("content-type", "application/json");
               response.end(JSON.stringify({ data: [{ id: "gpt-6.1-sol", object: "model" }] }));
@@ -139,11 +133,9 @@ const suite = createControlUiE2eSuite({
                     ? "configured"
                     : request.headers.authorization === "Bearer " + unentitledKey
                       ? "unentitled"
-                      : request.headers.authorization === "Bearer " + redOnlyKey
-                        ? "red-only"
-                        : request.headers.authorization === "Bearer sk-synthetic-platform-fixture"
-                          ? "saved-profile"
-                          : "subscription",
+                      : request.headers.authorization === "Bearer sk-synthetic-platform-fixture"
+                        ? "saved-profile"
+                        : "subscription",
               });
               if (holdNext) {
                 holdNext = false;
@@ -228,7 +220,7 @@ globalThis.__OPENCLAW_TEST_UNDICI_RUNTIME_DEPS__ = { ...undici, fetch: globalThi
         agents: {
           defaults: {
             model: "openai/gpt-6.1-sol",
-            utilityModel: "", // Keep background utility calls out of chat dispatch receipts.
+            utilityModel: "",
             models: {
               "openai/gpt-6.1-sol": {
                 agentRuntime: { id: "openclaw" },
@@ -421,7 +413,7 @@ suite.define(() => {
     };
   }, 90_000);
 
-  it("rejects foreign grants and credential replacement before final Responses dispatch", async () => {
+  it("keeps another account’s Daybreak access out of requests after credential replacement", async () => {
     programs = ["standard", "daybreak_blue"];
     const configureKey = async (apiKey: string) => {
       const config = await call<{ hash: string }>("config.get", {});
@@ -489,25 +481,14 @@ suite.define(() => {
       expect(receipts.slice(initialRequests)).toEqual([
         expect.objectContaining({ credential: "configured", access: { cyber: "daybreak_blue" } }),
       ]);
-      await configureKey(unentitledKey);
-      expect(await catalog(control)).toEqual([]);
-      expect(await catalog(donor)).toEqual(["standard", "daybreak_blue"]);
-      const beforeFallback = inferenceRequests;
-      const fallbackIndex = receipts.length;
-      const fallback = await send(control, "Continue on Standard with the selected credential.");
-      expect((await wait(fallback.runId)).status).toBe("ok");
-      expect(inferenceRequests).toBe(beforeFallback + 1);
-      expect(receipts.slice(fallbackIndex)).toEqual([
-        expect.objectContaining({ credential: "unentitled", access: { cyber: "standard" } }),
-      ]);
       const trace = [];
-      const rejection = "Daybreak setting";
       for (const phase of ["before-admission", "during-preparation"] as const) {
         await configureKey("sk-synthetic-configured-fixture");
         const key = "agent:main:dispatch-" + phase;
         await create(key);
         expect(await catalog(key)).toEqual(["standard", "daybreak_blue"]);
         const before = inferenceRequests;
+        const receiptStart = receipts.length;
         let runId: string;
         if (phase === "during-preparation") {
           preparationGate = undefined;
@@ -515,40 +496,47 @@ suite.define(() => {
           await expect.poll(() => Boolean(preparationGate)).toBe(true);
           expect(inferenceRequests).toBe(before);
         }
-        await configureKey(redOnlyKey);
+        await configureKey(unentitledKey);
         const selectedPrograms = await catalog(key);
         const foreignPrograms = await catalog(donor);
-        expect(selectedPrograms).toEqual(["daybreak_red"]);
+        expect(selectedPrograms).toEqual([]);
         expect(foreignPrograms).toEqual(["standard", "daybreak_blue"]);
         if (phase === "during-preparation") {
           preparationGate!.end("released");
           preparationGate = undefined;
         } else {
-          runId = (await send(key, "Reject Access without a permitted downgrade.")).runId;
+          runId = (await send(key, "Continue with the replacement credential.")).runId;
         }
         const terminal = await wait(runId!);
-        expect(inferenceRequests, phase).toBe(before);
-        // A safe retry after replacement must still check the new credential before dispatch.
-        expect(terminal).toMatchObject({
-          status: "error",
-          error: expect.stringContaining(rejection),
-        });
+        const outboundResponses = receipts.slice(receiptStart);
+        if (phase === "before-admission") {
+          expect(terminal.status).toBe("ok");
+          expect(inferenceRequests).toBe(before + 1);
+          expect(outboundResponses).toEqual([
+            expect.objectContaining({ credential: "unentitled", access: { cyber: "standard" } }),
+          ]);
+        } else {
+          expect(terminal).toMatchObject({
+            status: "error",
+            error: expect.stringContaining("Daybreak setting"),
+          });
+          expect(inferenceRequests).toBe(before);
+          expect(outboundResponses).toEqual([]);
+        }
         trace.push({
           phase,
           selectedPrograms,
           foreignPrograms,
           terminal: terminal.status,
-          rejection,
           preparationBarrierObserved: phase === "during-preparation",
-          outboundResponsesRequests: inferenceRequests - before,
+          outboundResponses,
         });
       }
-      proof.directCredentialAuthority = { complete: true, positiveRequests: 2, cases: trace };
+      proof.directCredentialAuthority = { complete: true, positiveRequests: 1, cases: trace };
     });
   }, 90_000);
 
   it("persists visible selections and refreshes queued requests on desktop", async () => {
-    // The subscription scenario owns its original route, independently of the configured-key case.
     const config = await call<{ hash: string }>("config.get", {});
     await call("config.patch", {
       baseHash: config.hash,
@@ -755,7 +743,6 @@ suite.define(() => {
             } else if (value) {
               await toggle.check();
             } else {
-              // Automatic is an owner-level reset; the picker now offers an explicit on/off choice.
               await evaluateControlUiContext(
                 page,
                 (context, sessionKey) =>
@@ -834,15 +821,19 @@ suite.define(() => {
           sha256: createHash("sha256").update(bytes).digest("hex"),
         };
         const slider = picker.locator("[data-chat-thinking-slider]");
-        await expect.poll(() => slider.inputValue()).toBe("0");
-        expect(await slider.getAttribute("data-chat-thinking-values")).toBe("medium,ultra");
-        await expect.poll(() => slider.getAttribute("aria-valuetext")).toMatch(/^Default \(.+\)$/);
-        proof[name + "-narrowed-effort"] = await slider.evaluate((input: HTMLInputElement) => ({
-          values: input.dataset.chatThinkingValues,
-          value: input.value,
-          fill: input.parentElement!.style.getPropertyValue("--reasoning-fill"),
-          valueText: input.getAttribute("aria-valuetext"),
-        }));
+        const ultra = picker.locator('[data-chat-thinking-option="ultra"]');
+        const effortChoices = () =>
+          picker
+            .locator("[data-chat-thinking-option]")
+            .evaluateAll((buttons) =>
+              buttons.map(
+                (button) =>
+                  `${button.getAttribute("data-chat-thinking-option")}:${button.getAttribute("aria-pressed")}`,
+              ),
+            );
+        await expect.poll(effortChoices).toEqual(["medium:true", "ultra:false"]);
+        expect(await slider.count()).toBe(0);
+        proof[name + "-narrowed-effort"] = await effortChoices();
         await snapshot("both");
         await toggle.focus();
         await toggle.press("Space");
@@ -874,7 +865,6 @@ suite.define(() => {
           held.delete(first);
           reply(response, first);
           await expect.poll(() => receipts.length).toBe(first + 2);
-          // An automatic preference inherits the same Standard baseline as an explicit off.
           expect(receipts[first + 1]?.access).toEqual({ cyber: "standard" });
           expect((await row()).cyberAccessProgram).toBe(target || undefined);
           await expect.poll(async () => Boolean((await row()).hasActiveRun)).toBe(false);
@@ -887,7 +877,7 @@ suite.define(() => {
         await open();
         await expect
           .poll(() => slider.getAttribute("data-chat-thinking-values"))
-          .toBe("low,medium,high,ultra");
+          .toBe("low,medium,high");
         await slider.press("Home");
         await expect.poll(async () => (await row()).thinkingLevel).toBe("low");
         await slider.press("ArrowRight");
@@ -897,12 +887,12 @@ suite.define(() => {
         await snapshot("multilevel-medium");
         const bounds = await slider.boundingBox();
         expect(bounds).not.toBeNull();
-        await slider.click({ position: { x: (bounds!.width * 2) / 3, y: bounds!.height / 2 } });
+        await slider.click({ position: { x: bounds!.width - 2, y: bounds!.height / 2 } });
         await expect.poll(async () => (await row()).thinkingLevel).toBe("high");
-        await slider.press("End");
+        await expect.poll(() => slider.inputValue()).toBe("2");
+        await ultra.click();
         await expect.poll(async () => (await row()).thinkingLevel).toBe("ultra");
-        await expect.poll(() => slider.inputValue()).toBe("3");
-        await expect.poll(() => slider.getAttribute("aria-valuetext")).toBe("Ultra");
+        await expect.poll(() => ultra.getAttribute("aria-pressed")).toBe("true");
         await call("sessions.patch", { key, thinkingLevel: "medium" });
         reasoningEfforts = ["medium"];
         await choose("daybreak_blue");
@@ -933,6 +923,10 @@ suite.define(() => {
         const before = receipts.length;
         const notice = page.getByText(/Access level.*blue.*not available on this model.*standard/);
         const previousNotices = await notice.count();
+        const transcriptReply = (index: number) =>
+          page
+            .getByRole("paragraph")
+            .and(page.getByText(`Fixture reply ${index}`, { exact: true }));
         const composer = page.locator(".agent-chat__composer-combobox textarea");
         await composer.fill("Continue on Standard.");
         await captureAccessNotice("before", composer);
@@ -941,7 +935,7 @@ suite.define(() => {
         expect(receipts[before]?.access).toEqual({ cyber: "standard" });
         expect((await row()).cyberAccessProgram).toBe("standard");
         await expect.poll(async () => Boolean((await row()).hasActiveRun)).toBe(false);
-        await page.getByText(`Fixture reply ${before}`, { exact: true }).waitFor();
+        await transcriptReply(before).waitFor();
         await expect.poll(() => notice.count()).toBe(previousNotices + 1);
         await captureAccessNotice("after", notice.last());
         await page.reload();
@@ -950,7 +944,7 @@ suite.define(() => {
         await composer.fill("Continue with the repaired Access setting.");
         await page.getByRole("button", { name: "Send message", exact: true }).click();
         await expect.poll(() => receipts.length).toBe(before + 2);
-        await page.getByText(`Fixture reply ${before + 1}`, { exact: true }).waitFor();
+        await transcriptReply(before + 1).waitFor();
         await expect.poll(async () => Boolean((await row()).hasActiveRun)).toBe(false);
         expect(await notice.count()).toBe(previousNotices + 1);
         proof.accessFallbackNotice = { persisted: true, duplicate: false, completedReplies: 2 };

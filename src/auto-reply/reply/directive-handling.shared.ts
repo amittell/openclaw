@@ -110,7 +110,6 @@ const SESSION_QUEUE_DIRECTIVE_FIELDS = [
   ["dropPolicy", "queueDrop"],
 ] as const satisfies ReadonlyArray<readonly [keyof InlineDirectives, keyof SessionEntry]>;
 
-/** Names explicit directive writes that snapshot equality cannot infer. */
 export function resolveDirectiveTouchedSessionFields(params: {
   directives: InlineDirectives;
   allowPrivilegedPersistence: boolean;
@@ -120,7 +119,6 @@ export function resolveDirectiveTouchedSessionFields(params: {
   const fields = new Set<keyof SessionEntry>(
     directives.hasModelDirective ? SESSION_MODEL_OVERRIDE_TRANSACTION_FIELDS : [],
   );
-  // Mixed-message hints are turn-local; only model selection has a persistent contract.
   if (!params.directiveOnly) {
     return [...fields];
   }
@@ -152,7 +150,6 @@ export function resolveDirectiveTouchedSessionFields(params: {
 
 export type IgnoredSessionDirectiveFlag = Extract<keyof InlineDirectives, `has${string}Directive`>;
 
-/** Keeps the first informational/denied acknowledgement while validating the remaining hints. */
 export async function acknowledgeIgnoredSessionDirective(params: {
   reply: ReplyPayload;
   directives: InlineDirectives;
@@ -181,7 +178,6 @@ export async function acknowledgeIgnoredSessionDirective(params: {
           ...(ignoredDirective === "hasFastDirective" ? { clearFastMode: false } : {}),
           ...(ignoredDirective === "hasModelDirective" ? { rawModelProfile: undefined } : {}),
         };
-  // Turn-local hints still need validation even when they cannot write session fields.
   const siblingReply = await params.applyRemainingDirectives(remainingDirectives);
   if (params.persistenceState.outcome.kind === "rejected") {
     return siblingReply ?? params.reply;
@@ -189,7 +185,6 @@ export async function acknowledgeIgnoredSessionDirective(params: {
   return params.reply;
 }
 
-/** Applies canonical session settings while each caller retains its authorization boundaries. */
 export function applySessionDirectiveFields(params: {
   directives: InlineDirectives;
   sessionEntry: SessionEntry;
@@ -241,7 +236,6 @@ export function applySessionDirectiveFields(params: {
     updateField("traceLevel", directives.traceLevel);
   }
   if (directives.hasReasoningDirective && directives.reasoningLevel) {
-    // Explicit off remains stored so provider defaults cannot re-enable reasoning.
     updateField("reasoningLevel", directives.reasoningLevel);
   }
   if (
@@ -249,7 +243,6 @@ export function applySessionDirectiveFields(params: {
     directives.elevatedLevel &&
     params.allowElevatedPersistence
   ) {
-    // Elevated defaults can be on, so an explicit off must also remain stored.
     updateField("elevatedLevel", directives.elevatedLevel);
   }
   if (
@@ -280,7 +273,6 @@ export function applySessionDirectiveFields(params: {
   return updated;
 }
 
-/** Commits a directive snapshot only when its touched fields still win the session transaction. */
 export async function persistSessionDirectiveSnapshot(params: {
   storePath: string;
   sessionKey: string;

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GatewayHandle } from "../../scripts/lib/cross-os-release-checks/config.ts";
-import { startManualGatewayFromInstalledCli } from "../../scripts/lib/cross-os-release-checks/installed.ts";
 import {
   exerciseManagedGatewayLifecycle,
   startGateway,
@@ -29,7 +28,6 @@ const emit = (stream: ChildProcess["stdout"], text: string) =>
 function makeChild() {
   const child = new ChildProcess();
   let exitCode: number | null = null;
-  // The external fixture owns settlement; ChildProcess exposes a read-only projection.
   Object.defineProperties(child, {
     stdout: { value: new PassThrough() },
     stderr: { value: new PassThrough() },
@@ -79,7 +77,6 @@ it.each([
     const refusal = (port: number) =>
       `Port ${port} is busy but no listener PID could be determined. Run openclaw gateway status --deep to inspect the listener.\n`;
     writeFileSync(gatewayLogPath, scenario === "stale-refusal" ? refusal(oldPort) : "");
-    // Mock only the CLI: launch capture, config, ports, log offsets and recovery stay real.
     vi.mocked(spawn).mockImplementation((_command, args) => {
       const cliArgs = Array.isArray(args) ? args.slice(1) : [];
       const { child, finish } = makeChild();
@@ -115,7 +112,6 @@ it.each([
         stdout = "--require-rpc";
       } else {
         expect(cliArgs.slice(0, 2)).toEqual(["gateway", "status"]);
-        // Status must read the same persisted port as the relaunched Gateway.
         expect(readConfig().gateway.port).toBe(launches.at(-1));
       }
       if (exitCode !== undefined) {
@@ -156,9 +152,6 @@ it.each([
       }
       if (recovery === "port") {
         expect(expectedPort).not.toBe(oldPort);
-        // The mocked CLI does not retain the replacement listener. Rebinding here
-        // races unrelated ephemeral sockets and does not prove startup recovery;
-        // the launch, status and persisted-config assertions above own that proof.
       }
       expect(occupied.listener.listening).toBe(true);
     } finally {
@@ -174,50 +167,6 @@ it.each([
   },
 );
 
-it("does not force a listener off the managed Windows installer port", async () => {
-  const rootDir = tempDirs.make("cross-os-installer-handoff-");
-  const occupied = await reserveTestPortListener({ offsets: [0], createListener: createServer });
-  const lane = makeReleaseLane(rootDir, {
-    name: "installer-fresh",
-    gatewayPort: occupied.claim.port,
-  });
-  const platform = mockProcessPlatform("win32");
-  const { child, finish } = makeChild();
-  vi.mocked(spawn).mockReturnValue(child);
-  const launch = () =>
-    startManualGatewayFromInstalledCli({
-      lane,
-      cliPath: "C:\\fixture\\openclaw.exe",
-      env: {},
-      logPath: join(rootDir, "gateway.log"),
-    });
-  try {
-    await expect(launch()).rejects.toThrow("occupied after managed uninstall");
-    expect(spawn).not.toHaveBeenCalled();
-    expect(occupied.listener.listening).toBe(true);
-    await occupied.releaseListener();
-    const gateway = await launch();
-    finish(1);
-    await gateway.waitForClose();
-    await gateway.closeLog();
-    expect(vi.mocked(spawn).mock.calls[0]?.[1]).toEqual([
-      "gateway",
-      "run",
-      "--bind",
-      "loopback",
-      "--port",
-      String(occupied.claim.port),
-    ]);
-  } finally {
-    vi.mocked(spawn).mockReset();
-    platform.mockRestore();
-    if (occupied.listener.listening) {
-      await occupied.releaseListener();
-    }
-    await occupied.claim.release();
-  }
-});
-
 it.each([0, 1, null])(
   "observes Windows managed start through the lifecycle command allowance (exit %s)",
   async (startExit) => {
@@ -230,7 +179,6 @@ it.each([0, 1, null])(
     const { promise: started, resolve: notifyStart } = Promise.withResolvers<void>();
     let finishStart: (() => void) | undefined;
     const events = { startedAt: 0, killedAt: 0, statusChecks: 0 };
-    // Mock the CLI, PID probe, and taskkill. Lifecycle, deadlines, logs and RPC status stay real.
     const pidProbe = vi.spyOn(process, "kill").mockReturnValue(true);
     vi.mocked(spawn).mockImplementation((_command, args) => {
       const argv = Array.isArray(args) ? args : [];

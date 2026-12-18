@@ -1,4 +1,3 @@
-// Tests payload visibility, threading, and source-send deduplication.
 import { describe, expect, it, vi } from "vitest";
 import {
   getReplyPayloadMetadata,
@@ -45,10 +44,9 @@ describe("resolveFollowupDeliveryPayloads", () => {
       });
       turn.queued.run.messageProvider = "telegram";
       turn.queued.prepareQueuedOriginReply = (payload) => payload;
-      const replies = resolveFollowupDeliveryPayloads({
-        ...resolveFollowupPayloadContext(turn),
-        payloads: [{ text: answer }, { text: "second" }],
-      });
+      const prepare = (...payloads: ReplyPayload[]) =>
+        resolveFollowupDeliveryPayloads({ ...resolveFollowupPayloadContext(turn), payloads });
+      const replies = prepare({ text: answer }, { text: "second" });
       expect(replies.map((reply) => reply.replyToId)).toEqual(
         mode === "off"
           ? [undefined, undefined]
@@ -60,19 +58,11 @@ describe("resolveFollowupDeliveryPayloads", () => {
         { text: answer, replyToCurrent: false },
         { text: "[[reply_to:75]] " + answer },
       ]) {
-        const [reply] = resolveFollowupDeliveryPayloads({
-          ...resolveFollowupPayloadContext(turn),
-          payloads: [payload],
-        });
+        const [reply] = prepare(payload);
         expect(reply?.replyToId).toBe(payload.replyToCurrent === false ? undefined : "75");
       }
       turn.queued.originatingReplyThreading = { implicitCurrentMessage: "deny" };
-      expect(
-        resolveFollowupDeliveryPayloads({
-          ...resolveFollowupPayloadContext(turn),
-          payloads: [{ text: answer }],
-        })[0]?.replyToId,
-      ).toBeUndefined();
+      expect(prepare({ text: answer })[0]?.replyToId).toBeUndefined();
     },
   );
 

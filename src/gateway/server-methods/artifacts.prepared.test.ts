@@ -150,7 +150,7 @@ it("admits session-only artifact readers with current session visibility and pre
           false,
         );
         samples[method]!.push(performance.now() - start);
-        expect(result[0], `${method}: ${JSON.stringify(result[2])}`).toBe(true);
+        expect(result[0]).toBe(true);
         if (method !== "artifacts.list") {
           expect(result[1]).toMatchObject({ artifact: { id: artifactId, sizeBytes: 912 } });
         }
@@ -173,7 +173,6 @@ it("admits session-only artifact readers with current session visibility and pre
         );
       }
     }
-    // One committed point read per request, never a wait on the projected roster.
     expect(prepare).toHaveBeenCalledTimes(3 * rounds);
     const readArtifacts = artifactReads.readSessionArtifacts;
     vi.spyOn(artifactReads, "readSessionArtifacts").mockImplementationOnce(async (...args) => {

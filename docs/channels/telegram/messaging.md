@@ -76,7 +76,7 @@ Ordinary text batches are bounded to 12 messages and 50,000 characters. Their co
 
     - `channels.telegram.streaming` is `off | partial | block | progress` (default: `progress`); set `mode: "partial"` to stream answer text into the preview instead of a status draft
     - short initial answer previews are debounced, then materialized after a bounded delay if the run is still active
-    - `progress` keeps one editable status draft, shows the stable status label when answer activity arrives before tool progress, clears it at completion, and sends the final answer as a normal message. By default the draft is quiet: status headline, commentary, plan milestones, and approval requests. Intermediate tool failures and nonzero command exits are hidden; terminal task errors still use normal error delivery. `streaming.progress.toolProgress: true` adds the rolling tool log, including tool failures.
+    - `progress` keeps one editable status draft, shows the stable status label when answer activity arrives before tool progress, clears it at completion, and sends the final answer as a normal message. New status drafts, including those for queued follow-ups, are sent silently; final replies keep their usual notification behavior. By default the draft shows only: status headline, commentary, plan milestones, and approval requests. Intermediate tool failures and nonzero command exits are hidden; terminal task errors still use normal error delivery. `streaming.progress.toolProgress: true` adds the rolling tool log, including tool failures.
     - `streaming.preview.toolProgress` controls whether tool/progress updates reuse the same edited preview message in `partial` and `block` modes (default: `true` when preview streaming is active)
     - `streaming.preview.commandText` controls command/exec detail inside those lines: `status` (default, tool label only) or `raw` (explicit command text)
     - completed assistant preambles update the status headline by default; a new preamble keeps the previous readable status until it finishes
@@ -268,6 +268,34 @@ Ordinary text batches are bounded to 12 messages and 50,000 characters. Their co
     <Warning>
     Older OpenClaw releases apply different cache and plugin-quota rules. Do not run them against expanded retained history. Downgrading requires a compatible pre-update backup; this feature does not add a database-version fence.
     </Warning>
+
+  </Accordion>
+
+  <Accordion title="DM topic auto-naming">
+    For private chats with bot topics enabled, OpenClaw can generate a topic name from the first eligible non-command message. `channels.telegram.autoTopicLabel` is enabled by default; it does not rename group forum topics.
+
+    - `false` disables automatic naming.
+    - `true` uses the built-in naming prompt.
+    - `{ enabled: false }` also disables naming; `{ prompt: "..." }` enables it with a custom prompt.
+
+    Account settings use `channels.telegram.accounts.<accountId>.autoTopicLabel`. A per-chat `direct.<chatId>.autoTopicLabel` setting overrides the account setting. For example, disable naming by default and enable it for one DM:
+
+```json5
+{
+  channels: {
+    telegram: {
+      autoTopicLabel: false,
+      direct: {
+        "123456789": {
+          autoTopicLabel: { prompt: "Name this topic in 2-4 words, without emoji." },
+        },
+      },
+    },
+  },
+}
+```
+
+    Naming runs in the background without delaying reply delivery. An empty result or a naming failure leaves the topic name unchanged.
 
   </Accordion>
 

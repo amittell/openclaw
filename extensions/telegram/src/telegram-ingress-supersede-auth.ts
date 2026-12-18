@@ -64,7 +64,6 @@ export function readTelegramSpooledUpdateChat(update: unknown) {
   return { chatId: facts.chatId, chatType, buttonTap: facts.buttonTap, message: facts.message };
 }
 
-/** Ambient room_event-shaped updates (no user text body) stay supersedable. */
 export function isTelegramAmbientSpooledUpdate(update: unknown): boolean {
   if (!update || typeof update !== "object") {
     return false;
@@ -84,15 +83,9 @@ export function isTelegramAmbientSpooledUpdate(update: unknown): boolean {
 export type TelegramSupersedeAuthContext = {
   cfg: OpenClawConfig;
   accountId: string;
-  /** Bot username for @bot command targeting (from getMe / botInfo). */
   botUsername?: string;
 };
 
-/**
- * Whether the raw update's sender is command-authorized.
- * Reuses resolveTelegramGroupAllowFromContext — same group/topic allowFrom
- * overrides and access-group expansion as normal message ingress.
- */
 export async function isTelegramSpooledUpdateSenderAuthorized(
   update: unknown,
   auth: TelegramSupersedeAuthContext,

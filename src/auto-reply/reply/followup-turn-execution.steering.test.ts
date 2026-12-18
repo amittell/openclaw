@@ -185,7 +185,6 @@ describe("queued turn steering", () => {
             },
             session: {
               ...target,
-              resolvedSessionModel: { provider: "anthropic", model: "claude" },
               cfg: {},
               entry: turn.session.current(),
               clientRunId,
@@ -429,7 +428,6 @@ describe("queued ingress acceptance", () => {
             await expect(firstFailed).resolves.toBe(true);
             await vi.advanceTimersByTimeAsync(250);
             expect(selectedGroups).toContainEqual(["Second request"]);
-            // The waiting input keeps its heartbeat until its own preparation fails.
             await vi.advanceTimersByTimeAsync(90);
             expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
           } else {

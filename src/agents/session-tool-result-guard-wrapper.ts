@@ -51,9 +51,7 @@ type GuardedSessionManager = SessionManager &
     >
   > & {
     setNextUserMessagePersistence?: TranscriptRunContext["setNextUserMessagePersistence"];
-    /** Refresh the exact owning run when a caller reuses this guarded manager. */
     setTranscriptRunContext?: (options: Parameters<typeof guardSessionManager>[1]) => void;
-    /** Retire only this binding after its accepted transcript writes drain. */
     clearTranscriptRunCallbacks?: () => void;
     /** Replace the tools whose local media this run may authorize for replay. */
     setTrustedLocalMediaToolNames?: (names: ReadonlySet<string>) => void;
@@ -63,19 +61,14 @@ function publishPersistedUserEnvelope(
   runtime: PersistedUserTurnMessage | undefined,
   persisted: PersistedUserTurnMessage,
 ): void {
-  // Admission can freeze an unchanged input when it is already storage-canonical.
   if (!runtime || runtime === persisted || Object.isFrozen(runtime)) {
     return;
   }
-  // Publish once, before model transforms. Replay must use the same envelope;
-  // runtime content and symbol-carried media/steering facts remain prepared.
   const content = runtime.content;
   const imageFactIndexes = readPersistedImageBlockFactIndexes(runtime);
   for (const key of Object.keys(runtime)) {
     Reflect.deleteProperty(runtime, key);
   }
-  // String keys only: copying the persisted copy's enumerable symbols would
-  // overwrite read-only runtime carriers (steering context) and crash the writer.
   Object.assign(runtime, Object.fromEntries(Object.entries(persisted)), { content });
   if (imageFactIndexes) {
     runtime["__openclaw"] = {
@@ -103,7 +96,6 @@ type GuardOptions = {
   suppressNextUserMessagePersistence?: boolean;
   suppressTranscriptOnlyAssistantPersistence?: boolean;
   assistantErrorTranscript?: AssistantErrorTranscript;
-  /** Finalization keeps transcript normalization but must not run plugin write hooks. */
   skipBeforeMessageWriteHooks?: boolean;
   onUserMessagePersisted?: (
     message: Extract<AgentMessage, { role: "user" }>,
@@ -179,15 +171,12 @@ function createTranscriptRunContext(
     Extract<AgentMessage, { role: "user" }>
   >();
   const beforeMessageWrite = (event: { message: AgentMessage }) => {
-    // Persisting a routing signal would force recovery to rewrite the whole archive to remove it.
     if (isRequestBoundaryCompactedMessage(event.message)) {
       return { block: true };
     }
     const runtimeUserMessage = runtimeUserMessageByPersistedMessage.get(event.message);
     let message = event.message;
     let changed = false;
-    // Accepted source bytes already passed the plugin hook before ACK. Only
-    // transcript normalization and visibility still run when the native turn consumes them.
     const skipUserWriteHook =
       skipBeforeMessageWriteHooks ||
       (message.role === "user" &&
@@ -205,8 +194,6 @@ function createTranscriptRunContext(
         (preparedMessage["__openclaw"].humanMentions !== undefined ||
           preparedMessage["__openclaw"].workContext !== undefined)
       ) {
-        // Hooks may rewrite text in place; retained selections and context must
-        // compare against the submitted bytes, not the already-mutated array.
         preparedMessage.content = structuredClone(preparedMessage.content);
         preparedMessage["__openclaw"].humanMentions = structuredClone(
           preparedMessage["__openclaw"].humanMentions,
@@ -273,8 +260,6 @@ function createTranscriptRunContext(
     queuedUserTurnTranscriptRecorder = undefined;
     const withProvenance = applyInputProvenanceToUserMessage(message, inputProvenance);
     const runtimeContext = takeRuntimeUserTurnTranscriptContext(message);
-    // Replay may reuse the current user without appending it. Its prepared
-    // metadata must not leak onto a later queued user, including staged steering.
     if (
       message.role === "user" &&
       preparedUserReplayKey !== undefined &&
@@ -303,8 +288,6 @@ function createTranscriptRunContext(
       }
     }
     if (message.role === "user" && merged.role === "user") {
-      // Persistence callbacks may be re-entrant. Correlate through the exact
-      // transformed object instead of a mutable latest-message slot.
       runtimeUserMessageByPersistedMessage.set(merged, message);
     }
     return merged;
@@ -354,7 +337,6 @@ function createTranscriptRunContext(
       context.nextUserMessagePersistence = mode;
     },
     release: () => {
-      // Synthetic-result cleanup still needs this run's visibility and attribution.
       context.onMessagePersisted = undefined;
       context.onUserMessageBlocked = undefined;
       context.assistantErrorTranscript = undefined;
@@ -371,10 +353,6 @@ function createTranscriptRunContext(
   return context;
 }
 
-/**
- * Apply the tool-result guard to a SessionManager exactly once and expose
- * a flush method on the instance for easy teardown handling.
- */
 export function guardSessionManager(
   sessionManager: SessionManager,
   options?: GuardOptions,

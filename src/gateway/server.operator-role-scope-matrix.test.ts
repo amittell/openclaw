@@ -40,9 +40,6 @@ import { startClaimedGateway } from "./test-helpers.listener.js";
 import { buildMockOpenAiResponsesProvider } from "./test-openai-responses-model.js";
 import { listCurrentWebPushTargets } from "./web-push-authority.js";
 
-// Nonmember expectations are pinned to 3a93a8d232859796d5ad4146258d392512091561,
-// not computed by a policy helper in the implementation under test. Member rows
-// assert the corrected profile-scoped contract, including alternate ingress.
 const ALL: OperatorScope[] = [
   "operator.admin",
   "operator.read",
@@ -89,8 +86,6 @@ async function fixture(row: Row, column: Column, signal: AbortSignal, password =
   const requests: string[] = [];
   const accessRequests: string[] = [];
   let access: { mockRestore: () => void } | undefined;
-  // external-io-fixture: captured local Responses provider; auth, profiles,
-  // membership signatures/store, session router, and turn execution remain real.
   const provider = createServer((req, res) => {
     void readRequestText(req).then((body) => {
       requests.push(body);
@@ -102,8 +97,6 @@ async function fixture(row: Row, column: Column, signal: AbortSignal, password =
     });
   });
   const peers = new Map<string, ReturnType<typeof formatIrohEndpointKey>>();
-  // Transport-only seam: emulate the tunnel listener's authenticated peer stamp.
-  // No principal resolver or membership result is replaced.
   // oxlint-disable-next-line typescript/unbound-method -- preserve the HTTP server receiver.
   const emit = http.Server.prototype.emit;
   const transport = vi.spyOn(http.Server.prototype, "emit").mockImplementation(function (
@@ -241,14 +234,10 @@ async function fixture(row: Row, column: Column, signal: AbortSignal, password =
       startGatewayServerCore(port, { bind: "loopback", controlUiEnabled: false }),
     );
     if (cloudflare) {
-      // Access verification uses the bundled GitHub public bounded-response facade.
-      // Enable that real leaf after startup, without loading unrelated plugins.
       delete process.env.OPENCLAW_DISABLE_BUNDLED_PLUGINS;
       process.env.OPENCLAW_BUNDLED_PLUGINS_DIR = path.resolve("extensions");
     }
     const fetch = globalThis.fetch;
-    // external-io-fixture: Access's identity service is external; keep its actual
-    // JWT parsing, provider validation, canonical profile resolution and auth route.
     access =
       row === "cloudflare"
         ? vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -414,11 +403,9 @@ function expected(row: Row, column: Column) {
       : member && column === "assignment"
         ? ["operator.read"]
         : row === "member"
-          ? // A tunnel member connects with its role's scopes, whatever it asked for.
-            RW
+          ? RW
           : restricted
-            ? // Pinned base operator-scope-compat.ts: operator.write grants requested talk.
-              [...RW, "operator.talk"]
+            ? [...RW, "operator.talk"]
             : ALL;
   const send = !(member && column === "assignment");
   return {

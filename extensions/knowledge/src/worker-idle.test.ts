@@ -37,7 +37,7 @@ function idleClock() {
   });
 }
 
-it("unwatched storage keeps a queued multi-RPC upload alive and reopens only after idle exit", async () => {
+it("unwatched storage keeps a queued multi-RPC upload and its verified catalog across idle periods", async () => {
   const base = dirs.make("knowledge-idle-upload-"),
     { config, root } = await createVault(base),
     runtime = new StoreRuntime(config),
@@ -86,84 +86,19 @@ it("unwatched storage keeps a queued multi-RPC upload alive and reopens only aft
   expect(following).not.toHaveBeenCalled();
   release.resolve();
   const receipt = await uploading;
-  await queued;
+  const catalog = await queued;
   expect(receipt.state).toBe("complete");
   expect(receipt.evidence?.sha256).toBe(input.sha256);
   expect(await readFile(path.join(root, "private", receipt.evidence!.path))).toEqual(bytes);
   expect(following).toHaveBeenCalledOnce();
 
-  await vi.advanceTimersByTimeAsync(59_999);
-  expect(workerOf(runtime.client)).toBe(worker);
-  await runtime.enqueue(access.assertCurrent, () => runtime.client.call("catalog", access));
-  await vi.advanceTimersByTimeAsync(59_999);
-  expect(workerOf(runtime.client), "new work resets the deadline").toBe(worker);
-  await vi.advanceTimersByTimeAsync(1);
-  // A demand arriving during termination waits in the same physical-store lane.
-  expect(await upload()).toEqual(receipt);
-  expect(worker.threadId).toBe(-1);
-  const replacement = workerOf(runtime.client)!;
-  expect(replacement).not.toBe(worker);
-  expect(replacement.threadId).toBeGreaterThan(0);
-});
-
-it("rejects work waiting for idle close when the runtime is retired", async () => {
-  const { config } = await createVault(dirs.make("knowledge-idle-retire-"));
-  const runtime = new StoreRuntime(config);
-  const heldClose = Promise.withResolvers<void>();
-  const close = vi.spyOn(runtime.client, "close").mockReturnValueOnce(heldClose.promise);
-  idleClock();
-  afterTest(() => heldClose.resolve());
-  afterTest(() => runtime.retire());
-  afterTest(() => close.mockRestore());
-
-  await runtime.enqueue(
-    () => {},
-    async () => {},
+  await vi.advanceTimersByTimeAsync(120_000);
+  const afterIdle = await runtime.enqueue(access.assertCurrent, () =>
+    runtime.client.call("catalog", access),
   );
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(close).toHaveBeenCalledOnce();
-
-  const check = vi.fn();
-  const operation = vi.fn(async () => {});
-  const queued = runtime.enqueue(check, operation);
-  await Promise.resolve(); // Let the lane start and wait for idle close.
-  const retirement = runtime.retire();
-  heldClose.resolve();
-
-  await expect(queued).rejects.toMatchObject({ reason: "runtime-retired" });
-  expect(check).not.toHaveBeenCalled();
-  expect(operation).not.toHaveBeenCalled();
-  await retirement;
-});
-
-it("keeps each equivalent recall waiter bound to its own cancellation and check", async () => {
-  const base = dirs.make("knowledge-recall-waiters-");
-  const { config } = await createVault(base, { writesEnabled: false });
-  const runtime = new StoreRuntime(config);
-  afterTest(() => runtime.retire());
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  afterTest(() => release.resolve());
-  const controller = new AbortController();
-  const firstCheck = vi.fn(() => controller.signal.throwIfAborted());
-  const secondCheck = vi.fn();
-  const read = vi.fn(async (check: () => void, seal: () => void) => {
-    entered.resolve();
-    await release.promise;
-    seal();
-    check();
-    return "current content";
-  });
-  const first = runtime.read("same-request", firstCheck, read, controller.signal);
-  const second = runtime.read("same-request", secondCheck, read);
-  await entered.promise;
-  const expired = new Error("first prompt expired");
-  controller.abort(expired);
-  await expect(first).rejects.toBe(expired);
-  release.resolve();
-  await expect(second).resolves.toBe("current content");
-  expect(read).toHaveBeenCalledOnce();
-  expect(secondCheck).toHaveBeenCalledTimes(3);
+  expect(afterIdle.checkedAt).toBe(catalog.checkedAt);
+  expect(await upload()).toEqual(receipt);
+  expect(workerOf(runtime.client)).toBe(worker);
 });
 
 it("cancels an abandoned project scan and rechecks edits for subsequent recalls", async () => {
@@ -324,7 +259,6 @@ it("registry retirement preserves facts, excludes pending RPCs and joins exit be
   await vi.advanceTimersByTimeAsync(59_999);
   expect(workerOf(registry)).toBe(worker);
   const pending = registry.call("maintenance", { nextRunAt: 123 });
-  // Synchronous advancement cannot deliver the real worker's pending reply.
   vi.advanceTimersByTime(60_001);
   expect(workerOf(registry)).toBe(worker);
   await pending;

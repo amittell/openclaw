@@ -198,7 +198,6 @@ function resolvePluginResourceInventory(
             config: params.config,
           }));
       for (const resource of plugin.backupResources ?? []) {
-        // Retained databases still need matched capture when their plugin is disabled.
         if (!activated && !postgresFamilies.has(resource.databaseFamily ?? plugin.id)) {
           continue;
         }

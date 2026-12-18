@@ -39,7 +39,6 @@ it.each(
   async ({ mode, transport, disposition }) => {
     const tmpDir = fixtures.tmpDir();
     const { scope, context, entry } = await seedDeliverySession(tmpDir);
-    // One logical final. Real core planning splits text or media into two sends.
     const payloads = [
       {
         text: "firstlast",
@@ -99,7 +98,6 @@ it.each(
       expect(progress.map((result) => result.messageId)).toEqual(["first-id", "second-id"]);
     } else {
       expect(receipt).toBeUndefined();
-      // Receipt refusal must not withhold valid physical progress or retry it.
       expect(progress.map((result) => result.messageId)).toEqual([
         disposition.endsWith("first") ? "second-id" : "first-id",
       ]);
@@ -108,8 +106,12 @@ it.each(
     expect(send).toHaveBeenCalledTimes(2);
     const pending = await loadPendingDeliveries(tmpDir);
     if (mode === "recovery" && disposition.startsWith("unidentified")) {
-      expect(pending).toMatchObject([
-        { id: completion.deliveryId, recoveryState: "unknown_after_send", retryCount: 1 },
+      expect(pending).toEqual([
+        expect.objectContaining({
+          id: completion.deliveryId,
+          recoveryState: "unknown_after_send",
+          retryCount: 1,
+        }),
       ]);
       await drainMatrixReconnect({ deliver: runDelivery, stateDir: tmpDir });
       expect(send).toHaveBeenCalledTimes(2);

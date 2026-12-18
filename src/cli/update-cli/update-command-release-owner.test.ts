@@ -7,7 +7,6 @@ import type * as LockProcessModule from "../../infra/gateway-lock-process.js";
 import type * as LockModule from "../../infra/gateway-lock.js";
 import type { PackageUpdateTransaction } from "../../infra/package-update-swap-contract.js";
 import { UpdatePreMutationError } from "../../infra/update-pre-mutation-error.js";
-import type * as RetainedRuntimeModule from "../../infra/update-retained-runtime.js";
 import { createUpdateRun } from "../../infra/update-run-ledger.js";
 import { getUpdateRun } from "../../infra/update-run-reader.js";
 import type * as RecoveryAdmissionModule from "../../infra/update-run-recovery-admission.js";
@@ -39,13 +38,12 @@ import type * as ConfigModule from "./update-command-config.js";
 import type * as EngineModule from "./update-command-database-engine.js";
 import type * as ImmutableModule from "./update-command-immutable.js";
 import type * as InitializationModule from "./update-command-initialization.js";
-import type * as ActivationModule from "./update-command-package-activation.js";
 import type * as RunModule from "./update-command-run.js";
 import { admitUpdateCommandRun } from "./update-command-run.js";
 import { recordUpdatePackageCompletion } from "./update-command-terminal.js";
 import { updateCommand } from "./update-command.js";
 
-const facts = vi.hoisted(() => ({
+const defaultFacts = vi.hoisted(() => ({
   root: "",
   serviceRoot: "",
   serviceStateDir: "",
@@ -58,6 +56,7 @@ const facts = vi.hoisted(() => ({
   kind: "package" as "git" | "package",
   storedChannel: "stable",
 }));
+const facts = vi.hoisted(() => ({ ...defaultFacts }));
 const release = vi.hoisted(() =>
   vi.fn<typeof ReleaseCliModule.runReleaseUpdateCli>(async () => undefined),
 );
@@ -65,7 +64,6 @@ const legacy = vi.hoisted(() =>
   vi.fn(async (_opts: unknown, _prepared: { nodeOnlyTrial?: Trial }) => {}),
 );
 
-// Routing owns these decisions; external preparation and activation do no work in this fixture.
 vi.mock("../../update/cli.js", async (original) => ({
   ...(await original<typeof ReleaseCliModule>()),
   runReleaseUpdateCli: release,
@@ -104,10 +102,6 @@ vi.mock("../../infra/gateway-lock-process.js", async (original) => ({
     facts.opaque
       ? ["openclaw-gateway"]
       : [process.execPath, path.join(facts.liveRoot, "dist/index.js"), "gateway"],
-}));
-vi.mock("../../infra/update-retained-runtime.js", async (original) => ({
-  ...(await original<typeof RetainedRuntimeModule>()),
-  withRetainedUpdateRuntime: async (_url: string, run: () => Promise<unknown>) => run(),
 }));
 vi.mock("./update-command-immutable.js", async (original) => ({
   ...(await original<typeof ImmutableModule>()),
@@ -149,10 +143,6 @@ vi.mock("./update-command-database-engine.js", async (original) => ({
     run: (readable: boolean, malformed: boolean) => Promise<unknown>,
   ) => run(true, false),
 }));
-vi.mock("./update-command-package-activation.js", async (original) => ({
-  ...(await original<typeof ActivationModule>()),
-  assertUpdatePackageActivationAdmission: () => {},
-}));
 vi.mock("./update-command-initialization.js", async (original) => ({
   ...(await original<typeof InitializationModule>()),
   updateStateNeedsInitialization: async () => false,
@@ -173,14 +163,7 @@ async function packageAt(root: string) {
 }
 beforeEach(async () => {
   home = await createTempHomeEnv("update-release-owner-");
-  facts.root = path.join(home.home, "package");
-  facts.serviceRoot = facts.serviceStateDir = facts.liveRoot = "";
-  facts.opaque = false;
-  facts.pid = 123;
-  facts.gateway = true;
-  facts.node = facts.unreadable = false;
-  facts.kind = "package";
-  facts.storedChannel = "stable";
+  Object.assign(facts, defaultFacts, { root: path.join(home.home, "package") });
   await packageAt(facts.root);
   release.mockClear();
   legacy.mockClear();
@@ -199,17 +182,13 @@ async function converted(relativeSlot = "openclaw") {
   await fs.symlink(selected, slot, "junction");
 }
 
-it.each([[{ tag: "main" }, "package", "openclaw"]] as const)(
-  "refuses a converted installation's mutating route %j (%s, %s)",
-  async (opts, kind, slot) => {
-    facts.kind = kind;
-    await converted(slot);
-    expect(await readTrial()).toBeNull();
-    await expect(updateCommand({ ...options(), ...opts })).rejects.toThrow("resident launcher");
-    expect(legacy).not.toHaveBeenCalled();
-    expect(release).not.toHaveBeenCalled();
-  },
-);
+it("refuses --tag main on a converted package installation", async () => {
+  await converted();
+  expect(await readTrial()).toBeNull();
+  await expect(updateCommand({ ...options(), tag: "main" })).rejects.toThrow("resident launcher");
+  expect(legacy).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+});
 
 it.each(["stable", "beta"] as const)(
   "switches Git to the %s package release without the in-place installer",
@@ -689,7 +668,6 @@ it.each(["shared", "other device", "unknown inode"] as const)(
     await fs.mkdir(stateDir);
     await fs.mkdir(facts.serviceStateDir);
 
-    // Keep distinct real paths; only their directory metadata models a shared mount.
     const stat = fs.stat;
     vi.spyOn(fs, "stat").mockImplementation(async (pathname, statOptions) => {
       const result = await stat(pathname, statOptions);

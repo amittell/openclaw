@@ -27,14 +27,15 @@ Success returns the comment URL; check the thread before retrying an unconfirmed
 
 ## Add a pull request assignee
 
-With full operator write access, inspect the open pull request first, then call
+Inspect the open pull request first, then call
 `github_publish` with `action: "add_assignee"`, the same `pullRequestUrl`,
 its observed `expectedHeadCommit`, and one GitHub login in `assignee`. The
 Gateway uses its configured GitHub identity. Existing assignees are preserved,
 and an already assigned login does not trigger another write. A successful
 result confirms the login on the pull request. If GitHub does not confirm the
 assignment, check the PR and the managed identity’s repository permissions
-before retrying.
+before retrying. Session write access is enough for your own pull request, the
+same rule as `edit`; full operator write access can assign on any pull request.
 
 ## Session GitHub App reader
 
@@ -189,8 +190,8 @@ own write eligibility, current authority and head state before making changes.
 
 This action makes no GitHub or workspace writes, creates no publication receipt,
 and does not bind or prepare the PR in the conversation. Its result is data,
-not authority for another action. The separate `inspect` action below keeps its
-existing full-operator and session-publication requirements.
+not authority for another action. The separate `inspect` action below follows
+the same ownership rule as `edit`.
 
 Do not use `inspect_pr` as a credential preflight for the managed publisher.
 A PR authored by that publisher is not necessarily authored by an account linked
@@ -229,6 +230,12 @@ even when its branch name matches the conversation's branch. Preparation records
 whether this conversation had already published the PR before its first binding
 and preserves that fact through refresh and recovery. Existing bindings retain
 their continuation behavior.
+
+For a source update that must go to a specific PR, pass `pullRequestUrl` to
+`github_publish` from the same publishing checkout (with `workspacePath` when
+needed) or the prepared PR workspace. The URL checks the existing destination;
+it does not select an arbitrary branch or grant write access. An unmatched or
+closed PR does not trigger a replacement.
 
 To import your own existing PR into a local conversation, use `github_publish` with
 `action: "prepare_pr"` and `pullRequestUrl`. This action is offered only in
@@ -301,9 +308,18 @@ an explicit refresh with `prepare_pr` integrates that head and preserves subsequ
 guest work. Resolve returned `conflictPaths`, then repeat with
 `conflictsResolved: true` and `expectedHeadCommit` set to the returned `headCommit`.
 If a file has both staged and unstaged changes, commit its staged changes first;
-refresh refuses that case so its index-only version is not lost. The returned review base is the common ancestor of the accepted PR
+refresh refuses that case so its index-only version is not lost. The same applies
+when you complete a conflicted integration, except for files the integration
+itself changed: completing restages those from their working files. The returned review base is the common ancestor of the accepted PR
 head and its base, so an older PR head does not make newer base work appear to be
 deleted.
+
+The Gateway fetches PR and base commits with the publisher's credentials and
+merges them in the host repository with object-level Git. It does not run
+repository hooks, fsmonitor, or the workspace's Git configuration, and it reads
+the sandbox's Git only to refuse unsafe work. The merged files are then applied to
+the host workspace and the sandbox; credentials never enter the sandbox.
+Empty directories are not tracked by Git and do not count as unpublished work.
 
 Content acquisition errors identify the failed Git stage and retain a bounded,
 redacted native reason. A fetch timeout, failed object inventory, and objects
@@ -369,8 +385,9 @@ head and publisher eligibility; a changed target or authority refuses the action
 
 Full-write operators can inspect, close or merge the bound original PR through
 the same existing actions and head preconditions, without linking the guest's
-GitHub identity to their own account. Existing child-session selection and guest
-restrictions remain in force. Preparation does not grant merge or close access,
+GitHub identity to their own account. The guest can inspect and close it too,
+under the same ownership checks as `edit`. Existing child-session selection and
+guest restrictions remain in force. Preparation does not grant merge access,
 and an administrator joining does not elevate later guest turns.
 Keep the updated Gateway when continuing an imported workspace; older versions
 do not understand this association.
@@ -460,15 +477,15 @@ reconcile the original attachment before requesting another transfer.
 If upload authority changes after the request begins, the denial also warns that
 an attachment may already exist.
 
-A person with full operator write access can request landing in the same conversation, including a guest-created sandboxed session. The agent uses `github_publish` with `action: "inspect"` to read the session's completed shared publication and its current GitHub state. After review and required checks, `action: "ready"` marks its draft ready and `action: "merge"` merges it. To close the PR without merging, use `action: "close"` after inspection. All three writes require the inspected `expectedHeadCommit` and, for a publication receipt, its `requestId`; merge also requires an explicit `mergeMethod` (`merge`, `squash`, or `rebase`). GitHub still enforces repository permissions and merge requirements. These operations do not enable auto-merge or delete the branch, workspace, or conversation.
+In the same conversation, including a guest-created sandboxed session, the agent uses `github_publish` with `action: "inspect"` to read the session's completed shared publication and its current GitHub state. After review and required checks, `action: "ready"` marks its draft ready and `action: "merge"` merges it. To close the PR without merging, use `action: "close"` after inspection. Session write access is enough to inspect, mark ready and close your own PR. Merge requires full operator write access, because it lands code on the base branch through the shared publisher. All three writes require the inspected `expectedHeadCommit` and, for a publication receipt, its `requestId`; merge also requires an explicit `mergeMethod` (`merge`, `squash`, or `rebase`). GitHub still enforces repository permissions and merge requirements. These operations do not enable auto-merge or delete the branch, workspace, or conversation.
 
-To land a PR that this conversation did not publish, such as one from another session or opened outside OpenClaw, pass its `pullRequestUrl` on each `inspect`, `ready`, `merge`, or `close` call, without `requestId` or `publishingSessionKey`. The same full operator write requirement applies, and the conversation's workspace and any bound PR stay unchanged. The action runs through the shared publisher, so full operator write on the Gateway is the trust boundary: grant it only to people who may merge the repositories that account can merge.
+To act on a PR that this conversation did not publish, such as one from another session or opened outside OpenClaw, pass its `pullRequestUrl` on each `inspect`, `ready`, `merge`, or `close` call, without `requestId` or `publishingSessionKey`. With session write access, the PR must be your own: authored by a linked GitHub account, verified as your contribution, or on a branch a linked account can write. The conversation's workspace and any bound PR stay unchanged. Merge runs through the shared publisher, so full operator write on the Gateway is the trust boundary: grant it only to people who may merge the repositories that account can merge.
 
 Squash landing uses the current PR title read by the merge action as the commit subject, including for a one-commit PR whose original subject differs. Contributor trailers remain in the commit body. Merge and rebase methods retain GitHub's existing commit-message behavior.
 
 For delegated work, the agent must explicitly select the child's `publishingSessionKey`. An authorized person's managed parent conversation receives these PR actions even when its own workspace is ineligible for publication; publishing from that parent remains unavailable. The Gateway verifies that the publishing session belongs to this conversation and binds the operation to its recorded PR. A changed publication or GitHub head requires another inspection and review. If an action's response is interrupted, inspect the same publication before retrying; already-ready, already-merged, or already-closed requests return their observed state without another write. Closing preserves the branch, workspace, and conversation history; it does not reopen a closed PR. Failed checks or unavailable credentials leave the saved work intact.
 
-The tool schema and instructions stay stable across turns, including privileged inspection, merging, closing and child selection. For agent tool calls, those actions require the initiating person's current full operator write authority at execution; internal System scopes alone do not grant it. Guest turns retain their own publication, current-PR metadata editing and readiness, including after admin participation in the conversation. Each action rechecks the initiating person's current authority at the Gateway. Admin participation does not elevate the session or later guest requests, and publication never grants merge authority. The Gateway keeps the publisher credentials and executes only the requested operation; the agent remains responsible for review, testing, and sequencing the landing request.
+The tool schema and instructions stay stable across turns, including merging and child selection. For agent tool calls, merge requires the initiating person's current full operator write authority at execution; internal System scopes alone do not grant it. Guest turns retain their own publication, current-PR metadata editing, readiness, inspection, assignment and closing, including after admin participation in the conversation. Each action rechecks the initiating person's current authority at the Gateway. Admin participation does not elevate the session or later guest requests, and publication never grants merge authority. The Gateway keeps the publisher credentials and executes only the requested operation; the agent remains responsible for review, testing, and sequencing the landing request.
 
 The Gateway prepares the shared identity for worker launch in the background when a session requests it, and refreshes observed sessions after GitHub configuration, credential, or workspace changes. Idle session rows do not trigger credential discovery. Worker turns consume the last prepared result without waiting; removing a workspace binding retires its old fact. Worker launch still validates current identity authority before attaching any credential.
 
@@ -484,7 +501,7 @@ This is an OpenClaw requester-permission check, not a GitHub token-scope check. 
 
 This check covers only workflow definition files. Workflows commonly run code from the pull request branch, such as package scripts, local actions under `.github/actions/`, and repository scripts. When the checkout's `origin` is the upstream repository, publication pushes the session branch into that repository, and its `pull_request` workflows run with repository secrets. If people with session-only access publish, point the checkout's `origin` at a fork owned by the shared account. Publication then pushes to the fork and opens a pull request against the parent repository's default branch, and the shared account no longer needs write access upstream for publication. By default, GitHub withholds repository secrets from `pull_request` workflows triggered by forks. That isolation does not hold when a private repository sends secrets to fork pull requests, or for `pull_request_target` workflows that run pull request code; review those workflows separately. Publication creates open pull requests by default, or drafts when explicitly requested. It never merges, approves, or changes the state of an existing pull request. Same-conversation landing requires the shared account to have merge access to the PR's base repository. Protect that base branch with required reviews and checks, without granting the shared account bypass permission. A publication-only account can remain unable to merge.
 
-Local session-owned worktrees can use the same **Publish PR** action in the Control UI. The Gateway derives the managed worktree, repository, branch, base, and head from current session ownership. It never accepts those authority facts from the browser or model. Publication retries use a durable request ID, an exact commit marker, remote branch observation, and pull-request lookup by head branch so a Gateway restart or lost response does not create duplicate commits, pushes, or pull requests.
+Local session-owned worktrees can use the same **Publish PR** action in the Control UI. The Gateway derives the managed worktree, repository, branch, base, and head from current session ownership. It never accepts those authority facts from the browser or model. Publication retries use a durable request ID, the recorded commit SHA, remote branch observation, and pull-request lookup by head branch so a Gateway restart or lost response does not create duplicate commits, pushes, or pull requests.
 
 Automatic shared-publication recovery waits one minute after the first failed attempt and two minutes after the second. After three failed attempts, or a failed attempt on a receipt at least one hour old, it stops GitHub effect recovery and marks the receipt failed with an unconfirmed outcome. If that settlement fails, later attempts retry settlement without repeating GitHub effects. Each request has its own cooldown; an unsettled request still prevents later requests from overtaking it in the same worktree. The attempt count, cooldown, and latest diagnostic reset when the Gateway restarts, but receipt age still bounds failed recovery. Recorded effects and saved work are retained.
 
@@ -545,7 +562,13 @@ proof of completion: read back the PR before reporting the new head.
 
 To refresh an existing PR with local changes, preserve its published history and apply the intended edits on top of the published head. For an imported original PR, preserve local work until its updated source has been explicitly accepted; never create a replacement PR or redirect its publication to another branch. For ordinary session-created PRs, if rewritten history is intentional, use a new session branch and a replacement PR instead. Do not merge the old published history back merely to make a rebased branch pushable.
 
-A separate request for unchanged content reuses an owned open PR without a new commit when the remote and local heads match, the accepted index and workspace match that tree, and the head already has a publication marker and all currently required contributor trailers. First publication still creates a request-owned marker, including for already-committed work; missing contributor credit also requires a new marker. The publisher signs off its own marker only when it changes no files relative to its parent. It does not sign off workspace edits or copy a contributor’s sign-off. Repository-only checkpoint publication already rejects unchanged published trees as `no_changes` and extends only its recorded published head. It cannot adopt external changes to that branch; publish the intended checkpoint from a new session branch if the recorded head no longer matches. These paths retain their existing retry and provenance contracts. For title/body-only edits, update the PR text directly rather than requesting workspace publication; reusing a PR does not update its text.
+When a clean worktree's HEAD has an SSH signature and already includes all required contributor trailers, publication pushes that exact commit, even on the first request. It recognizes GitHub's `Co-authored-by:` footers regardless of the local `trailer.separators` setting. It does not add an empty marker commit. Preserving the signature does not verify the signer or grant permission to publish.
+
+If required credit is missing, amend and re-sign an unpublished commit before retrying. If the branch already points at that commit, leave it intact. Add the required trailers in a new signed commit on top of it and retry on the same branch. The follow-up commit can be empty if only the credit changed.
+
+Other commits still need a publication marker and all required contributor trailers for reuse. A `Signed-off-by` trailer alone is not a cryptographic signature. The publisher signs off its own marker only when it changes no files relative to its parent. It does not sign off workspace edits or copy a contributor’s sign-off.
+
+Repository-only checkpoint publication already rejects unchanged published trees as `no_changes` and extends only its recorded published head. It cannot adopt external changes to that branch; publish the intended checkpoint from a new session branch if the recorded head no longer matches. These paths retain their existing retry and provenance contracts. For title/body-only edits, update the PR text directly rather than requesting workspace publication; reusing a PR does not update its text.
 
 Verification proves which account answered the GitHub API request. Status reports the credential kind, access expiry, refresh availability, OAuth scopes, and Git author while distinguishing missing credentials, unverified transport failures, and GitHub rate limiting without returning `gh` diagnostics. Repository-specific grants remain unknown until an exact repository operation succeeds; `/user` does not prove write access.
 

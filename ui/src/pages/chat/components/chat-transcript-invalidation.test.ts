@@ -451,7 +451,6 @@ describe("chat transcript invalidation", () => {
     try {
       rerender();
       transcript.start();
-      await flushDeferredRowPrune();
       const finalBubble = await waitForSolid(() =>
         required(container, '[data-entry-id="settled-final"]'),
       );

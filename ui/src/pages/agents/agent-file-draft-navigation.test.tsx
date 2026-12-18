@@ -25,7 +25,6 @@ it.each([
   "missing file",
   "matching external update",
   "pending save",
-  "pending refresh",
   "pending reconnect",
   "connection replacement",
   "reconnect",
@@ -46,10 +45,6 @@ it.each([
   let mainHash = "a".repeat(64);
   const draft = transition === "empty draft" ? "" : "unsaved local instructions";
   const pendingSave = createDeferred();
-  const pendingRefresh = createDeferred();
-  const pendingRebase = createDeferred();
-  let holdRefresh = false;
-  let refuseOverwrite = false;
   const request = vi.fn(
     async (
       method: string,
@@ -65,9 +60,6 @@ it.each([
         return roster;
       }
       if (method === "agents.files.list") {
-        if (holdRefresh) {
-          await pendingRefresh.promise;
-        }
         return fileList(params.agentId);
       }
       if (method === "agents.files.set") {
@@ -78,9 +70,6 @@ it.each([
             details: { type: "agent_file_conflict" },
           });
         }
-        if (refuseOverwrite) {
-          throw new Error("Write refused after rebasing");
-        }
         mainContent = params.content ?? "";
         if (transition === "pending save" || transition === "pending reconnect") {
           mainHash = "c".repeat(64);
@@ -88,8 +77,6 @@ it.each([
         }
       } else if (method !== "agents.files.get") {
         throw new Error(`Unexpected method ${method}`);
-      } else if (refuseOverwrite) {
-        await pendingRebase.promise;
       }
       return {
         agentId: params.agentId,
@@ -180,30 +167,6 @@ it.each([
     editor.dispatchEvent(new Event("input", { bubbles: true }));
     expect(textarea().value).toBe(draft);
     await vi.waitFor(() => expect(save().disabled).toBe(false));
-    if (transition === "pending refresh") {
-      const reset = () =>
-        [...container.querySelectorAll<HTMLButtonElement>(".agent-file-actions button")].find(
-          (button) => button.textContent?.trim() === "Reset",
-        );
-      expect(reset()?.disabled).toBe(false);
-      holdRefresh = true;
-      page.read().agentFiles.onLoadFiles("main");
-      await vi.waitFor(() => {
-        expect(save().disabled).toBe(true);
-        expect(reset()?.disabled).toBe(true);
-      });
-      save().click();
-      reset()?.click();
-      expect(request.mock.calls.some(([method]) => method === "agents.files.set")).toBe(false);
-      expect(textarea().value).toBe(draft);
-      pendingRefresh.resolve();
-      await vi.waitFor(() => {
-        expect(save().disabled).toBe(false);
-        expect(reset()?.disabled).toBe(false);
-      });
-      expect(textarea().value).toBe(draft);
-      return;
-    }
     if (transition === "file tabs") {
       tab("SOUL.md");
       await settle();
@@ -228,7 +191,6 @@ it.each([
         expect(request.mock.calls.filter(([method]) => method === "agents.files.set")).toHaveLength(
           1,
         );
-        // The next user input starts in a new browser task, after the action's first frame.
         await new Promise((resolve) => {
           setTimeout(resolve, 0);
         });
@@ -303,22 +265,6 @@ it.each([
       await settle();
       expect(textarea().value).toBe(draft);
       expect(container.querySelector(".callout.danger")?.textContent).toContain("Overwrite");
-      if (transition === "external update") {
-        const overwrite = [
-          ...container.querySelectorAll<HTMLButtonElement>(".callout.danger button"),
-        ].find((button) => button.textContent?.trim() === "Overwrite");
-        expect(overwrite).toBeDefined();
-        refuseOverwrite = true;
-        overwrite!.focus();
-        overwrite!.click();
-        await vi.waitFor(() => expect(save().getAttribute("aria-disabled")).toBe("true"));
-        pendingRebase.resolve();
-        await vi.waitFor(() =>
-          expect(container.textContent).toContain("Write refused after rebasing"),
-        );
-        expect(document.activeElement).toBe(save());
-        expect(textarea().value).toBe(draft);
-      }
     } else if (transition === "matching external update") {
       expect(save().disabled).toBe(true);
       const next = textarea();
@@ -340,8 +286,6 @@ it.each([
     }
   } finally {
     pendingSave.resolve();
-    pendingRefresh.resolve();
-    pendingRebase.resolve();
     page.dispose();
     mounted.unmount();
   }

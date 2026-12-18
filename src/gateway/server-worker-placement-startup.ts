@@ -63,7 +63,6 @@ import type {
 import { createPlacementSessionRetirement } from "./worker-environments/placement-session-retirement.js";
 import type { WorkerSessionPlacementStore } from "./worker-environments/placement-store.js";
 import { findPendingWorkerWorkspaceResult } from "./worker-environments/placement-workspace-result.js";
-import { createRepositoryPublicationPreparation } from "./worker-environments/repository-publication-preparation.js";
 import { refreshRepositoryRefs } from "./worker-environments/repository-ref-refresh.js";
 import { createRepositoryWorkspaceMutationService } from "./worker-environments/repository-workspace-mutation.js";
 import type { WorkerEnvironmentService } from "./worker-environments/service.js";
@@ -101,7 +100,6 @@ export type GatewayWorkerPlacementRuntimeParams = {
 export function createGatewayGitHubPublicationRuntime(params: {
   placements: WorkerSessionPlacementStore;
   environments?: Pick<WorkerEnvironmentService, "get" | "startTunnel" | "ensureRetainedRunning">;
-  prepareRepositoryIntegration?: import("./repository-publication-integration.js").PrepareRepositoryPublicationIntegration;
   getCommittedRuntimeConfig: () => OpenClawConfig;
   warn: (message: string) => void;
 }) {
@@ -225,7 +223,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
       placements: params.placements,
       initialPlacements: params.initialPlacements,
       environments: params.environments,
-      // Stop closes provider work before the ordinary dispatch failure path releases its resources.
       isShuttingDown: isStopping,
       runnerAvailability,
       resolveDevicePlacementRequirement,
@@ -483,8 +480,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
               getNodeBundleTunnelDeviceId(environment) === nodeId
             ) {
               await dispatchService.reconcileActive(result.environmentId);
-              // The waiting chat can change the session writer before or after file acceptance.
-              // Retry once from the durable receipt; persistent failures keep the periodic fallback.
               if (
                 !isReconciliationPaused() &&
                 nodeWorkerSupervisorTransport?.hasCurrentRunner(nodeId)
@@ -512,7 +507,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
       }
       const pending = operations.get("reconcile");
       if (pending) {
-        // A periodic sweep must still recover active owners after an identity-only pass.
         const resume = () => reconcileActivePlacements();
         return includeActive && !reconcileIncludesActive ? pending.then(resume, resume) : pending;
       }
@@ -574,26 +568,20 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
         if (isReconciliationPaused() || operations.has("auto-suspend")) {
           return;
         }
-        // Each reclaim reserves its own session after the recovery pass.
         await trackOperation(
           "auto-suspend",
           placementIdleSweep.sweep(optionalWorkSignal),
           "Worker placement auto-suspend sweep failed",
         );
-      } catch {
-        // Each operation reports its own failure before releasing its slot.
-      }
+      } catch {}
     };
     const uninstallSessionIdentityMutation = onSessionIdentityMutation((mutation) =>
-      // Reconciliation belongs to the Gateway, not the notifying request's cancellation scope.
       runInDetachedAsyncContext(() => {
         const previousSessionId = mutation.previous.sessionId;
         const currentSessionId = "current" in mutation ? mutation.current.sessionId : undefined;
         if (previousSessionId && previousSessionId !== currentSessionId) {
           sessionRetirement.markPending(previousSessionId);
           const pending = operations.get("reconcile");
-          // Retire changed identities without sweeping unrelated active placements.
-          // The sweep owns reporting; this best-effort subscriber must not return its promise.
           const resume = () => void reconcileActivePlacements(false);
           void (pending ? pending.then(resume, resume) : reconcileActivePlacements(false));
         }
@@ -607,8 +595,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
         }
         if (!stopped) {
           stopped = true;
-          // Abort provider work before joining reconciliation; keep its actual producers
-          // and admitted writes alive until environment teardown drains them.
           params.environments.beginClose();
           scope.beginClose();
           uninstallSessionIdentityMutation();
@@ -660,7 +646,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
         return currentStop;
       },
     };
-    // Close must see the drain handle before reconciliation can yield.
     hooks.registerSidecar(sidecar);
     const stopBeforeReady = async () => {
       await sidecar.stop();
@@ -673,8 +658,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
         "sidecars.worker-environments.github-ready",
         () => githubPublicationReady,
       );
-      // Local journals settle before readiness. Remote provider recovery below
-      // shares the tracked reconcile slot so close still drains its effects.
       await trackOperation(
         "reconcile",
         reconcilePhase("startup.workspaces", () =>
@@ -705,11 +688,8 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
       }
       void trackOperation(
         "reconcile",
-        // Provider and Git/network recovery cannot hold Gateway readiness. Session
-        // admission still serializes recovery, and shutdown drains the entire chain.
         reconcilePhase("startup.active", () => dispatchService.reconcile("startup"))
           .finally(() => {
-            // Reconnect can precede the interrupted claim's handoff to startup recovery.
             for (const nodeId of startupReconnects ?? []) {
               recoverOnReconnect?.(nodeId);
             }
@@ -764,15 +744,6 @@ export function createGatewayWorkerPlacementRuntime(params: GatewayWorkerPlaceme
     },
     placements: params.placements,
     githubPublication,
-    prepareRepositoryPublication: createRepositoryPublicationPreparation({
-      placements: params.placements,
-      environments: params.environments,
-      getConfig: getRuntimeConfig,
-      ensurePlacement: (request) => dispatchService.ensurePlacement(request),
-      resolveDevicePlacementRequirement,
-      waitForNode: runtimeRefresh.wait,
-      reconcileActive: (id) => dispatchService.reconcileActive(id),
-    }),
     repositoryWorkspaceMutationService: createRepositoryWorkspaceMutationService({
       placements: params.placements,
       environments: params.environments,

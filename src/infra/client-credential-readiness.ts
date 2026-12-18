@@ -54,7 +54,6 @@ function assertSupportedVersion(version: number): void {
   }
 }
 
-/** The receipt is a cross-process migration-phase guard, including in-place copied → complete transitions. */
 export function readClientCredentialAdmission(database: DatabaseSync): {
   stored: ClientCredentialReceiptState | null;
 } {
@@ -70,7 +69,6 @@ export function readClientCredentialAdmission(database: DatabaseSync): {
   `)
         .get();
   } catch (error) {
-    // A newer schema may change the receipt's SQL shape before this query can read its version.
     assertSupportedVersion(readSqliteUserVersion(database));
     throw error;
   }
@@ -231,7 +229,6 @@ function prepareClientCredentialReceipt(
         );
       }
       const db = getNodeSqliteKysely<ClientCredentialDatabase>(database);
-      // A restored native source replaces its derived rows. Consumed JSON stays consumed.
       executeSqliteQuerySync(database, db.deleteFrom("device_auth_tokens"));
       executeSqliteQuerySync(database, db.deleteFrom("device_identities"));
       executeSqliteQuerySync(database, db.deleteFrom("gateway_origin_device_tokens"));
@@ -252,7 +249,6 @@ function prepareClientCredentialReceipt(
       stored.receipt.sharedFile = source.file;
       writeClientCredentialReceipt(database, stored.receipt, "complete");
     } else if (!readOnly && source.file.dev !== previous.dev) {
-      // The same unchanged source was renumbered; keep its derived rows and record the new device.
       stored.receipt.source.identity = source.identity;
       stored.receipt.sharedFile = source.file;
       writeClientCredentialReceipt(database, stored.receipt, "complete");
@@ -267,7 +263,6 @@ function prepareClientCredentialReceipt(
       throw notReady();
     }
     if (!readOnly && previous && sharedFile && previous.dev !== sharedFile.dev) {
-      // A renumbered device still names the same file; refresh the binding instead of failing.
       stored.receipt.sharedFile = sharedFile;
       writeClientCredentialReceipt(database, stored.receipt, "complete");
     }
@@ -275,7 +270,6 @@ function prepareClientCredentialReceipt(
   return stored;
 }
 
-/** Canonical receipts never open the selected Gateway database. */
 export function assertClientCredentialStoreReady(
   database: DatabaseSync,
   env: NodeJS.ProcessEnv,
@@ -284,7 +278,6 @@ export function assertClientCredentialStoreReady(
   prepareClientCredentialReceipt(database, env, initialize);
 }
 
-/** Admit once under the local owner's existing transaction and native custody. */
 export function admitClientCredentialStore(
   database: DatabaseSync,
   env: NodeJS.ProcessEnv,

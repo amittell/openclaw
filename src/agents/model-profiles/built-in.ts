@@ -48,11 +48,11 @@ const profilesWithReasoningDefault = profiles.filter(
   (profile) => profile.spec.common?.behavior?.chat?.defaults?.reasoning?.level !== undefined,
 );
 
-/** Avoid loading provider policy where the built-in pack has no reasoning default for status. */
-export function hasBuiltInReasoningDefault(provider: string): boolean {
+export function hasBuiltInReasoningDefault(provider: string, runtime: string): boolean {
   return profilesWithReasoningDefault.some(
     (profile) =>
-      !profile.appliesTo?.providers?.length || profile.appliesTo.providers.includes(provider),
+      (profile.appliesTo?.providers?.includes(provider) ?? true) &&
+      (profile.appliesTo?.runtimes?.includes(runtime) ?? true),
   );
 }
 
@@ -165,5 +165,4 @@ export function resolveBuiltInModelProfile(
 
 const builtInBase = resolveBuiltInModelProfile({ runtime: "embedded", task: "chat" });
 
-/** Embedded tool presentation can use these defaults even when inference is native-owned. */
 export const BASE_TOOL_SEARCH_PROFILE = builtInBase.toolSearch;

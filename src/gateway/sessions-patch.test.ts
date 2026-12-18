@@ -1,5 +1,3 @@
-// Session patch tests cover model/provider edits, subagent patching, provider
-// aliases, model catalog validation, and rejected invalid patch payloads.
 import "./sessions-patch.mocks.test-support.js";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { prepareSharedAuthStoreOwnership } from "../agents/auth-profiles/path-resolve.async.js";
@@ -268,7 +266,6 @@ describe("gateway sessions patch", () => {
 
     expect(await patch({ autoLabel })).toMatchObject({ autoLabel });
     await patch({ label });
-    // A reconnect can finish after a manual rename; the automatic writer owns a different field.
     expect(await patch({ autoLabel: "Updated device" })).toMatchObject({
       label,
       autoLabel: "Updated device",
@@ -278,7 +275,6 @@ describe("gateway sessions patch", () => {
     expect(cleared.autoLabel).toBe("Updated device");
     expect((await patch({ autoLabel: null })).autoLabel).toBeUndefined();
 
-    // Automatic names do not participate in unique custom-label lookup.
     store.other = { sessionId: "other", updatedAt: 1, label: autoLabel, autoLabel };
     expect(await patch({ autoLabel })).toMatchObject({ autoLabel });
   });

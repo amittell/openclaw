@@ -61,7 +61,6 @@ async function readableSessionReferences(
     return new Set();
   }
   try {
-    // Readability is independent of the board's saved theme, activity window and exclusions.
     return await gateway.withSessionFacts(
       {
         sessionKeys: [...new Set(keys)],

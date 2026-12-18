@@ -1,3 +1,5 @@
+import type { AgentLoopConfig } from "./types.js";
+
 // Adapted from Hermes Agent; see THIRD_PARTY_NOTICES.md for the pinned source and MIT license.
 const FIRST_CHECK_CHARS = 16_000;
 const TAIL_CHARS = 64_000;
@@ -13,7 +15,11 @@ export function trailingWhitespaceRun(delta: string, previous: number, limit: nu
   return tail === delta.length ? previous + tail : tail;
 }
 
-function isRepetitionDominated(text: string): boolean {
+function isRepetitionDominated(
+  text: string,
+  startsMidLine: boolean,
+  mode: AgentLoopConfig["repetitionGuard"],
+): boolean {
   const counts = new Map<string, number>();
   let lineCount = 0;
   for (const line of text.split(/\r\n|[\r\n]/)) {
@@ -23,7 +29,6 @@ function isRepetitionDominated(text: string): boolean {
       lineCount++;
     }
   }
-  // Similar prefixes in distinct records are not a loop, even when their windows repeat.
   if (lineCount >= MIN_REPEATS && counts.size > lineCount / 2) {
     return false;
   }
@@ -36,6 +41,32 @@ function isRepetitionDominated(text: string): boolean {
   }
   if (repeatedLineChars >= dominantChars) {
     return true;
+  }
+
+  if (mode === "aggressive") {
+    const lines = text.split(/\r\n|[\r\n]/);
+    const completeCounts = new Map<string, number>();
+    for (let index = startsMidLine ? 1 : 0; index < lines.length - 1; index++) {
+      const line = lines[index]?.trim();
+      if (line) {
+        completeCounts.set(line, (completeCounts.get(line) ?? 0) + 1);
+      }
+    }
+    let repeatedChars = 0;
+    let repeatedDistinctLines = 0;
+    for (const [line, count] of completeCounts) {
+      if (count >= MIN_REPEATS) {
+        repeatedChars += line.length * count;
+        repeatedDistinctLines++;
+      }
+    }
+    if (
+      completeCounts.size > 0 &&
+      repeatedChars >= text.length * 0.85 &&
+      repeatedDistinctLines >= completeCounts.size * 0.95
+    ) {
+      return true;
+    }
   }
 
   const windows = new Map<string, { count: number; end: number }>();
@@ -53,7 +84,6 @@ function isRepetitionDominated(text: string): boolean {
     windows.set(window, { count, end: start + WINDOW_CHARS });
   }
 
-  // Sample exact periods as well: a long repeated unit can have few equal 60-char windows.
   const lastStart = text.length - WINDOW_CHARS;
   const step = Math.max(1, Math.ceil(lastStart / 31));
   for (let sample = 0; sample <= 31; sample++) {
@@ -86,13 +116,17 @@ function isRepetitionDominated(text: string): boolean {
   return false;
 }
 
-/** Hermes-inspired long-output guard, scoped to one visible-text or reasoning block. */
 export class RepetitionWatch {
   private parts: string[] = [];
   private chars = 0;
   private nextCheck = FIRST_CHECK_CHARS;
   private stopped = false;
   private whitespaceRun = 0;
+  private readonly mode: AgentLoopConfig["repetitionGuard"];
+
+  constructor(mode: AgentLoopConfig["repetitionGuard"] = "standard") {
+    this.mode = mode;
+  }
 
   feed(delta: string): boolean {
     if (this.stopped) {
@@ -110,10 +144,14 @@ export class RepetitionWatch {
       this.chars += end - offset;
       offset = end;
       if (this.chars === this.nextCheck) {
-        const tail = this.parts.join("").slice(-TAIL_CHARS);
+        const text = this.parts.join("");
+        const tail = text.slice(-TAIL_CHARS);
+        const precedingChar = text.at(-TAIL_CHARS - 1);
+        const startsMidLine =
+          precedingChar !== undefined && precedingChar !== "\r" && precedingChar !== "\n";
         this.parts = [tail];
         this.nextCheck += Math.min(this.chars, TAIL_CHARS);
-        if (isRepetitionDominated(tail)) {
+        if (isRepetitionDominated(tail, startsMidLine, this.mode)) {
           this.stopped = true;
           return true;
         }

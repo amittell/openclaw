@@ -136,7 +136,6 @@ it("keeps optional maintenance out of the finished session's active run state", 
         () => scheduleSessionMaintenance(prepared),
       );
       await flush.started;
-      // Control UI shows a running turn and Stop for any active state on this session.
       expect(
         resolveVisibleActiveSessionRunState({
           requestedKey: scope.sessionKey,

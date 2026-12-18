@@ -128,7 +128,6 @@ export async function sendOpenAiCompatibleJsonResponse(params: {
   return true;
 }
 
-/** Own run settlement and text delivery; adapters only encode their wire protocol. */
 export function startOpenAiCompatibleStream(params: {
   protocol: "chat" | "responses";
   res: ServerResponse;
@@ -176,7 +175,6 @@ export function startOpenAiCompatibleStream(params: {
     if (closed || finalizeScheduled || !settled || (!chat && !responseTerminal)) {
       return;
     }
-    // Responses waits a turn for lifecycle listeners; Chat waits for same-turn text flushes.
     finalizeScheduled = true;
     const schedule = chat ? queueMicrotask : setImmediate;
     schedule(() => {
@@ -246,7 +244,6 @@ export function startOpenAiCompatibleStream(params: {
     }
   });
 
-  // Agent cleanup and deferred wire delivery settle independently during shutdown.
   const releaseAgent = retainGatewayRootWorkAdmissionContinuation();
   const releaseStream = retainGatewayHttpResponseWork(res);
   const onAbort = () => {
@@ -304,7 +301,6 @@ export function startOpenAiCompatibleStream(params: {
       fail(resolveOpenAiCompatibleAgentError(error, chat ? streamError : undefined).error);
     } finally {
       releaseAgent?.();
-      // Never replace a provider's terminal event with a second outcome.
       if (!observedTerminal && (terminalPhase === "error" || !closed)) {
         emitAgentEvent({ runId, stream: "lifecycle", data: { phase: terminalPhase } });
       }

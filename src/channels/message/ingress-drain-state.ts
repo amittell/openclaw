@@ -63,9 +63,7 @@ export function createIngressDispatchQuiescence(): IngressDispatchQuiescence {
 
 export type ChannelIngressDrainDispatchResult =
   | { kind: "completed" }
-  /** The dispatch owner already committed this claim to its durable receipt. */
   | { kind: "transferred" }
-  /** Normal admission backpressure; the caller owns the next wake. */
   | { kind: "pending" }
   | { kind: "deferred" }
   | { kind: "failed-retryable"; error: unknown };
@@ -83,13 +81,10 @@ export type ActiveHandlerState<TPayload, TMetadata> = {
   settlementFailure?: { error: unknown };
   stallTimer?: ReturnType<typeof setTimeout>;
   claimRefreshTimer?: ReturnType<typeof setInterval>;
-  /** Closed code: pre-adoption stall watchdog has claimed settle ownership. */
   guillotined: boolean;
-  /** Closed code: pre-adoption supersede has claimed settle ownership. */
   superseded: boolean;
   quiescence: IngressDispatchQuiescence;
   stallSettlementTask?: Promise<void>;
-  /** Single settle owner for complete / fail / release / supersede / guillotine. */
   settleOnce: (fn: () => Promise<void>) => Promise<void>;
 };
 
@@ -119,7 +114,6 @@ export function armIngressClaimRefresh<TPayload, TMetadata>(
   },
 ): void {
   clearIngressClaimRefresh(state);
-  // Keep lease alive until tombstone commits (includes complete-retry wedge).
   const intervalMs = Math.max(1, Math.floor(claimLeaseMs / 3));
   state.claimRefreshTimer = setInterval(() => {
     // Fork (#132409): a guillotined or superseded claim stays held until its old dispatch
@@ -131,7 +125,6 @@ export function armIngressClaimRefresh<TPayload, TMetadata>(
     void (async () => {
       if (queue.refreshClaim) {
         const refreshed = await queue.refreshClaim(state.claim, { refreshedAt: now() });
-        // false = claim-token fence rejected (lease reclaimed by another owner).
         if (!refreshed) {
           onReclaimed(state);
         }
@@ -141,9 +134,7 @@ export function armIngressClaimRefresh<TPayload, TMetadata>(
         log(
           `ingress drain: claim refresh failed for event ${state.claim.id}; holding claim: ${formatError(err)}`,
         );
-      } catch {
-        // A retiring observer cannot turn a failed heartbeat into an unhandled rejection.
-      }
+      } catch {}
     });
   }, intervalMs);
   state.claimRefreshTimer.unref?.();
@@ -173,8 +164,6 @@ export function createIngressSettleOwner<TPayload, TMetadata>(
     }
     settlePromise = Promise.resolve().then(async () => {
       try {
-        // Only mark settled after the tombstone/fail/release write commits.
-        // Write failure must keep heartbeat + in-memory ownership (wedged > duplicated).
         await fn();
         state.settlementFailure = undefined;
         state.phase = "settled";

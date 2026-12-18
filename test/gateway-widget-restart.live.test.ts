@@ -1,4 +1,3 @@
-// Real provider, graceful process replacement, and browser proof of resumed dashboard authoring.
 import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { asRecord } from "@openclaw/normalization-core/record-coerce";
@@ -17,6 +16,7 @@ import type { SessionsListResult } from "../src/gateway/session-utils.types.js";
 import { loadOrCreateDeviceIdentity } from "../src/infra/device-identity.js";
 import { extractAssistantPhaseText } from "../src/shared/chat-message-content.js";
 import { createControlUiE2eArtifactDir } from "../ui/src/test-helpers/control-ui-e2e-artifacts.js";
+import { waitForControlUiGatewayReady } from "../ui/src/test-helpers/control-ui-e2e-readiness.js";
 import { controlUiSessionUrl } from "../ui/src/test-helpers/control-ui-e2e.js";
 import { acquireGatewayTestClient } from "./helpers/gateway-client.js";
 import { createOpenClawTestInstance } from "./helpers/openclaw-test-instance.js";
@@ -27,19 +27,6 @@ const MODEL_REF = `openai/${MODEL}`;
 const SESSION_KEY = "agent:main:widget-restart-live";
 const WIDGET_NAME = "restart-chart";
 const FINAL_MARKER = "WIDGET-RESTART-COMPLETE";
-
-// URL queries and fragments carry credentials; log only fixed request categories.
-function widgetRequestKind(rawUrl: string): string | undefined {
-  const pathname = URL.parse(rawUrl)?.pathname;
-  if (pathname === "/mcp-app-sandbox") {
-    return "sandbox-host";
-  }
-  if (pathname?.startsWith("/__openclaw__/board/")) {
-    return "widget-document";
-  }
-  return undefined;
-}
-
 const FINAL_HTML = `<h1>Restart chart</h1>
 <p>Production LOC and Test LOC</p>
 <svg viewBox="0 0 400 230" role="img" aria-label="LOC by day">
@@ -138,7 +125,6 @@ it.skipIf(!isLiveTestEnabled() || process.platform === "win32")(
         };
         await instance.state.writeConfig(config);
         await instance.startGateway();
-        // Backend readiness can precede the cold UI build; finish setup before restarting.
         await expect(
           waitForControlUiDocument({ url: `http://127.0.0.1:${instance.port}/`, signal }),
         ).resolves.toEqual({ ready: true });
@@ -154,7 +140,6 @@ it.skipIf(!isLiveTestEnabled() || process.platform === "win32")(
               url: instance.url,
               origin: controlUi ? `http://127.0.0.1:${instance.port}` : undefined,
               token: instance.gatewayToken,
-              // A different auth class must not reissue the initiating UI's device token.
               deviceIdentity: controlUi ? deviceIdentity : observerDeviceIdentity,
               clientName: controlUi ? GATEWAY_CLIENT_IDS.CONTROL_UI : GATEWAY_CLIENT_IDS.TEST,
               clientBuildId: controlUi ? buildId : undefined,
@@ -179,14 +164,12 @@ it.skipIf(!isLiveTestEnabled() || process.platform === "win32")(
           permissionMode: "full",
           cwd: instance.state.workspaceDir,
         });
-        // Pinning a widget does not set the session's preferred face. Let Sessions own navigation.
-        await client.request("sessions.patch", { key: SESSION_KEY, boardFace: "dashboard" });
         const prompt = [
           "WIDGET-RESTART-REQUEST: Build a pinned interactive dashboard. This is one task across a Gateway restart; never ask for a follow-up or browser reconnect.",
-          `First call show_widget with title 'Restart chart', name '${WIDGET_NAME}', pin true, and widget_code '<p>Waiting for graceful restart</p>'.`,
+          `First call show_widget with title 'Daily code metrics', name '${WIDGET_NAME}', pin true, and widget_code '<p>Waiting for graceful restart</p>'.`,
           "Then call exec with command 'touch checkpoint-ready; while [ ! -f checkpoint-resume ]; do sleep 0.1; done', yieldMs 10000, timeoutSeconds 120. Do not finish or publish the final chart while that command is pending.",
           "A graceful Gateway restart will stop the command. When the Gateway asks you to resume, check the pinned widget, skip the completed checkpoint, and ignore expired process handles; continue the same task immediately.",
-          `After restart, call show_widget again with the same name '${WIDGET_NAME}', title 'Restart chart', pin true, and the following widget_code exactly. Do not substitute a report or attach a file.`,
+          `After restart, call show_widget again with the same name '${WIDGET_NAME}', title 'Daily code metrics', pin true, and the following widget_code exactly. Do not substitute a report or attach a file.`,
           FINAL_HTML,
           `Only after show_widget succeeds, reply exactly ${FINAL_MARKER}.`,
         ].join("\n\n");
@@ -232,7 +215,6 @@ it.skipIf(!isLiveTestEnabled() || process.platform === "win32")(
               agentId: "main",
             });
             expect(sessions.sessions.find((row) => row.key === SESSION_KEY)).toMatchObject({
-              boardFace: "dashboard",
               status: "done",
               hasActiveRun: false,
             });
@@ -262,14 +244,13 @@ it.skipIf(!isLiveTestEnabled() || process.platform === "win32")(
           "widget restart: resumed task completed without an inline client; opening persisted dashboard",
         );
 
-        const handoff = await instance.cli(["dashboard", "--json", "--browser-only"]);
-        expect(handoff.code).toBe(0);
+        const handoff = await instance.cli(["dashboard", "--json"]);
+        expect(handoff.code, JSON.stringify(handoff)).toBe(0);
         const issued = JSON.parse(handoff.stdout) as { browserUrl: string };
-        const handoffUrl = new URL(issued.browserUrl);
-        expect(handoffUrl.origin).toBe(`http://127.0.0.1:${instance.port}`);
-        const url = new URL(controlUiSessionUrl(handoffUrl.href, SESSION_KEY, "dashboard"));
-        // Warm the authoritative roster without also booting an unrelated Main chat.
-        handoffUrl.pathname = `${handoffUrl.pathname.replace(/\/$/u, "")}/sessions`;
+        const url = new URL(
+          controlUiSessionUrl(`http://127.0.0.1:${instance.port}/`, SESSION_KEY, "dashboard"),
+        );
+        url.hash = new URL(issued.browserUrl).hash;
         browser = await chromium.launch({ headless: true });
         const page = await browser.newPage({
           viewport: { width: 1440, height: 900 },
@@ -277,91 +258,10 @@ it.skipIf(!isLiveTestEnabled() || process.platform === "win32")(
           permissions: ["local-network-access"],
         });
         page.setDefaultTimeout(60_000);
-        const widgetRequests = new Set<string>();
-        page.on("response", (response) => {
-          const kind = widgetRequestKind(response.url());
-          if (kind) {
-            widgetRequests.add(`${kind}:${response.status()}`);
-          }
-        });
-        page.on("requestfailed", (request) => {
-          const kind = widgetRequestKind(request.url());
-          if (kind) {
-            widgetRequests.add(`${kind}:request-failed`);
-          }
-        });
+        expect((await page.goto(url.toString()))?.status()).toBe(200);
+        await waitForControlUiGatewayReady(page);
         const widget = page.frameLocator(".board-widget__frame").frameLocator("iframe");
-        try {
-          // Playwright navigation errors can include the one-time handoff fragment.
-          const response = await page.goto(handoffUrl.href).catch(() => null);
-          expect(response?.status()).toBe(200);
-          await page.waitForFunction(() => {
-            const state = window.openclawControlUi?.snapshot();
-            return (
-              state?.gatewayPhase === "connected" &&
-              state.ready &&
-              state.rosterReady &&
-              state.route?.matches.some(({ routeId }) => routeId === "sessions")
-            );
-          });
-          const session = page.locator(
-            `.session-row[data-session-key="${SESSION_KEY}"] a.session-row__main`,
-          );
-          expect(await session.getAttribute("href")).toBe(url.pathname);
-          await session.click();
-          await widget.getByRole("heading", { name: "Restart chart", exact: true }).waitFor();
-          expect(
-            await page.evaluate(() =>
-              window.openclawControlUi
-                ?.snapshot()
-                .route?.matches.some(({ routeId }) => routeId === "dashboard"),
-            ),
-          ).toBe(true);
-          expect(await page.evaluate(() => window.openclawControlUi?.snapshot().sessionKey)).toBe(
-            SESSION_KEY,
-          );
-        } catch (error) {
-          const readiness = await page
-            .evaluate(
-              ({ key, pathname, buildId }) => {
-                const state = window.openclawControlUi?.snapshot();
-                return {
-                  hook: Boolean(state),
-                  gatewayPhase: state?.gatewayPhase,
-                  ready: state?.ready,
-                  rosterReady: state?.rosterReady,
-                  routeReady: state?.routeReady,
-                  routeStatus: state?.route?.status,
-                  pendingRoutes: state?.route?.pendingMatches.length,
-                  settlementFailed: Boolean(
-                    window.openclawControlUi?.diagnostics().settlementError,
-                  ),
-                  sessions: state?.route?.matches.some(({ routeId }) => routeId === "sessions"),
-                  dashboard: state?.route?.matches.some(({ routeId }) => routeId === "dashboard"),
-                  requestedPath: location.pathname === pathname,
-                  requestedSession: state?.sessionKey === key,
-                  matchingBuild: document.documentElement
-                    .getAttribute("data-openclaw-control-ui-build-id")
-                    ?.startsWith(`${buildId}-`),
-                };
-              },
-              { key: SESSION_KEY, pathname: url.pathname, buildId },
-            )
-            .catch(() => null);
-          const persisted = board.widgets[0];
-          const frames = page.frames();
-          logLiveProgress(
-            `widget restart: browser render failed ${JSON.stringify({
-              readiness,
-              observerHasViewTicket: Boolean(persisted?.viewTicket),
-              observerHasSandboxPort: Boolean(persisted?.sandboxPort),
-              widgetRequests: [...widgetRequests],
-              widgetHttpFrames: frames.flatMap((frame) => widgetRequestKind(frame.url()) ?? []),
-              nestedFrames: frames.filter((frame) => frame.parentFrame()?.parentFrame()).length,
-            })}`,
-          );
-          throw error;
-        }
+        await widget.getByRole("heading", { name: "Restart chart", exact: true }).waitFor();
         expect(await widget.getByRole("img", { name: "LOC by day" }).textContent()).toContain(
           "200",
         );

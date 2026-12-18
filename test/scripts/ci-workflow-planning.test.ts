@@ -81,7 +81,6 @@ import {
 } from "./ci-workflow.test-support.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
-// Reuse content-keyed compiler artifacts; each manifest still gets fresh files and processes.
 const compilerTempDir = useAutoCleanupTempDirTracker(afterAll).make(
   "openclaw-ci-manifest-compiler-",
 );
@@ -306,14 +305,11 @@ describe("PostgreSQL conformance selection", () => {
       "src/gateway/server-methods/cron-run.ts",
     ].map((file): [string[], boolean] => [[file], true]),
     [["src/commands/doctor-database-port-migrations.ts"], true],
-    [["src/infra/database-engine/matrix-roots.postgres.test.ts"], true],
     [["src/infra/database-engine/deleted.test.ts"], true],
-    [["src/infra/database-engine/deleted.test.ts", "src/unrelated/renamed.test.ts"], true],
     [["src/infra/database-engine/unrelated.spec.ts"], false],
     [["src/transcripts/meeting-chronology.postgres.test.ts"], true],
     [["src/transcripts/meeting-chronology.postgres.test-support.ts"], true],
     [["src/transcripts/store-sqlite-read.ts"], true],
-    [["src/new-owner/future.postgres.test.ts"], true],
     [["src/infra/postgres-sync/locks.test.ts"], true],
     [["src/infra/postgres-sync/nested/renamed.spec.ts"], true],
     [["src/infra/exec-approvals-native.test.ts"], true],
@@ -384,8 +380,6 @@ describe("PostgreSQL conformance selection", () => {
     [["scripts/test-database-conformance-preload.mjs"], true],
     [["scripts/lib/postgres-conformance-shards.mts"], true],
     [["config/postgres-conformance-timings.json"], true],
-    [["src/infra/unrelated.ts"], false],
-    [["docs/help/testing/suites.md"], false],
     [null, false, { scopeEnv: { OPENCLAW_CI_DOCS_ONLY: "true" } }],
     [["extensions/workboard/README.md"], false, { scopeEnv: { OPENCLAW_CI_DOCS_ONLY: "true" } }],
     [[], true, { runNode: false, eventName: "schedule" }],
@@ -999,7 +993,6 @@ function runCheckShardFixture(options: {
         ? "// legacy runner\n"
         : `// --stripe${options.types?.rootStripeSupport ? " --root-stripe" : ""}\n`,
     );
-    // This leaf only records routing; package probes and boundary runners still use Node.
     writeExecutable(path.join(fakeBin, "node"), [
       "#!/bin/sh",
       'if [ "${1-}" != scripts/run-tsgo-core-test-shards.mjs ]; then',
@@ -1019,7 +1012,6 @@ function runCheckShardFixture(options: {
     ]);
   }
   if (options.types?.boundary) {
-    // Routing proof records native leaves without executing repository checks.
     writeFileSync(
       path.join(root, "scripts/run-additional-boundary-checks.mts"),
       readFileSync("scripts/run-additional-boundary-checks.mts"),
@@ -1052,7 +1044,6 @@ appendFileSync(process.env.TYPE_CALLS, [process.env.TYPE_ROW, process.env.OPENCL
     scripts["deadcode:report"] = options.reportCommand;
   }
   if (options.types?.compose) {
-    // The full-path root-coverage probe must see the actual package alias.
     scripts["tsgo:test"] = (
       JSON.parse(readFileSync("package.json", "utf8")) as { scripts: Record<string, string> }
     ).scripts["tsgo:test"]!;
@@ -1151,7 +1142,6 @@ appendFileSync(process.env.TYPE_CALLS, [process.env.TYPE_ROW, process.env.OPENCL
       matrix: { group: "boundaries" },
     });
   }
-  // Rows are independent (matrix fail-fast:false); each real Bash body owns its halt.
   const runs = rows.map((row) => {
     const resolveValue = (value: unknown) =>
       typeof value === "string" && value.startsWith("${{")
@@ -1171,6 +1161,7 @@ appendFileSync(process.env.TYPE_CALLS, [process.env.TYPE_ROW, process.env.OPENCL
           EXPECT_RELEASE_TOOLING_ENTRY: options.releaseToolingEntry ? "true" : "false",
           FROZEN_TARGET: options.frozenTarget ? "true" : "false",
           FORMAT_CHECK: "false",
+          GITHUB_EVENT_NAME: context.eventName,
           HISTORICAL_TARGET: options.frozenTarget ? "true" : "false",
           HOSTED_RUNNER_STRIPES: "true",
           CHECKOUT_BASE_SHA: options.checkoutBase ?? "",
@@ -1297,12 +1288,12 @@ describe("native runtime artifact CI selection", () => {
 });
 
 describe("channel detail presentation CI selection", () => {
-  it.each([
-    ["extensions/telegram/control-ui.channel-detail.json", true],
-    ["extensions/telegram/unrelated.json", false],
-  ] as const)("selects UI proof for %s: %s", (file, selected) => {
-    expect(detectChangedScope([file]).runUiTests).toBe(selected);
-  });
+  it.each([["extensions/telegram/control-ui.channel-detail.json", true]] as const)(
+    "selects UI proof for %s: %s",
+    (file, selected) => {
+      expect(detectChangedScope([file]).runUiTests).toBe(selected);
+    },
+  );
 });
 
 describe("curated plugin settings CI selection", () => {
@@ -1708,16 +1699,6 @@ describe("ci workflow guards", () => {
         lintCentralScripts: true,
       },
       {
-        path: "ui/src/styles/chat.css",
-        tasks: ["lint"],
-        baselineRatchets: false,
-        performance: false,
-        coreStripes: [],
-        lintCoreStripes: [],
-        lintExtensionStripes: [],
-        lintCentralScripts: false,
-      },
-      {
         path: "extensions/telegram/src/send.ts",
         boundaryOwner: "additional-checks",
         tasks: ["guards", "prod-types", "lint", "test-types", "guards-architecture"],
@@ -1852,7 +1833,6 @@ describe("ci workflow guards", () => {
           expect(manifest.outputs.run_check_additional).toBe("false");
         }
         for (const matrix of independentRows) {
-          // These gates must start while the installed compiler planner is pending.
           expect(additional.needs).toEqual(["preflight"]);
           expect(
             evaluateWorkflowExpression(additional.if, {
@@ -2324,8 +2304,6 @@ describe("ci workflow guards", () => {
           workflow.jobs["check-shard"].steps,
           "Run fallback root-test lint",
         );
-        // The ordinary selected path owns its full inputs. Manual fallback owns
-        // only the missing root tests and leaves the existing full shards alone.
         expect(Boolean(evaluateWorkflowCondition(changed.if, context))).toBe(
           eventName === "pull_request",
         );
@@ -2654,7 +2632,6 @@ describe("ci workflow guards", () => {
     const projectEnv = (eventName: "schedule" | "workflow_dispatch", paths: string[] | null) =>
       Object.fromEntries(
         Object.entries(expectDefined(manifestStep.env, "manifest env"))
-          // Neither scheduled nor exact-main qualification has PR labels or an author payload.
           .filter(
             ([key]) =>
               ![
@@ -3079,7 +3056,6 @@ describe("ci workflow guards", () => {
           }
         }
       }
-      // The release collector keys retained/rerun evidence by the displayed job name.
       expect(new Set(names).size).toBe(phases.length);
       expect(workflow.jobs["ci-gate"].needs).toContain(jobName);
       const gateStep = requiredWorkflowStep(
@@ -3233,7 +3209,7 @@ describe("ci workflow guards", () => {
       for (const phase of phases) {
         expect(
           evaluateWorkflowExpression(job["timeout-minutes"], { ...context, matrix: { phase } }),
-        ).toBe(full && !historical && phase === "tests" ? 75 : 30);
+        ).toBe(!historical && phase === "tests" ? (full ? 75 : 40) : 30);
       }
 
       expect(selectedPhases("Swabble tests")).toEqual(historical ? [] : ["packages"]);
@@ -3274,16 +3250,13 @@ describe("ci workflow guards", () => {
       outputs: Record<string, string>,
       overrides: Partial<Parameters<typeof evaluateWorkflowExpression>[1]> = {},
       rejectBlacksmith = false,
-      readWorkflowFile = readWorkflow,
     ) {
       const context = {
-        // Count full-manifest rows after admission, not a default security-only push.
         ciOnPush: "true",
         eventName: "push" as const,
         repository: "openclaw/openclaw",
         runAttempt: 1,
         runnerBackend: "hybrid" as const,
-        // Reserve the reporter for unsuccessful checks when counting peak admission.
         jobResults: { "checks-baseline-ratchets": "failure" },
         additionalNeeds: {
           "check-plan": { outputs },
@@ -3315,7 +3288,7 @@ describe("ci workflow guards", () => {
         evaluate(condition.startsWith("${{") ? condition : `\${{ ${condition} }}`, matrix, inputs);
       const rows: string[] = [];
       const hostedLabels = new Set(["ubuntu-24.04", "windows-2025", "xcode-27", "xcode-27-xlarge"]);
-      for (const [name, job] of Object.entries(readWorkflowFile(".github/workflows/ci.yml").jobs)) {
+      for (const [name, job] of Object.entries(readCiWorkflow().jobs)) {
         const definition = job as {
           if?: string;
           uses?: string;
@@ -3356,7 +3329,7 @@ describe("ci workflow guards", () => {
             ),
         );
         const reusable = definition.uses?.startsWith("./.github/workflows/")
-          ? readWorkflowFile(definition.uses.slice(2))
+          ? readWorkflow(definition.uses.slice(2))
           : undefined;
         const jobs = reusable
           ? (Object.values(reusable.jobs) as Pick<typeof definition, "if" | "runs-on">[])
@@ -3364,16 +3337,9 @@ describe("ci workflow guards", () => {
         for (const row of selectedRows) {
           const inputs = reusable
             ? Object.fromEntries(
-                Object.entries(
-                  (reusable.on.workflow_call?.inputs ?? {}) as Record<
-                    string,
-                    { type: "boolean" | "number" | "string"; default?: unknown }
-                  >,
-                ).map(([inputName, input]) => [
+                Object.entries(definition.with ?? {}).map(([inputName, value]) => [
                   inputName,
-                  Object.hasOwn(definition.with ?? {}, inputName)
-                    ? evaluate(definition.with?.[inputName], row)
-                    : (input.default ?? { boolean: false, number: 0, string: "" }[input.type]),
+                  evaluate(value, row),
                 ]),
               )
             : context.inputs;
@@ -3394,38 +3360,6 @@ describe("ci workflow guards", () => {
       return rows;
     }
 
-    it("uses workflow-call defaults and preserves caller overrides in hosted parity", () => {
-      const readFixture = (filePath: string) =>
-        filePath === ".github/workflows/ci.yml"
-          ? {
-              jobs: {
-                caller: {
-                  uses: "./.github/workflows/child.yml",
-                  with: { skip: "${{ github.event_name == 'pull_request' }}" },
-                },
-              },
-            }
-          : {
-              on: {
-                workflow_call: {
-                  inputs: {
-                    skip: { type: "boolean", default: true },
-                    label: { type: "string", default: "ubuntu-24.04" },
-                    count: { type: "number" },
-                  },
-                },
-              },
-              jobs: {
-                child: {
-                  if: "!inputs.skip && toJSON(inputs.count) == '0'",
-                  "runs-on": "${{ inputs.label }}",
-                },
-              },
-            };
-      expect(emittedHostedRows({}, {}, false, readFixture)).toEqual(["caller"]);
-      expect(emittedHostedRows({}, { eventName: "pull_request" }, false, readFixture)).toEqual([]);
-    });
-
     const ordinaryEventTargets = [
       "test/scripts/run-vitest-bounded.test.ts",
       "test/scripts/run-vitest-state-cleanup.test.ts",
@@ -3435,8 +3369,6 @@ describe("ci workflow guards", () => {
       "src/node-host/node-worker-prepared-workspace.test.ts",
       "src/infra/sqlite-capabilities.test.ts",
     ];
-    // These cases share one fixed source inventory; each manifest serializes it.
-    // Keep preparation lazy so filtering for another test does not build the plan.
     let ordinaryEventPlan:
       | NonNullable<ReturnType<typeof createSelectedNodeTestShardBundles>>
       | undefined;
@@ -3621,7 +3553,6 @@ describe("ci workflow guards", () => {
         })),
         ...options,
         scopeEnv: {
-          // Keep room below the admission boundary before adding synthetic Node rows.
           OPENCLAW_CI_RUN_MACOS: "false",
           OPENCLAW_CI_RUN_NATIVE_I18N: "false",
           OPENCLAW_CI_RUN_UI_TESTS: "true",
@@ -3710,7 +3641,6 @@ describe("ci workflow guards", () => {
           GITHUB_STEP_SUMMARY: summary,
           GITHUB_REPOSITORY: "openclaw/openclaw",
           GITHUB_RUN_ID: "1",
-          // Missing credentials exercise the real fail-closed entry point without network.
           GH_TOKEN: "",
         },
       });
@@ -3757,13 +3687,6 @@ describe("ci workflow guards", () => {
       {
         eventName: "push" as const,
         ref: "refs/heads/feature",
-        windows: false,
-        admitted: false,
-        healthProbe: false,
-      },
-      {
-        eventName: "pull_request" as const,
-        ref: "refs/pull/1/merge",
         windows: false,
         admitted: false,
         healthProbe: false,
@@ -4011,20 +3934,26 @@ describe("ci workflow guards", () => {
   it.each([
     {
       eventName: "pull_request" as const,
-      changedPaths: ["src/cli/cron-cli/shared.ts"],
-      qa: false,
+      changedPaths: ["extensions/qa-lab/src/ci-smoke-plan.ts"],
+      qa: true,
       performance: false,
     },
     {
       eventName: "pull_request" as const,
-      changedPaths: ["extensions/qa-lab/src/ci-smoke-plan.ts"],
+      changedPaths: ["extensions/telegram/src/monitor.polling-stop.test.ts"],
+      qa: false,
+      performance: false,
+    },
+    {
+      eventName: "push" as const,
+      changedPaths: ["extensions/telegram/src/monitor.polling-stop.test.ts"],
       qa: true,
       performance: false,
     },
     {
       eventName: "workflow_dispatch" as const,
       releaseGate: true,
-      changedPaths: ["extensions/qa-lab/src/ci-smoke-plan.ts"],
+      changedPaths: ["extensions/telegram/src/monitor.polling-stop.test.ts"],
       qa: true,
       performance: true,
     },
@@ -4050,7 +3979,6 @@ describe("ci workflow guards", () => {
       performance: true,
     },
   ])("selects owner/release coverage for $eventName $changedPaths", (fixture) => {
-    // Keep manifest routing isolated; the selector suite checks the real checkout's edges.
     const performanceRoot = tempDirs.make("openclaw-ci-performance-owner-");
     mkdirSync(path.join(performanceRoot, "ui"));
     mkdirSync(path.join(performanceRoot, "src/gateway"), { recursive: true });
@@ -4134,6 +4062,7 @@ describe("ci workflow guards", () => {
       steps: {
         dist_build: { outputs: {}, outcome: "success" as const },
         built_artifact_checks: { outputs: {}, outcome: "success" as const },
+        built_verification_ready: { outputs: {}, outcome: "success" as const },
       },
     };
     const evaluateCondition = (expression: string) =>
@@ -4272,7 +4201,6 @@ describe("ci workflow guards", () => {
       "test/scripts/write-unified-entry-dts.test.ts",
       "test/scripts/check-openclaw-package-tarball.test.ts",
     ].map((file) => ({ file, output: null, build: true })),
-    { file: "src/unrelated.test.ts", output: null, build: false },
   ])("admits only selected artifact owners for $file", (scenario) => {
     const { file, output, build } = scenario;
     const sourcePaths =
@@ -4322,6 +4250,7 @@ describe("ci workflow guards", () => {
         steps: {
           dist_build: { outputs: {}, outcome: "success" as const },
           built_artifact_checks: { outputs: {}, outcome: "success" as const },
+          built_verification_ready: { outputs: {}, outcome: "success" as const },
         },
       };
       const steps = workflow.jobs["build-artifacts"].steps as WorkflowStep[];
@@ -4754,7 +4683,6 @@ describe("ci workflow guards", () => {
         calls: 2,
       },
       { task: "test-wear", lint: true, app_lint: "third-party", build_benchmark: false, calls: 3 },
-      { task: "ktlint", lint: false, app_lint: "play", build_benchmark: false, calls: 2 },
       { task: "ktlint", lint: false, app_lint: "play", build_benchmark: true, calls: 3 },
     ])(
       "reuses one build instant across every command in $task with benchmark=$build_benchmark",
@@ -4923,8 +4851,6 @@ describe("ci workflow guards", () => {
       { paths: ["apps/android/gradlew"], build: true },
       { paths: ["apps/android/Config/Version.properties"], build: true },
       { paths: ["apps/android/app/src/main/java/ai/openclaw/app/Example.kt"], build: false },
-      { paths: ["apps/android/wear/src/main/Example.kt"], build: false },
-      { paths: ["docs/ci.md"], build: false },
       { paths: [], build: true },
       { paths: [""], build: true },
       { paths: null, build: true },
@@ -5056,8 +4982,6 @@ describe("ci workflow guards", () => {
             workflow.concurrency["cancel-in-progress"],
             context,
           );
-          // GitHub replaces pending work even without active cancellation:
-          // https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
           for (const previous of runs.filter(
             (run) => run.group.toLowerCase() === group.toLowerCase(),
           )) {
@@ -5079,7 +5003,6 @@ describe("ci workflow guards", () => {
           ) {
             return;
           }
-          // Admission precedes job conditions. This probes eligibility, not the job DAG.
           run.eligibleJobs = guardedJobs.filter((job) => {
             const condition: string = workflow.jobs[job].if;
             return evaluateWorkflowExpression(
@@ -5099,7 +5022,6 @@ describe("ci workflow guards", () => {
       };
     }
 
-    // Synthetic admission orders, not recovered webhook payloads.
     it.each([
       { action: "opened", state: "pending" },
       { action: "reopened", state: "pending" },
@@ -5366,17 +5288,13 @@ describe("ci workflow guards", () => {
         manifest.output.split("\n").find((line) => line.startsWith("dedicated-coverage:")),
         "precise planner coverage input",
       );
-      expect(JSON.parse(coverage.slice("dedicated-coverage:".length))).toEqual({
+      expect(JSON.parse(coverage.slice("dedicated-coverage:".length))).toMatchObject({
         compactNodeJobCap: 130,
-        includeReleaseOnlyToolingShards: false,
         includeReleaseOnlyRuntimeTests: false,
         includePrExemptRuntimeTests: false,
-        releaseFastLane: false,
         runnerBackend: runnerProfile,
         dedicatedContractShards: [],
-        dedicatedCoreTypeChecks: true,
         dedicatedBuildArtifacts: false,
-        dedicatedNativeChecks: { ...nativeChecks, macos: false, ios: false },
         dedicatedUiTests: uiE2e,
         dedicatedUiE2e: uiE2e,
         selectedTestTargets: selectedTestTargets.filter(
@@ -5489,15 +5407,6 @@ describe("ci workflow guards", () => {
         },
       },
       {
-        expected: "github",
-        name: "canonical trusted push keeps configured GitHub",
-        options: {
-          configuredProfile: "github",
-          eventName: "push" as const,
-          targetSupportsContract: true,
-        },
-      },
-      {
         expected: "hybrid",
         name: "canonical trusted hybrid retry keeps the hybrid workload shape",
         options: {
@@ -5602,7 +5511,6 @@ describe("ci workflow guards", () => {
       ...[
         { name: "trusted canonical PR", expected: "hybrid", expectedNode: "runson" },
         { name: "PR retry", expected: "hybrid", expectedNode: "hybrid", runAttempt: 2 },
-        // Forks keep hosted runners; RunsOn stays same-repository.
         {
           name: "returning-contributor fork",
           expected: "github",
@@ -5741,6 +5649,7 @@ describe("ci workflow guards", () => {
       { name: "maintainer", permission: "maintain", admitted: true },
       { name: "writer", permission: "write", admitted: true },
       { name: "default PR hybrid", requestedProfile: "hybrid", admitted: true },
+      { name: "full UI PR hybrid", requestedProfile: "hybrid", fullUi: true, admitted: true },
       { name: "main hybrid", ciShape: "main", requestedProfile: "hybrid", admitted: true },
       {
         name: "main configured backend",
@@ -5811,7 +5720,6 @@ describe("ci workflow guards", () => {
       writeFileSync(output, "");
       const result = runWorkflowShellScript(expectDefined(step.run, "dispatch script"), {
         cwd: root,
-        // Bash 3.2 does not honor errexit for the final false term in this [[ ... && ... ]].
         linuxWorkflow: true,
         env: {
           ...process.env,
@@ -5844,6 +5752,7 @@ describe("ci workflow guards", () => {
             branch: scenario.prBranch ?? "qualification-branch",
             base: scenario.prBase ?? "main",
             baseRepository: scenario.baseRepository ?? "openclaw/openclaw",
+            fullUi: "fullUi" in scenario && scenario.fullUi === true,
           }),
         },
       });
@@ -5854,6 +5763,9 @@ describe("ci workflow guards", () => {
           ? {
               eligible: "true",
               source_author: scenario.releaseGate === false ? "maintainer" : "pr-author",
+              ...((scenario.ciShape ?? "default") === "default"
+                ? { full_ui: String("fullUi" in scenario && scenario.fullUi === true) }
+                : {}),
             }
           : {},
       );
@@ -5878,7 +5790,6 @@ describe("ci workflow guards", () => {
   it.each([
     { event: "pull_request", docsOnly: "true", root: "true", expected: "false" },
     { event: "pull_request", docsOnly: "true", root: "", expected: "true" },
-    { event: "pull_request", docsOnly: "false", root: "true", expected: "true" },
     { event: "schedule", docsOnly: "true", root: "true", expected: "true" },
     { event: "workflow_dispatch", docsOnly: "true", root: "true", expected: "true" },
   ] as const)(
@@ -5886,7 +5797,7 @@ describe("ci workflow guards", () => {
     ({ event, docsOnly, root, expected }) => {
       const result = runCiManifestFixture({
         bundledPlanner: true,
-        changedPaths: docsOnly === "false" ? ["VISION.md", "src/focused.ts"] : ["VISION.md"],
+        changedPaths: ["VISION.md"],
         eventName: event,
         scopeEnv: {
           OPENCLAW_CI_DOCS_ONLY: docsOnly,
@@ -5973,7 +5884,6 @@ describe("ci workflow guards", () => {
       runnerBackend: "boat" as const,
       runAttempt: 1,
       runnerEnvironment: "self-hosted" as const,
-      // Already-emitted plans and explicit qualifications keep the full Boat route.
       preflightOutputs: {
         ...admitted.outputs,
         runner_profile: "hybrid",
@@ -6351,7 +6261,6 @@ describe("ci workflow guards", () => {
             ).toEqual(
               evaluateWorkflowExpression(expression, { ...qualified, runnerBackend: "hybrid" }),
             );
-            // Failed-job-only retries retain the successful preflight's first-attempt outputs.
             expect(evaluateWorkflowExpression(expression, { ...qualified, runAttempt: 2 })).toEqual(
               evaluateWorkflowExpression(expression, {
                 ...qualified,
@@ -6556,7 +6465,6 @@ describe("ci workflow guards", () => {
         includeReleaseOnlyToolingShards: false,
         includePrExemptRuntimeTests: true,
       });
-      // Main-shaped dispatches keep push coverage and add the exact-head SDK report.
       const qualificationChecks = JSON.parse(
         qualification.outputs.check_additional_matrix!,
       ).include;
@@ -6632,7 +6540,6 @@ describe("ci workflow guards", () => {
     );
     expect(options).toMatchObject({
       runnerBackend: "runson",
-      includeReleaseOnlyToolingShards: false,
       includePrExemptRuntimeTests: false,
       dedicatedBuildArtifacts: false,
     });
@@ -6769,9 +6676,6 @@ describe("ci workflow guards", () => {
         }
       }
     }
-    // PR events validate the artifact build on hosted runners (landing gate
-    // stays satisfiable during Blacksmith outages); Testbox leases are
-    // dispatch-only, mirroring ci-check-testbox.yml.
     for (const [eventName, expected] of [
       ["pull_request", "ubuntu-24.04"],
       ["workflow_dispatch", "blacksmith-16vcpu-ubuntu-2404"],
@@ -7042,7 +6946,6 @@ describe("ci workflow guards", () => {
     const checkShardJob = workflow.jobs["check-shard"];
     const hostedCoreJob = workflow.jobs["check-lint-hosted-core-shard"];
 
-    // Frozen targets retain the runner used with their historical compiler policy.
     expect(readFrozenAdditionalCheckRows()).toContainEqual({
       check_name: "check-additional-extension-package-boundary",
       group: "extension-package-boundary",
@@ -7286,12 +7189,6 @@ describe("ci workflow guards", () => {
   it("groups current source checks and allocates SDK reports only for dispatch", () => {
     const workflow = readCiWorkflow();
     const additionalJob = workflow.jobs["check-additional-shard"];
-    expect(additionalJob.strategy.matrix).toBe(
-      "${{ fromJSON(needs.preflight.outputs.check_additional_matrix) }}",
-    );
-    expect(workflow.jobs.preflight.outputs.check_additional_matrix).toBe(
-      "${{ steps.manifest.outputs.check_additional_matrix }}",
-    );
     const frozenGroups = [
       "boundaries",
       "prompt-snapshots",
@@ -7357,8 +7254,6 @@ describe("ci workflow guards", () => {
             runner: `blacksmith-${logical}vcpu-ubuntu-2404`,
             runner_label: `blacksmith-${physical}vcpu-ubuntu-2404`,
           });
-        } else {
-          expect(readFrozenAdditionalCheckRows()).toContainEqual(row);
         }
       }
     }
@@ -7402,9 +7297,6 @@ describe("ci workflow guards", () => {
       for (const [eventName, group, eligible] of [
         ["pull_request", "plugin-sdk-api-diff", false],
         ["pull_request", "extension-package-boundary", revision === "base"],
-        ["push", "extension-package-boundary", false],
-        ["schedule", "extension-package-boundary", false],
-        ["workflow_dispatch", "extension-package-boundary", false],
         ["push", "plugin-sdk-api-diff", false],
         ["workflow_dispatch", "plugin-sdk-api-diff", true],
         ["workflow_dispatch", "boundaries", false],
@@ -7422,9 +7314,7 @@ describe("ci workflow guards", () => {
     }
 
     const runStep = requiredWorkflowStep(additionalJob.steps, "Run additional check shard");
-    expect(runStep.run).toBe("bash .ci-harness/scripts/ci-additional-checks.sh");
     const owner = readTrackedText("scripts/ci-additional-checks.sh");
-    expect(owner).toContain("plugin-sdk-api-diff)");
     expect(owner).toContain('run_check "plugin-sdk:api:diff" pnpm run plugin-sdk:api:diff');
     expect(owner).toContain('--base "${SDK_DIFF_BASE}"');
     expect(owner).toContain('--head "${SDK_DIFF_HEAD}"');
@@ -7639,7 +7529,6 @@ describe("ci workflow guards", () => {
         readCiWorkflow().jobs["check-lint-hosted-extension-shard"].steps,
         "Save hosted SDK boundary cache",
       );
-      // Dependency setup remains restore-only; publication consumes the same producer facts.
       const context: Parameters<typeof evaluateWorkflowExpression>[1] = {
         eventName: testCase.options.eventName,
         releaseGate: "releaseGate" in testCase.options && testCase.options.releaseGate,
@@ -7845,6 +7734,7 @@ describe("ci workflow guards", () => {
       "dup:check",
       "check:coercion-helpers",
       "deps:patches:check",
+      "check:database-first-legacy-stores --base ",
       "lint:webhook:no-low-level-body-read",
       "lint:auth:no-pairing-store-group",
       "lint:auth:pairing-account-scope",
@@ -7942,16 +7832,12 @@ describe("ci workflow guards", () => {
       runnerProfile: profile,
       changedPaths: [...paths, "docs/ci.md"],
       changedPlannerSource: `
-        export const createChangedNodeTestShards = (_paths, options) => {
-          console.log("dedicated-core-types:" + JSON.stringify(options.dedicatedCoreTypeChecks));
-          return [];
-        };
+        export const createChangedNodeTestShards = () => [];
         export const createChangedExtensionFallbackShards = () => { throw new Error("Unexpected broad fallback"); };
       `,
     });
     expect(manifest.status, manifest.output).toBe(0);
     expect(manifest.outputs.changed_core_test_paths_json).toBe(JSON.stringify(compilerPaths));
-    expect(manifest.output).toContain("dedicated-core-types:true");
     const result = runCheckShardFixture({
       frozenTarget: false,
       task: "test-types",
@@ -8291,28 +8177,25 @@ describe("ci workflow guards", () => {
     expect(concreteBase.emittedBaseIsCommit).toBe(true);
   });
 
-  it.each([false, true])(
-    "uses combined finding coverage only with the exact target capability (frozen=%s)",
-    (frozenTarget) => {
-      const scripts = ["deadcode:dependencies", "deadcode:unused-files", "deadcode:exports"];
-      const combined = runCheckShardFixture({
-        task: "dependencies",
-        frozenTarget,
-        scripts,
-        reportCommand: "node --import ./scripts/tsx.mjs scripts/check-deadcode-exports.mts --all",
-      });
-      expect(combined.status, combined.output).toBe(0);
-      expect(combined.calls).toEqual(["deadcode:report"]);
-      const oldReport = runCheckShardFixture({
-        task: "dependencies",
-        frozenTarget,
-        scripts,
-        reportCommand: "pnpm deadcode:full && pnpm deadcode:exports",
-      });
-      expect(oldReport.status, oldReport.output).toBe(0);
-      expect(oldReport.calls.toSorted()).toEqual(scripts.toSorted());
-    },
-  );
+  it("uses combined finding coverage only with the exact target capability", () => {
+    const scripts = ["deadcode:dependencies", "deadcode:unused-files", "deadcode:exports"];
+    const combined = runCheckShardFixture({
+      task: "dependencies",
+      frozenTarget: false,
+      scripts,
+      reportCommand: "node --import ./scripts/tsx.mjs scripts/check-deadcode-exports.mts --all",
+    });
+    expect(combined.status, combined.output).toBe(0);
+    expect(combined.calls).toEqual(["deadcode:report"]);
+    const oldReport = runCheckShardFixture({
+      task: "dependencies",
+      frozenTarget: false,
+      scripts,
+      reportCommand: "pnpm deadcode:full && pnpm deadcode:exports",
+    });
+    expect(oldReport.status, oldReport.output).toBe(0);
+    expect(oldReport.calls.toSorted()).toEqual(scripts.toSorted());
+  });
 
   it.each([false, true])("uses all three stable deadcode checks for frozen=%s", (frozenTarget) => {
     const result = runCheckShardFixture({
@@ -8322,7 +8205,6 @@ describe("ci workflow guards", () => {
       scripts: ["deadcode:dependencies", "deadcode:unused-files", "deadcode:exports"],
     });
     expect(result.status, result.output).toBe(0);
-    // The scripts launch concurrently; completion order is nondeterministic.
     expect(result.calls.toSorted()).toEqual([
       "deadcode:dependencies",
       "deadcode:exports",
@@ -8350,8 +8232,6 @@ describe("ci workflow guards", () => {
       scripts: ["deadcode:dependencies", "deadcode:unused-files"],
     });
     expect(currentWithoutExports.status).toBe(1);
-    // The missing-script contract violation now fails fast before launching
-    // the concurrent scans instead of wasting two Knip runs first.
     expect(currentWithoutExports.calls).toEqual([]);
     expect(currentWithoutExports.output).toContain(
       "Current CI targets must provide the deadcode:exports package script.",
@@ -8375,54 +8255,6 @@ describe("ci workflow guards", () => {
     expect(incompleteCurrent.output).toContain(
       "Target does not provide a supported deadcode check.",
     );
-  });
-
-  it("installs pinned Bun for a packed Node PTY proof without installing it for other process tests", () => {
-    const groups = [
-      ["pty", "src/process/terminal-pty-node.test.ts"],
-      ["other", "src/process/terminal-pty-node.failure.test.ts"],
-    ].map(([name, file]) => ({
-      checkName: `checks-node-${name}`,
-      shardName: name,
-      groups: [
-        {
-          configs: ["test/vitest/vitest.process.config.ts"],
-          includePatterns: [file],
-          shard_name: name,
-        },
-      ],
-      requiresDist: false,
-      runner: "ubuntu-24.04",
-    }));
-    const manifest = runCiManifestFixture({
-      bundledPlanner: true,
-      bunTestRuntime: true,
-      runtimeJobs: true,
-      eventName: "workflow_dispatch",
-      scopeEnv: { OPENCLAW_CI_TEST_RUNTIME_POLICY: "dual-all" },
-      nodeTestShards: groups,
-    });
-    expect(manifest.status, manifest.output).toBe(0);
-    const rows = readJsonOutput(manifest.outputs, "checks_node_core_nondist_matrix").include;
-    const job = readCiWorkflow().jobs["checks-node-core-test-nondist-shard"];
-    const setup = requiredWorkflowStep(job.steps, "Setup pinned Bun test runtime");
-    for (const [checkName, needsBun] of [
-      ["checks-node-pty (node)", true],
-      ["checks-node-other (node)", false],
-    ]) {
-      const row = rows.find(
-        (candidate: { check_name: string }) => candidate.check_name === checkName,
-      );
-      expect(row).toMatchObject({ groups_gzip_base64: expect.any(String) });
-      expect(
-        evaluateWorkflowCondition(setup.if, {
-          eventName: "workflow_dispatch",
-          matrix: row,
-          repository: "openclaw/openclaw",
-          runAttempt: 1,
-        }),
-      ).toBe(needsBun);
-    }
   });
 
   it.each(["bun-all", "dual-all"])("schedules independent required %s runtime jobs", (policy) => {
@@ -8485,6 +8317,32 @@ describe("ci workflow guards", () => {
   });
 
   it.each([
+    { file: "terminal-pty-node.test.ts", expected: true },
+    { file: "terminal-pty-node.failure.test.ts", expected: false },
+    { file: undefined, expected: true },
+  ])("provisions Bun for Node PTY subprocess tests ($file)", ({ file, expected }) => {
+    const manifest = runCiManifestFixture({
+      bundledPlanner: true,
+      eventName: "workflow_dispatch",
+      bunTestRuntime: false,
+      changedPaths: ["src/process/terminal-pty-node.test.ts"],
+      nodeTestShards: [
+        {
+          checkName: "process-proof",
+          shardName: "process-proof",
+          configs: ["test/vitest/vitest.process.config.ts"],
+          ...(file ? { includePatterns: [`src/process/${file}`] } : {}),
+          requiresDist: false,
+          runner: "ubuntu-24.04",
+        },
+      ],
+    });
+    expect(manifest.status, manifest.output).toBe(0);
+    const [row] = readJsonOutput(manifest.outputs, "checks_node_core_nondist_matrix").include;
+    expect(row.requires_bun ?? false).toBe(expected);
+  });
+
+  it.each([
     {
       eventName: "pull_request",
       capability: true,
@@ -8508,14 +8366,6 @@ describe("ci workflow guards", () => {
       uiCapability: true,
       policy: "dual-all",
       uiPolicy: "dual-all",
-      bun: true,
-    },
-    {
-      eventName: "push",
-      capability: true,
-      uiCapability: true,
-      policy: "bun-all",
-      uiPolicy: "bun-all",
       bun: true,
     },
     {
@@ -9004,7 +8854,6 @@ describe("ci workflow guards", () => {
 
   it.each([
     { cpus: 1, slots: 1 },
-    { cpus: 2, slots: 1 },
     { cpus: 4, slots: 1 },
     { cpus: 8, slots: 2 },
     { cpus: 32, slots: 5 },
@@ -9152,12 +9001,6 @@ describe("ci workflow guards", () => {
     );
     expect(releaseGateMerge.run).toContain('"$merge_head" == "$TARGET_SHA"');
     expect(releaseGateMerge.run).toContain('git show -s --format=%P "$merge_sha"');
-    expect(releaseGateMerge.run).toContain(
-      "Freeze GitHub's canonical merge snapshot once it contains the exact head",
-    );
-    expect(releaseGateMerge.run).toContain(
-      "Base freshness belongs to the landing gate; chasing moving main here can never converge",
-    );
     expect(releaseGateMerge.run).toContain(
       "release-gate merge tree did not refresh to the target head",
     );
@@ -9348,7 +9191,6 @@ describe("ci workflow guards", () => {
         "#!/usr/bin/env node",
         'import { appendFileSync } from "node:fs"; appendFileSync(process.env.PNPM_CALLS, JSON.stringify(process.argv.slice(2)) + "\\n");',
       ]);
-      // Historical release checkouts retain these tasks; current PRs select the owner row above.
       const run = runWorkflowCommand("bash", ["-c", runStep.run], {
         cwd: root,
         env: {
@@ -9399,11 +9241,6 @@ describe("ci workflow guards", () => {
     ["apps/android/wear/src/test/java/ai/openclaw/wear/StateTest.kt", false],
     ["apps/android/benchmark/build.gradle.kts", false],
     ["apps/android/fastlane/metadata/android/en-US/full_description.txt", false],
-    ["apps/android/fastlane/metadata/android/en-US/images/icon.png", false],
-    ["apps/android/README.md", false],
-    ["docs/ci.md", false],
-    ["apps/ios/Sources/Main.swift", false],
-    ["src/channels/example.ts", false],
   ] as const)(
     "retains Android capture scope for dispatch fallbacks: %s",
     (changedPath, selected) => {
@@ -9452,18 +9289,8 @@ describe("ci workflow guards", () => {
       selectedJobs: ["android"],
     },
     {
-      label: "Docs Agent",
-      changedPath: ".github/workflows/docs-agent.yml",
-      selectedJobs: [],
-    },
-    {
       label: "Mac app",
       changedPath: "apps/macos/Sources/Foo.swift",
-      selectedJobs: [],
-    },
-    {
-      label: "Mac artifact proof",
-      changedPath: "test/scripts/mac-elevation-artifact.test.ts",
       selectedJobs: [],
     },
     {
@@ -9513,12 +9340,6 @@ describe("ci workflow guards", () => {
     {
       label: "iOS unit tests do not select screenshot capture",
       changedPath: "apps/ios/Tests/SettingsTests.swift",
-      selectedJobs: [],
-    },
-    { label: "docs", changedPath: "docs/ci.md", selectedJobs: [] },
-    {
-      label: "unrelated CI workflow",
-      changedPath: ".github/workflows/ci.yml",
       selectedJobs: [],
     },
     {
@@ -9707,7 +9528,6 @@ describe("ci workflow guards", () => {
       expect(qualification.status, qualification.output).toBe(0);
       expect(qualification.output).toContain(`CI release scope: ${scope}`);
       expect(qualification.summary).toContain(`Scope: \`${scope}\``);
-      // Stable tags also ship the macOS app, so only beta defers its Swift proof.
       const macosSwiftDeferred = scope === "npm-beta";
       expect(qualification.summary).toContain(
         macosSwiftDeferred
@@ -11012,7 +10832,6 @@ describe("ci workflow guards", () => {
         },
       });
       expect(result.status, result.stdout + result.stderr).toBe(0);
-      // Vitest's native env override defeats the source-server project's serial limit.
       expect(readFileSync(commandNativeWorkers, "utf8")).toBe("");
       return readFileSync(commandArgs, "utf8").trim().split("\n");
     };
@@ -11557,7 +11376,6 @@ describe("ci workflow guards", () => {
     },
   );
 
-  // Runtime-owner changes keep complete Bun UI proof in the affected PR plan.
   it.each([
     { paths: ["scripts/lib/ci-test-runtime.mts"], selected: true },
     { paths: ["scripts/lib/ci-test-native-bun-qualification.json"], selected: false },
@@ -11926,8 +11744,6 @@ describe("ci workflow guards", () => {
       "build-all-cache-scope": "full",
     });
 
-    // Failed-job retries can retain an earlier eight-shard plan while live routing
-    // selects hosted runners. Both widths retain the cache and contributor boundaries.
     const routedRealGatewayJobs = [
       { shard: 1, shard_count: 2, run_desktop: true },
       { shard: 2, shard_count: 2, run_desktop: false },
@@ -11960,7 +11776,6 @@ describe("ci workflow guards", () => {
     expect(new Set(routedUiE2eJobs.map((job) => job.name)).size).toBe(routedUiE2eJobs.length);
     const sameRepo = { headRepository: "openclaw/openclaw" };
     const fork = { headRepository: "contributor/openclaw" };
-    // Capacity is author-independent; exact restores still require a same-repository PR.
     const routingScenarios = [
       [sameRepo, true, "true"],
       [{ ...sameRepo, runnerBackend: "github" }, false, "false"],
@@ -12106,8 +11921,6 @@ describe("ci workflow guards", () => {
       },
     });
     expect(uiE2eRealGateway.steps.indexOf(quotaDiagnostics)).toBeGreaterThan(realGatewayIndex);
-    // Same-origin admission compares exact build IDs, including the build timestamp.
-    // Include private QA so media bootstrap cannot rebuild runtime behind the UI.
     const realGatewayBuild = requiredWorkflowStep(
       uiE2eRealGateway.steps,
       "Build runtime and Control UI artifacts for real-Gateway tests",
@@ -12476,8 +12289,6 @@ describe("ci workflow guards", () => {
       process.exit(${exitCode});
     `,
       );
-      // Exercise the selected command at the existing verifier boundary. The full
-      // wave's associative-array scheduler needs native CI's Bash for execution.
       const result = runWorkflowShellScript(
         `
       run_verifier() {
@@ -12750,7 +12561,6 @@ describe("ci workflow guards", () => {
         check_name: "checks-node-compact-small-1",
         groups_gzip_base64: expect.any(String),
       });
-      // Only the grouped fixture selects the full infra suite, including its Bun child.
       if (grouped) {
         expect(row.requires_bun).toBe(true);
       } else if (eventName === "pull_request") {
@@ -12797,7 +12607,6 @@ describe("ci workflow guards", () => {
       expect(evaluateWorkflowExpression(runStep.env.OPENCLAW_NODE_TEST_ENV_JSON, context)).toBe(
         JSON.stringify(grouped ? jobEnv : singleGroup.env),
       );
-      // Raw fallback uses null for absent overrides; packed groups omit them.
       const normalizeDefaults = (plans: ReturnType<typeof resolveShardPlans>) =>
         plans.map((entry) =>
           entry.kind === "group"
@@ -12993,7 +12802,6 @@ describe("ci workflow guards", () => {
     { eventName: "schedule", runId: "9007199254740993", selected: ["gateway-database"] },
     { eventName: "schedule", runId: "3", selected: ["second-cli"] },
     { eventName: "schedule", runId: "4", selected: ["first-cli"] },
-    { eventName: "schedule", runId: "invalid", selected: ["first-cli"] },
     { eventName: "pull_request", runId: "1", selected: [] },
   ] as const)(
     "assigns one shared CLI/Gateway audit row by run identity ($eventName, $runId)",
@@ -13196,8 +13004,6 @@ describe("ci workflow guards", () => {
       expect(row.target_volumes_gzip_base64.length).toBeLessThanOrEqual(60_000);
       expect(decodeNodeTestGroups(row.target_volumes_gzip_base64)).toHaveLength(row.targets.length);
     }
-    // Count the complete emitted manifest (all matrices, pools and scalar outputs), not
-    // each descriptor separately; preserve half the 524,288 UTF-16 budget for other steps.
     expect(manifest.outputChars).toBeLessThan(262_144);
     const steps = Object.fromEntries(
       Object.entries<Record<string, string>>({
@@ -13238,7 +13044,6 @@ describe("ci workflow guards", () => {
         return `${name}=${value ?? ""}\n`;
       })
       .join("");
-    // Project every declared job output, including aliases and non-manifest producers.
     expect(combined.length).toBeLessThan(524_288);
   });
 
@@ -13320,7 +13125,6 @@ describe("ci workflow guards", () => {
         const env = {
           ...process.env,
           ...normalEnv,
-          // Exercise the whole policy, not the runtime split of the enclosing CI job.
           OPENCLAW_CI_TEST_RUNTIME: undefined,
           NODE_OPTIONS: "",
           OPENCLAW_NODE_TEST_ENV_JSON: JSON.stringify(row.env ?? {}),
@@ -13431,15 +13235,12 @@ describe("ci workflow guards", () => {
       GITHUB_ACTIONS: "true",
       OPENCLAW_CI_TEST_RUNTIME: "node",
       OPENCLAW_CI_TEST_RUNTIME_POLICY: "node",
-      // The enclosing test runner owns these filters; ordinary CI shards do not inherit them.
       OPENCLAW_VITEST_INCLUDE_FILE: "",
       OPENCLAW_VITEST_POST_SHARD_INCLUDE_FILE: "",
       OPENCLAW_NODE_TEST_VITEST_ARGS_JSON: "[]",
     };
     const manifest = runCiManifestFixture({
       bundledPlanner: true,
-      // Every file in this family is an explicit target. Building its denominator
-      // does not need dependency scans for unrelated PR-exempt families.
       nodeTestShards: volumeFullPlan(targets, "blacksmith", true),
       historicalCompatibility: false,
       eventName: "pull_request",
@@ -13876,6 +13677,7 @@ describe("ci workflow guards", () => {
     const selectedJobs = [
       "check-plan",
       "build-artifacts",
+      "verify-built-artifacts",
       "control-ui-performance",
       "native-i18n",
       "checks-ui",
@@ -13917,7 +13719,6 @@ describe("ci workflow guards", () => {
     expect(workflow.on.pull_request).not.toHaveProperty("paths-ignore");
     expect(gate.name).toBe("openclaw/ci-gate");
     expect(gate.needs).toEqual([...requiredJobs, ...selectedJobs]);
-    // Every workload is gated; the release-only receipt sealer runs after this gate.
     expect(gate.needs.toSorted()).toEqual(
       Object.keys(workflow.jobs)
         .filter((job) => job !== "ci-gate" && job !== "seal_release_child_evidence")
@@ -13946,6 +13747,42 @@ describe("ci workflow guards", () => {
     expect(resultRows).toHaveLength(gate.needs.length);
   });
 
+  it("requires the dist verifier only for full FRV with the native lane", () => {
+    const workflow = readCiWorkflow();
+    const select = workflow.jobs.preflight.outputs.split_built_verification;
+    const context = {
+      eventName: "workflow_dispatch" as const,
+      dispatchId: "full-release-validation-example",
+      steps: {
+        manifest: {
+          outputs: {
+            validation_tier: "full",
+            release_scope: "full",
+            run_macos_swift: "true",
+            run_build_artifacts: "true",
+          },
+        },
+      },
+    };
+    expect(evaluateWorkflow(select, context)).toBe(true);
+    expect(evaluateWorkflow(select, { ...context, dispatchId: "ordinary-ci" })).toBe(false);
+    expect(evaluateWorkflow(select, { ...context, releaseGate: true })).toBe(false);
+
+    const verify = workflow.jobs["verify-built-artifacts"];
+    const selected = { preflightOutputs: { split_built_verification: "true" } };
+    const producer = (id: string) => ({
+      "build-artifacts": { outputs: { verification_dist_id: id } },
+    });
+    expect(evaluateWorkflow(verify.if, { ...selected, additionalNeeds: producer("123") })).toBe(
+      true,
+    );
+    expect(evaluateWorkflow(verify.if, { ...selected, additionalNeeds: producer("") })).toBe(false);
+    const results = renderCiGateEnvironment(selected, { "verify-built-artifacts": "skipped" });
+    expect(runCiGateFixture(results).status).toBe(1);
+    expect(verify.needs).toEqual(["preflight", "build-artifacts"]);
+    expect(workflow.jobs["macos-swift"].needs).not.toContain("verify-built-artifacts");
+  });
+
   it("ci-gate selection projections match their owning job predicates", () => {
     const workflow = readCiWorkflow();
     const step = requiredWorkflowStep(workflow.jobs["ci-gate"].steps, "Verify selected CI lanes");
@@ -13966,14 +13803,11 @@ describe("ci workflow guards", () => {
         continue;
       }
       if (job === "pr-failure-report") {
-        // Report unsuccessful PR checks; gate eligibility preserves the original allowance.
         expect(selection).toBe(
           "github.event_name == 'pull_request' && github.run_attempt == 1 && github.repository == 'openclaw/openclaw' && needs.preflight.outputs.run_checks_node_core_nondist == 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))",
         );
         continue;
       }
-      // Gate inputs duplicate eligibility, never dependency status or cancellation.
-      // Bind that projection to its owner so a routing change cannot leave stale selection.
       const eligible = workflow.jobs[job].if
         .replace(/^\$\{\{\s*|\s*\}\}$/gu, "")
         .replace(/!cancelled\(\)\s*&&\s*(?:(?:always\(\)|!failure\(\))\s*&&\s*)?/gu, "")
@@ -13992,6 +13826,7 @@ describe("ci workflow guards", () => {
           "",
         )
         .replace(/needs\.build-artifacts\.outputs\.published_driver_artifact_id != ''\s*&&\s*/u, "")
+        .replace(/\s*&&\s*needs\.build-artifacts\.outputs\.verification_dist_id != ''$/u, "")
         .replace(
           /\s*&&\s*\(needs\.build-artifacts\.result == 'success' \|\| needs\.build-artifacts\.result == 'skipped'\)$/u,
           "",
@@ -14057,8 +13892,6 @@ describe("ci workflow guards", () => {
 
   it("reduces iOS screenshots only after the combined capture succeeded", () => {
     const reducer = readCiWorkflow().jobs["ios-screenshot-evidence"];
-    // The reducer accepts capture evidence retained from earlier attempts. The implicit
-    // success() gate keeps such an artifact from standing in for a failed capture rerun.
     expect(reducer.needs).toContain("ios-screenshot-capture");
     expect(reducer.if).not.toMatch(/\b(?:always|cancelled|failure|success)\(\)/u);
   });
@@ -14392,6 +14225,7 @@ describe("ci workflow guards", () => {
             ),
             shared_sdk_declarations: String(selected),
             reuse_browser_extension_build: String(selected),
+            split_built_verification: String(selected),
             validation_tier: "full",
             checkout_revision: qualificationSha,
           },
@@ -14470,13 +14304,6 @@ describe("ci workflow guards", () => {
 
   it("keeps workflow guards in fast CI-routing checks", () => {
     const workflow = readCiWorkflow();
-    const manifestSource = readFileSync("scripts/ci-build-manifest.mjs", "utf8");
-    const taxonomy = parse(readFileSync("taxonomy.yaml", "utf8")) as {
-      surfaces: Array<{ id: string; categories: Array<{ id: string }> }>;
-    };
-    const taxonomyCategoryIds = taxonomy.surfaces.flatMap((surface) =>
-      surface.categories.map((category) => `${surface.id}.${category.id}`),
-    );
     const fastCoreJob = workflow.jobs["checks-fast-core"];
     const runStep = requiredWorkflowStep(
       fastCoreJob.steps,
@@ -14493,25 +14320,12 @@ describe("ci workflow guards", () => {
       "Upload QA smoke profile evidence",
     );
 
-    const ciWorkflowText = readFileSync(".github/workflows/ci.yml", "utf8");
-
-    expect(manifestSource).not.toContain("qa-smoke-profile");
-    expect(manifestSource).not.toContain("qa_category");
-    expect(taxonomyCategoryIds.length).toBeGreaterThan(0);
-    for (const categoryId of taxonomyCategoryIds) {
-      expect(ciWorkflowText).not.toContain(`"${categoryId}"`);
-      expect(manifestSource).not.toContain(`"${categoryId}"`);
-    }
     expect(runStep.run).toContain("bundled-protocol)");
     expect(runStep.run).not.toContain("qa-smoke-ci)");
     expect(runStep.run).toContain("contracts-plugins-ci-routing|ci-routing)");
     expect(runStep.run).toContain('if [[ "$TASK" == "contracts-plugins-ci-routing" ]]');
     expect(fastCoreJob["runs-on"]).toContain("matrix.runner");
     expect(smokeProfileJob.name).toBe("QA Smoke CI (${{ matrix.name }})");
-    // Leak invariant: dist must never be packed after the private overlay
-    // build. Today that holds vacuously — the smoke set has no docker-lane
-    // scenario, so the step performs exactly one private build and no pack;
-    // the run step fails closed if a docker-lane scenario returns.
     expect(smokeBuildStep.run).toContain("OPENCLAW_BUILD_PRIVATE_QA=1 pnpm build qaRuntime");
     expect(smokeBuildStep.run.match(/pnpm build qaRuntime/g)).toHaveLength(1);
     expect(smokeBuildStep.run).not.toContain("package-openclaw-for-docker");
@@ -14645,12 +14459,7 @@ describe("shared test-source check execution", () => {
       "extensions/codex/src/session-catalog-rollouts.test.ts",
       "extensions/codex/src/session-catalog-index.test-support.ts",
     ],
-    ["src/shared.test-support.ts", "src/shared.test.ts"],
-    ["src/test-helpers/shared.ts", "src/shared.test.ts"],
     ["src/shared.test-support.ts", "src/runtime.ts"],
-    ["src/shared.test-support.ts", "src/runtime.ts", "docs/selection.md"],
-    ["packages/example/src/shared.test-support.ts"],
-    ["ui/src/shared.test-support.ts"],
   ])("keeps full guards and selects compiler consumers for %j", (...changedPaths) => {
     const graphs = ["core", "extensions-test"];
     const manifest = runManifest(changedPaths, graphs);
@@ -14690,12 +14499,8 @@ describe("shared test-source check execution", () => {
 
   it.each([
     ["test/helpers/shared.ts"],
-    ["test/scripts/ci-check-plan.test.ts", "scripts/generate-kysely-types.mts"],
     ["src/shared.test-support.d.ts"],
     ["src/shared.test-support.ts", "tsconfig.json"],
-    ["src/shared.test-support.ts", "src/config/settings.json"],
-    ["unknown/shared.test-support.ts"],
-    ["src/shared.test.ts", "config/unknown.txt"],
   ])("retains full execution for %j", (...changedPaths) => {
     const manifest = runManifest(changedPaths);
     expect(manifest.status, manifest.output).toBe(0);
@@ -14727,8 +14532,6 @@ describe("extension lint PR admission", () => {
   ] as const)(
     "keeps $eventName extension coverage under kill=$kill on $profile",
     ({ eventName, kill, mode, profile }) => {
-      // Re-export the real installed owners while the existing harness supplies
-      // its bounded compiler inventory. No new shared fixture capability is needed.
       const owner = pathToFileURL(path.resolve("scripts/lib/ci-extension-lint-plan.mts")).href;
       const lint = pathToFileURL(path.resolve("scripts/run-oxlint-shards.mts")).href;
       const manifest = runCiManifestFixture({

@@ -107,7 +107,6 @@ const TelegramGroupSchema = buildGroupEntrySchema({
   errorPolicy: TelegramErrorPolicySchema,
 });
 
-// Root and per-account config share this exact group schema in published declarations.
 type OptionalTelegramGroupsSchema = z.ZodOptional<
   z.ZodRecord<z.ZodString, z.ZodOptional<typeof TelegramGroupSchema>>
 >;
@@ -282,7 +281,6 @@ const TelegramAccountSchemaBase = z
   })
   .strict();
 
-// DM policy validation below uses each account's effective inherited allowFrom.
 const TelegramAccountSchema = TelegramAccountSchemaBase.superRefine(validateTelegramCustomCommands);
 
 export const TelegramConfigSchema = TelegramAccountSchemaBase.extend({

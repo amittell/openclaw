@@ -1,5 +1,3 @@
-// Runs the type checker (tsrs; tsgo where tsrs ships no binary) through local resource
-// policy and sparse-checkout guards.
 import type { ChildProcess, StdioOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -21,16 +19,25 @@ import { runManagedCommand } from "./lib/managed-child-process.mts";
 import { readPositiveEnvInt } from "./lib/numeric-options.mjs";
 import { findRepoRoot } from "./lib/repo-root.mjs";
 import {
+  TSGO_CI_ADDITIONAL_GRAPHS,
+  TSGO_CORE_TEST_SHARDS,
+  TSGO_ROOT_TEST_SHARDS,
+} from "./lib/tsgo-core-test-shards.mts";
+import {
   getSparseTsgoGuardError,
   isMetadataOnlyCommand,
   shouldSkipSparseTsgoGuardError,
 } from "./lib/tsgo-sparse-guard.mts";
 import { prepareProtocolValidators } from "./prepare-protocol-validators.mjs";
 
-// Declared locally, as sibling scripts do, rather than imported from packages/:
-// a static import there resolves before the sparse-checkout guard can report a
-// missing project, turning a clean skip into ERR_MODULE_NOT_FOUND. Mirrors
-// normalization-core's MAX_TIMER_TIMEOUT_MS.
+const SERIAL_TEST_CONFIGS = [
+  ...TSGO_CI_ADDITIONAL_GRAPHS.filter(({ name }) => name === "extensions-test").map(
+    ({ config }) => config,
+  ),
+  ...TSGO_CORE_TEST_SHARDS.map(({ config }) => config),
+  ...TSGO_ROOT_TEST_SHARDS.map(({ config }) => config),
+];
+
 const MAX_TIMER_TIMEOUT_MS = 2_147_000_000;
 
 export function resolveTsgoTimeoutMs(env: NodeJS.ProcessEnv): number | undefined {
@@ -43,11 +50,11 @@ export function resolveTsgoTimeoutMs(env: NodeJS.ProcessEnv): number | undefined
   );
 }
 
-/** Prepare one compiler invocation; the caller owns its process group and deadline. */
 export async function prepareTsgoCommand(
   args: string[],
   baseEnv: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
+  graphConcurrency = 1,
 ) {
   const sparseGuardError = getSparseTsgoGuardError(args, { cwd });
   if (sparseGuardError) {
@@ -61,11 +68,18 @@ export async function prepareTsgoCommand(
 
   const root = findRepoRoot(cwd) ?? cwd;
   const project = readFlagValue(args, "-p") ?? readFlagValue(args, "--project");
-  const coreProject =
-    !isMetadataOnlyCommand(args) &&
-    project !== undefined &&
-    path.resolve(cwd, project) === path.join(root, "tsconfig.core.json");
-  const memoryCapacityBytes = coreProject
+  const projectPath =
+    project === undefined || isMetadataOnlyCommand(args) ? undefined : path.resolve(cwd, project);
+  const productionProject = (["core", "extensions"] as const).find(
+    (name) => projectPath === path.join(root, `tsconfig.${name}.json`),
+  );
+  // The serial budget assumes only one test compiler graph in this runner.
+  const serialTestProject =
+    projectPath !== undefined &&
+    graphConcurrency === 1 &&
+    SERIAL_TEST_CONFIGS.some((config) => projectPath === path.join(root, config));
+  const boundedProject = productionProject ?? (serialTestProject ? "test" : undefined);
+  const memoryCapacityBytes = boundedProject
     ? (await import("./lib/process-memory.mts")).readProcessMemoryCapacity({}).capacityBytes
     : undefined;
   const hostResources = {
@@ -78,10 +92,9 @@ export async function prepareTsgoCommand(
     args,
     resolveLocalCheckEnv(baseEnv),
     hostResources,
-    coreProject,
+    boundedProject,
   );
 
-  // Subdirectories share checkout ownership, but another checkout's install never does.
   const compilerPath = resolveRepoToolBinPath(
     resolveTypeCheckTool(process.platform, process.arch, env, finalArgs),
     { cwd: root },
@@ -104,7 +117,6 @@ export async function prepareTsgoCommand(
   };
 }
 
-/** The caller holds artifact ownership until this compiler and its output are joined. */
 export async function runPreparedTsgoCommand(
   command: NonNullable<Awaited<ReturnType<typeof prepareTsgoCommand>>>,
   evidence: { evidenceId?: string; onEvidence?: () => void } = {},
@@ -117,8 +129,6 @@ export async function runPreparedTsgoCommand(
     if (tsBuildInfoFile) {
       fs.mkdirSync(path.dirname(path.resolve(command.cwd, tsBuildInfoFile)), { recursive: true });
     }
-    // Managed cleanup forwards SIGTERM before bounded SIGKILL escalation, then
-    // joins the compiler group and output before reporting a timeout.
     const config = readFlagValue(command.args, "-p") ?? readFlagValue(command.args, "--project");
     const capture =
       command.env.OPENCLAW_CI_STATIC_EVIDENCE === "1" &&
@@ -167,7 +177,6 @@ export async function runPreparedTsgoCommand(
         : {}),
     };
     const metricsDir = command.env.OPENCLAW_TSGO_METRICS_DIR?.trim();
-    // Keep CI output capture and cleanup callbacks on the same managed invocation.
     const code = metricsDir
       ? await (
           await import("./lib/tsgo-performance.mts")
@@ -198,7 +207,6 @@ export async function runPreparedTsgoCommand(
     console.error(
       `[tsgo] no completion after ${command.timeoutMs}ms; killed the tsgo process tree. Raise OPENCLAW_TSGO_TIMEOUT_MS for intentionally longer builds, or unset it to disable the watchdog.`,
     );
-    // CI collectors stop admitting work for watchdog exit 124.
     return 124;
   }
 }
@@ -215,7 +223,6 @@ async function main(): Promise<void> {
   if (!command) {
     return;
   }
-  // Preflight must refuse or skip before installed bootstrap dependencies load.
   const { withDistArtifactOwnership } = await import("./lib/dist-artifact-ownership.mts");
   const id = randomUUID();
   const evidenceId = `${id}:0`;

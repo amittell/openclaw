@@ -5,7 +5,6 @@ import { currentSqliteWorkerOperationAdmission } from "./sqlite-worker-operation
 
 export { SQLITE_WORKER_ADMISSION_DEADLINE_MS } from "./sqlite-worker-contract.js";
 
-/** The operation must finish rollback before a timed-out attempt can be replayed. */
 export function retrySqliteWorkerAdmission<T>(
   operation: () => T,
   {

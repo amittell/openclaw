@@ -47,6 +47,7 @@ import { prepareGatewayRecipientProfile } from "../expected-profile.js";
 import { operatorSessionCap } from "../operator-role-policy.js";
 import * as sharingFactsRead from "../session-sharing-facts-read.js";
 import { sharingPolicyClient } from "../session-sharing.test-utils.js";
+import { broadcastChatDelta } from "./chat-broadcast.js";
 import { createHistoryReadContext } from "./chat-history.test-helpers.js";
 import {
   callCron as invokeCron,
@@ -55,6 +56,7 @@ import {
   historyRecord,
   persistRuns as persistHistory,
 } from "./cron-read.test-support.js";
+import { registerActiveRpcSourceForTest } from "./rpc-source-fixtures.test-support.js";
 import { disposeSessionReadContexts } from "./sessions-read-cache.test-support.js";
 import type { GatewayRequestHandlerOptions } from "./types.js";
 
@@ -261,7 +263,6 @@ it("pages the exact archived Cron generation for a limited caller without main-t
       const stored = runOpenClawStateWriteTransaction(
         ({ db }) => readCronRunRecordsInDatabase(db, job.id, record.runId)[0],
       );
-      // Existing clients retain cursors across upgrades; the ordered identity bytes stay stable.
       const expectedBinding = createHash("sha256")
         .update(
           JSON.stringify([
@@ -439,7 +440,6 @@ it("refuses ambiguous timestamps and cursors moved to another recorded run", () 
     ] as const) {
       expect((await query(selector)).ok).toBe(ok);
     }
-    // An incomplete duplicate must not make an otherwise ambiguous public run selectable.
     const { sessionId: _sessionId, ...incompleteDetail } = detail;
     persistHistory([
       {
@@ -585,7 +585,6 @@ it("reads retained history while the successor's root write is pending", () =>
           { sessionId: "queued-successor", updatedAt: 3 },
           { assertCommitAllowed: granted.resolve },
         );
-        // Finish the binding read at the final grant, before the worker's commit reply.
         await awaitGateBeforeSettlement(granted.promise, write, "successor skipped commit grant");
         return selected;
       });
@@ -793,4 +792,41 @@ it("keeps completed history stable as a successor replaces the root and finishes
     expect(reads).toBe(2);
     expect(result.ok, JSON.stringify(result.calls)).toBe(true);
     expectMessages(result, "Latest run only");
+  }));
+
+it("reads a recorded Cron transcript while the successor replaces its live buffer", () =>
+  withCronTranscript(async ({ latest, baseKey, cron, storePath, query }) => {
+    const runId = "successor-buffer";
+    await registerActiveRpcSourceForTest(
+      runId,
+      { controlUiVisible: true },
+      {
+        sessionKey: baseKey,
+        sessionId: latest.sessionId,
+        agentId: "main",
+        storeScope: resolveSessionStorePathCore(undefined, { agentId: "main" }),
+      },
+    );
+    const replaceBuffer = () => {
+      context.chatRunState.clearRun(runId);
+      broadcastChatDelta({
+        context,
+        runId,
+        sessionKey: baseKey,
+        text: "Successor only",
+        isCurrent: () => true,
+      });
+    };
+    const context = await createHistoryReadContext({
+      cron,
+      cronStorePath: storePath,
+      readChatStartupProjection: async () => {
+        replaceBuffer();
+        return undefined;
+      },
+    });
+    replaceBuffer();
+    const result = await query({ runId: "public-old-run" }, {}, context);
+    expect(result.ok, JSON.stringify(result.calls)).toBe(true);
+    expectMessages(result, "Old first", "Old second", "Old last");
   }));

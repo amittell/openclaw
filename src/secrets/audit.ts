@@ -46,7 +46,6 @@ import { listSecretsDotEnvPaths } from "./storage-paths.js";
 import { listAgentModelsJsonPaths } from "./storage-scan.js";
 import { discoverConfigSecretTargets } from "./target-registry.js";
 
-/** Stable finding codes emitted by `openclaw secrets audit`. */
 type SecretsAuditCode =
   | "PLAINTEXT_FOUND"
   | "REF_UNRESOLVED"
@@ -55,10 +54,8 @@ type SecretsAuditCode =
   | "STORE_PLAINTEXT_RESIDUE"
   | "LEGACY_RESIDUE";
 
-/** Audit severity used for CLI output and check-mode exit behavior. */
 type SecretsAuditSeverity = "info" | "warn" | "error"; // pragma: allowlist secret
 
-/** One secret audit finding with file/path context. */
 type SecretsAuditFinding = {
   code: SecretsAuditCode;
   severity: SecretsAuditSeverity;
@@ -69,10 +66,8 @@ type SecretsAuditFinding = {
   profileId?: string;
 };
 
-/** Overall audit state derived from findings and unresolved refs. */
 type SecretsAuditStatus = "clean" | "findings" | "unresolved"; // pragma: allowlist secret
 
-/** Structured report returned by the secrets audit command. */
 type SecretsAuditReport = Awaited<ReturnType<typeof runSecretsAudit>>;
 
 type RefAssignment = {
@@ -252,7 +247,6 @@ function collectModelsJsonSecrets(params: {
       return;
     }
     params.collector.filesScanned.add(params.modelsJsonPath);
-    // JSON parser causes can quote credential bytes from models.json.
     const detail =
       error instanceof JsonFileReadError && error.reason === "parse" ? error.message : error;
     params.collector.findings.push({
@@ -415,11 +409,8 @@ async function collectUnresolvedRefFindings(params: {
         }
         continue;
       }
-      // Fall back to per-ref resolution for provider-specific pinpoint errors.
     }
 
-    // Batch resolution is cheaper, but individual fallback gives path-specific diagnostics when
-    // a provider returns mixed id failures.
     const tasks = selectedRefs.refsToResolve.map(
       (ref) => async (): Promise<{ key: string; resolved: unknown }> => ({
         key: secretRefKey(ref),
@@ -520,7 +511,6 @@ function summarizeFindings(findings: SecretsAuditFinding[]) {
   };
 }
 
-/** Runs a secrets audit over config/auth stores and returns structured findings. */
 export async function runSecretsAudit(
   params: {
     env?: NodeJS.ProcessEnv;
@@ -647,7 +637,6 @@ export async function runSecretsAudit(
   };
 }
 
-/** Maps audit results to CLI exit codes. */
 export function resolveSecretsAuditExitCode(report: SecretsAuditReport, check: boolean): number {
   if (report.summary.unresolvedRefCount > 0) {
     return 2;

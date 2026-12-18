@@ -82,7 +82,6 @@ import {
   type CronListJob,
 } from "./live-agent-probes.js";
 import { runExecHistoryProbe } from "./live-exec-history-probe.test-helpers.js";
-// Codex harness live gateway tests exercise real CLI backend sessions, cron probes, media probes, and command surfaces.
 import { liveOpenAiApiKeyModels } from "./live-openai-models.test-support.js";
 
 const LIVE = isLiveTestEnabled();
@@ -205,7 +204,6 @@ const describeDisabled = LIVE && !CODEX_HARNESS_LIVE ? describe : describe.skip;
 const CODEX_HARNESS_TIMEOUT_MS = CODEX_HARNESS_RESTART_STRESS ? 3_600_000 : 900_000;
 const DEFAULT_CODEX_MODEL = "openai/gpt-5.6-luna";
 const GATEWAY_CONNECT_TIMEOUT_MS = 60_000;
-// Request-local tool observation requires a negotiated capability, even for admin clients.
 const CODEX_HARNESS_CLIENT_CAPS = [
   GATEWAY_CLIENT_CAPS.TOOL_EVENTS,
   ...(CODEX_HARNESS_MULTI_SESSION_PROBE ? [GATEWAY_CLIENT_CAPS.PLUGIN_APPROVALS] : []),
@@ -295,8 +293,6 @@ function resolveCodexHarnessExpectedAppServerEffort(modelId: string): string | n
   if (CODEX_HARNESS_THINKING === "off") {
     return null;
   }
-  // The lifecycle event records turn/start effort before Codex maps Ultra to Max
-  // for its downstream model request; Ultra still controls native collaboration.
   const candidates =
     CODEX_HARNESS_THINKING === "ultra"
       ? supported
@@ -326,8 +322,6 @@ function isCodexAccountTokenError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("Failed to extract accountId from token");
 }
 
-// Subscribe only to frames from the actual Gateway process; source-local event
-// buses would observe a different runtime than bundled plugin completion delivery.
 const gatewayAgentEventListeners = new Set<(event: AgentEventPayload) => void>();
 
 function onGatewayAgentEvent(listener: (event: AgentEventPayload) => void): () => void {
@@ -486,8 +480,6 @@ async function writeLiveGatewayConfig(params: {
         },
       },
     },
-    // The Codex plugin owns the `codex/*` catalog/auth marker. Keeping runtime
-    // policy on the model entry proves the app-server harness path.
     agents: {
       defaults: {
         workspace: params.workspace,
@@ -574,9 +566,9 @@ async function requestAgentTextWithEvents(params: {
       | undefined;
     return {
       runId,
-      text: extractPayloadText(payload.result),
-      yielded: acceptedYieldedTimeout || result?.meta?.yielded === true,
+      yielded: result?.meta?.yielded === true,
       acceptedSessionSpawns: result?.acceptedSessionSpawns,
+      text: extractPayloadText(payload.result),
       events,
       capture,
       compactionCount: Math.max(0, result?.meta?.agentMeta?.compactionCount ?? 0),
@@ -753,8 +745,6 @@ async function verifyCodexMultiSessionApprovalPersistence(params: {
       } else {
         physicalClientId = clientId;
       }
-      // Exec "always" creates a shared durable rule; file approvals alone
-      // support Codex's per-thread acceptForSession cache for this proof.
       expect(params.getResolvedPluginApprovalCount()).toBe(
         startingApprovalCount + Math.min(turn + 1, 2),
       );
@@ -1193,8 +1183,6 @@ async function verifyCodexCompactionStress(params: {
     });
   }
 
-  // Native output above proves command execution, not CodeMode's outer emission.
-  // Direct input supplies bounded pressure after this wave's warm/cold-resume prefix.
   let measuredPressureCycles = 0;
   for (let cycle = 1; cycle <= 2; cycle += 1) {
     if (!previousUsage) {
@@ -1215,7 +1203,6 @@ async function verifyCodexCompactionStress(params: {
     });
     assertCodexHarnessReply(dense, () => expect(dense.text.trim()).toBe(denseToken));
     const pressure = observeTurn(`reduced-pressure-${cycle}`, dense);
-    // A final answer can cross the limit without another sampling opportunity.
     const triggerToken = `CODEX-PRESSURE-TRIGGER-${cycle}-OK`;
     const trigger = await requestAgentTextWithEvents({
       client: params.client,
@@ -1226,8 +1213,6 @@ async function verifyCodexCompactionStress(params: {
     assertCodexHarnessReply(trigger, () => expect(trigger.text.trim()).toBe(triggerToken));
     const after = observeTurn(`reduced-trigger-${cycle}`, trigger);
     const promptGrowth = pressure.usage.promptTokens - previousUsage.promptTokens;
-    // Compaction changes the prefix. Never compare usage across that boundary;
-    // the second fixed pair supplies a fresh interval if the first compacted early.
     if (pressure.compaction.count === 0) {
       expect(
         promptGrowth,
@@ -1237,7 +1222,6 @@ async function verifyCodexCompactionStress(params: {
         after.compaction.count,
         "small trigger did not compact measured pressure",
       ).toBeGreaterThan(0);
-      // Native compact retains real user messages; total prompt size need not shrink.
       measuredPressureCycles += 1;
     }
     logCodexLiveStep("reduced-pressure-cycle", {
@@ -1265,8 +1249,6 @@ async function verifyCodexCompactionStress(params: {
   expect(startedCompactions, "native automatic compaction lifecycle did not complete").toBe(
     completedCompactions,
   );
-  // `/status` stops in the local command handler (`shouldContinue: false`), so
-  // these snapshots cannot introduce an unobserved native Codex compaction.
   const persistedCount = await readCodexHarnessCompactionCount({
     client: params.client,
     events: params.events,
@@ -1426,13 +1408,11 @@ async function verifyCodexChatImageProbe(params: {
 }
 
 function randomBitmapTextToken(length = 6): string {
-  // Keep glyphs visually distinct so this checks image transport, not tiny-font OCR quality.
   const alphabet = "247";
   return [...randomBytes(length)].map((byte) => alphabet[byte % alphabet.length]).join("");
 }
 
 function randomSpelledWordsToken(count: number): string {
-  // Models sometimes drop trailing characters when echoing long hex runs; spelled words echo intact.
   const words = (
     "ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL INDIA JULIET KILO LIMA MIKE " +
     "NOVEMBER OSCAR PAPA QUEBEC ROMEO SIERRA TANGO UNIFORM VICTOR WHISKEY XRAY YANKEE ZULU"
@@ -1512,9 +1492,6 @@ async function verifyCodexGuardianProbe(params: {
     });
     const allowStatus = findGuardianReviewStatus(allowResult.events);
     if (allowStatus === "denied") {
-      // Guardian policy is owned by Codex and may reject even low-risk escalations.
-      // The OpenClaw contract is that the review completes and the agent receives
-      // a final response instead of hanging on approval plumbing.
       expect(allowResult.text.toLowerCase()).toMatch(/approv|permission|guardian|reject|denied/);
       expect(allowReview?.data?.status).toBe("denied");
     } else {
@@ -1557,14 +1534,8 @@ async function verifyCodexGuardianProbe(params: {
     const review = assertGuardianReviewCompleted({
       events: deniedResult.events,
       label: "ask-back probe",
-      // The strict projection path is proved above. Codex may refuse this risky
-      // prompt before creating a review, so its explicit ask-back is also valid.
       requireEvents: false,
     });
-    // The approve/deny call is Codex policy-owned and may change independently.
-    // OpenClaw's strict projection contract is covered by the allow probe above.
-    // Riskier prompts may be refused or ask back before Codex creates a review
-    // event, depending on current policy/model behavior.
     if (review?.data?.status === "denied") {
       expect(deniedResult.text).toContain(askBackToken);
       expect(deniedResult.text.toLowerCase()).toMatch(/approv|permission|guardian|reject|denied/);
@@ -1829,7 +1800,6 @@ async function verifyCodexSessionDeletion(params: {
   const siblingThreadId = observedCodexThreadIds.get(siblingKey);
   expect(await readCodexHarnessSessionId({ client, sessionKey: siblingKey })).not.toBe(sessionId);
 
-  // A competing attachment must reject before displacing either native owner.
   await requestCodexCommandText({
     client,
     events,
@@ -1864,8 +1834,6 @@ async function verifyCodexSessionDeletion(params: {
   });
   expect(observedCodexThreadIds.get(siblingKey)).toBe(siblingThreadId);
 
-  // Session deletion releases OpenClaw ownership, not the native Codex history.
-  // Attach that existing thread to a new session and complete a real turn.
   await selectModel(sessionKey);
   const attached = await requestCodexCommandText({
     client,
@@ -2010,8 +1978,6 @@ describeLive("gateway live (Codex harness)", () => {
             );
             expect(accepted).toMatchObject({ runId: steerRunId, status: "started" });
             logCodexLiveStep("cross-device-steering-steer-ack", { mode });
-            // The command yields, so Codex can consume steering while it remains active.
-            // An inherited-mode ACK precedes dispatch; releasing there races the old reply.
             await expect
               .poll(
                 async () => {
@@ -2043,7 +2009,6 @@ describeLive("gateway live (Codex harness)", () => {
             runId,
             timeoutMs: CODEX_HARNESS_REQUEST_TIMEOUT_MS,
           });
-          // On mismatch, report the transcript answer to separate stream loss from model output.
           const historyAnswer =
             finalText.trim() === marker
               ? undefined
@@ -2100,7 +2065,6 @@ describeLive("gateway live (Codex harness)", () => {
       if (typeof nativeVersion !== "string") {
         throw new Error("Codex plugin dependency pin is missing");
       }
-      // Native seeding and supervised turns must use the same pinned plugin dependency.
       const codexCommand = createRequire(codexPackagePath).resolve("@openai/codex/bin/codex.js");
       const nativeCommand = [process.execPath, codexCommand];
       const token = `test-${randomUUID()}`;
@@ -2157,7 +2121,6 @@ describeLive("gateway live (Codex harness)", () => {
         );
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         expect(apiKey, "canonical native proof requires the live API-key owner").toBeTruthy();
-        // Login owns the isolated native credential file; cleanup removes the entire test home.
         const login = await runCommandWithTimeout([...nativeCommand, "login", "--with-api-key"], {
           ...nativeOptions,
           input: apiKey + "\n",
@@ -2216,7 +2179,6 @@ describeLive("gateway live (Codex harness)", () => {
         );
         let hosts = catalogs.flatMap((catalog) => catalog.hosts);
         if (catalogs.some((catalog) => catalog.pending) || hosts.some((host) => host.pending)) {
-          // This isolated Gateway has one local Codex home. Its publication can precede the reply.
           for (const host of hosts) {
             if (!publishedHosts.has(host.hostId)) {
               publishedHosts.set(host.hostId, host);
@@ -2591,8 +2553,6 @@ describeLive("gateway live (Codex harness)", () => {
               expect(secondText).toContain(secondToken);
               logCodexLiveStep("second-turn", { secondText });
 
-              // `/new` deliberately retains the physical OpenClaw session id. Prove the
-              // retired Codex thread does not poison the next app-server turn.
               const preResetSessionId = await readCodexHarnessSessionId({
                 client: activeClient,
                 sessionKey,

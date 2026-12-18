@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Worker } from "node:worker_threads";
 import { createDeferred } from "openclaw/plugin-sdk/concurrency-runtime";
-import { getResourceProfile } from "openclaw/plugin-sdk/resource-profile";
 import type { StoreConfig } from "./real-vault.js";
 import { KnowledgeRestartError } from "./restart-error.js";
 import { StorageClient } from "./storage-client.js";
@@ -31,11 +30,9 @@ export class StoreRuntime {
   private readonly background = new Set<LaneEntry>();
   private active?: LaneEntry;
   private retiredAt?: Promise<void>;
-  private idleTimer?: NodeJS.Timeout;
-  private idleClose?: Promise<void>;
   constructor(
     readonly config: StoreConfig,
-    private readonly changed?: () => void,
+    changed?: () => void,
     takePrepared?: () => Worker | undefined,
   ) {
     this.client = new StorageClient(config, changed, takePrepared);
@@ -63,7 +60,6 @@ export class StoreRuntime {
       throw retired();
     }
     signal?.throwIfAborted();
-    clearTimeout(this.idleTimer);
     const queue = background ? this.background : this.interactive;
     const context = AsyncLocalStorage.snapshot();
     const { promise, resolve, reject } = createDeferred<T>();
@@ -73,7 +69,6 @@ export class StoreRuntime {
         signal?.removeEventListener("abort", abort);
         try {
           const result = await context(async () => {
-            await this.idleClose;
             if (this.retiredAt) {
               throw retired();
             }
@@ -187,21 +182,6 @@ export class StoreRuntime {
     const queue = this.interactive.size ? this.interactive : this.background;
     const entry = queue.values().next().value;
     if (!entry) {
-      clearTimeout(this.idleTimer);
-      if (!this.retiredAt && getResourceProfile() === "lean" && !this.changed) {
-        this.idleTimer = setTimeout(() => {
-          const close = this.client.close();
-          this.idleClose = close;
-          void close.then(
-            () => {
-              if (this.idleClose === close) {
-                this.idleClose = undefined;
-              }
-            },
-            () => {},
-          );
-        }, 60_000).unref();
-      }
       return;
     }
     queue.delete(entry);
@@ -218,11 +198,9 @@ export class StoreRuntime {
       ...Array.from(this.interactive, (entry) => entry.settled),
       ...Array.from(this.background, (entry) => entry.settled),
     ]);
-    await this.idleClose;
   }
 
   retire(): Promise<void> {
-    clearTimeout(this.idleTimer);
     this.retiredAt ??= this.drain().then(() => this.client.close());
     return this.retiredAt;
   }

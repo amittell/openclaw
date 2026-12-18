@@ -38,7 +38,6 @@ export async function captureSlackSessionTargetGuard(
   };
 }
 
-// Reloaded turn contexts inherit the same Bolt app; each new monitor owns a new app.
 const runs = new WeakMap<SlackMonitorContext["app"], Map<string, Set<SlackSessionRunTarget>>>();
 
 function addressKey(
@@ -53,7 +52,6 @@ function addressKey(
   ]);
 }
 
-/** The dispatch owner releases both publishers and inbound-only request anchors. */
 export function registerSlackSessionRun(
   ctx: SlackMonitorContext,
   address: SlackSessionAddress & { requestRootTs?: string },
@@ -73,7 +71,6 @@ export function registerSlackSessionRun(
   targets.add(target);
   return () => {
     targets.delete(target);
-    // A completed dispatch must not erase another publisher or a replacement registration.
     if (targets.size === 0 && byAddress.get(key) === targets) {
       byAddress.delete(key);
     }

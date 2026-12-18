@@ -109,7 +109,6 @@ export type OllamaModelShowInfo = {
   capabilities?: string[];
   thinkingLevelMap?: ModelDefinitionConfig["thinkingLevelMap"];
   parameterCount?: number;
-  /** Distinguishes a failed request from a successful response that omitted capabilities. */
   showInspectionFailed?: boolean;
 };
 
@@ -259,7 +258,6 @@ export async function readOllamaModelShowInfo(
       headers,
       body: JSON.stringify({ model: modelName }),
     },
-    // Guard-owned timeoutMs also bounds DNS/proxy preflight; init.signal does not.
     timeoutMs: Math.min(opts?.timeoutMs ?? OLLAMA_SHOW_TIMEOUT_MS, OLLAMA_SHOW_TIMEOUT_MS),
     ...(opts?.signal ? { signal: opts.signal } : {}),
     policy: buildOllamaBaseUrlSsrFPolicy(normalizedApiBase),
@@ -267,8 +265,6 @@ export async function readOllamaModelShowInfo(
   });
   try {
     if (!response.ok) {
-      // Capture can retain a cloned tee branch, so cancellation must not delay
-      // the guard's bounded dispatcher release.
       void response.body?.cancel().catch(() => undefined);
       throw new Error(`Ollama model inspection failed with HTTP ${response.status}`);
     }
@@ -347,7 +343,6 @@ export async function queryOllamaModelShowInfoCached(
 ): Promise<OllamaModelShowInfo> {
   const normalizedApiBase = resolveOllamaApiBase(apiBase);
   const cacheKey = buildOllamaModelShowCacheKey(normalizedApiBase, model, opts);
-  // Caller-owned deadlines and cancellation must not affect a shared catalog probe.
   if (!cacheKey || opts?.timeoutMs !== undefined || opts?.signal) {
     return await queryOllamaModelShowInfo(normalizedApiBase, model.name, opts);
   }
@@ -384,7 +379,6 @@ export async function enrichOllamaModelsWithContext(
     try {
       enriched.push(...(await Promise.all(probes)));
     } catch (error) {
-      // A canceled probe must join sibling HTTP cleanup before the node becomes idle.
       await Promise.allSettled(probes);
       throw error;
     }
@@ -434,14 +428,12 @@ export function isOllamaCloudModel(modelName: string | undefined): boolean {
 }
 
 export function isOllamaEmbeddingOnlyModel(model: OllamaTagModel): boolean {
-  // Advertised tools do not turn an embedding-only row into a chat model.
   return (
     model.capabilities?.includes("embedding") === true && !model.capabilities.includes("completion")
   );
 }
 
 export function isOllamaRemoteModel(model: OllamaTagModel): boolean {
-  // Remote stubs can identify only the upstream model, without a host or cloud suffix.
   return (
     Boolean(model.remote_host?.trim() || model.remote_model?.trim()) ||
     isOllamaCloudModel(model.name)
@@ -544,7 +536,6 @@ export function capLocalOllamaModelContext(
   model: ModelDefinitionConfig,
   baseUrl: string,
 ): ModelDefinitionConfig {
-  // Direct hosted routes use bare model IDs; their context is not a local KV allocation.
   if (
     isHostedOllamaCloud(baseUrl) ||
     isOllamaCloudModel(model.id) ||
@@ -554,8 +545,6 @@ export function capLocalOllamaModelContext(
   }
   return {
     ...model,
-    // Local Ollama allocates KV cache from num_ctx. Keep native metadata, but cap
-    // setup-assistant and typical agent turns at 32k; config overlays remain authoritative.
     contextTokens: Math.min(OLLAMA_LOCAL_CONTEXT_TOKENS, model.contextWindow),
   };
 }
@@ -580,7 +569,6 @@ async function fetchOllamaModelRows(params: {
       init: {
         headers: buildOllamaModelRequestHeaders(apiBase, params.opts),
       },
-      // Guard-owned timeoutMs also bounds DNS/proxy preflight; init.signal does not.
       timeoutMs: Math.min(params.opts?.timeoutMs ?? OLLAMA_TAGS_TIMEOUT_MS, OLLAMA_TAGS_TIMEOUT_MS),
       ...(params.opts?.signal ? { signal: params.opts.signal } : {}),
       policy: buildOllamaBaseUrlSsrFPolicy(apiBase),
@@ -588,8 +576,6 @@ async function fetchOllamaModelRows(params: {
     });
     try {
       if (!response.ok) {
-        // Capture can retain a cloned tee branch, so cancellation must not delay
-        // the guard's bounded dispatcher release.
         void response.body?.cancel().catch(() => undefined);
         if (params.opts?.discoveryMode === "strict") {
           throw new LiveModelCatalogHttpError("ollama", response.status);

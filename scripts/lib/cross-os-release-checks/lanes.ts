@@ -147,7 +147,6 @@ export async function runFreshLane(params: LaneBaseParams & { build: CandidateBu
           const config = JSON.parse(readFileSync(authoredConfigPath, "utf8"));
           config.plugins ??= {};
           config.plugins.entries ??= {};
-          // A disabled entry exercises generic path expansion without changing provider setup.
           config.plugins.entries.wiki = {
             enabled: false,
             config: { store: { path: nestedPluginPath } },
@@ -360,8 +359,6 @@ export async function runUpgradeLane(
     } else {
       verifyPackagedUpgradeUpdateResult(updateResult);
     }
-    // Release-aware baselines (2026.12.1+) honor --no-restart by preparing the
-    // candidate; the next Gateway start activates it. Older baselines swap in place.
     const preparedRunId = usedWindowsPackagedUpgradeFallback
       ? undefined
       : readPreparedPackagedUpgradeRunId(updateResult.stdout);
@@ -462,8 +459,6 @@ function readPreparedPackagedUpgradeRunId(stdout: string) {
     : undefined;
 }
 
-// The baseline entry hands the first Gateway start to the resident launcher,
-// which activates the prepared release and settles the same update run.
 async function verifyPreparedReleaseActivation(params: {
   lane: LaneState;
   env: NodeJS.ProcessEnv;
@@ -527,7 +522,6 @@ async function runPackagedGatewaySmoke(
   const { lane, env, cleanup } = params;
   const gatewayHolder: { current: GatewayHandle | null } = { current: null };
   const logPath = (phase: string) => join(params.logsDir, `${lane.name}-${phase}.log`);
-  // Own the configured port through setup; release only when the gateway can claim it.
   const gatewayPortReservation = await reserveGatewayPortForLane(lane);
   cleanup.push(() => gatewayPortReservation.release());
   await runTimedLanePhase(lane, "onboard", () =>
@@ -583,12 +577,10 @@ export async function runInstallerFreshSuite(
   const manualGateway: { current: GatewayHandle | null } = { current: null };
   const managedHostLease: { current: ManagedGatewayInstallerHostLease | null } = { current: null };
   let managedHostOwned = false;
-  let managedTaskRemoved = false;
   let managedHostEnv: NodeJS.ProcessEnv | null = null;
   let managedHostCliPath = "";
   const run = async () => {
     const installerEnv = buildInstallerEnv(lane, params.providerConfig, params.providerSecretValue);
-    // Drive the public installer against the exact candidate artifact built from the requested ref.
     const candidateServer = await startStaticFileServer({
       filePath: params.build.candidateTgz,
       logPath: join(params.logsDir, "installer-candidate-http-server.log"),
@@ -627,8 +619,6 @@ export async function runInstallerFreshSuite(
       });
     }
 
-    // Host services must use the runner account's real default identity. Keep the
-    // public installer isolated, then switch only the managed-service lifecycle.
     const env = resolveManagedGatewayInstallerEnv({
       env: installerEnv,
       enabled: usesManagedGateway,
@@ -664,8 +654,6 @@ export async function runInstallerFreshSuite(
 
     await installLaneCompanions({ ...params, lane, env, cliPath: freshShell.cliPath });
 
-    // Hold the configured port through onboarding and model setup so another runner process
-    // cannot claim it before the manual gateway starts. Release immediately before spawn.
     const gatewayPortReservation = usesManagedGateway
       ? null
       : await reserveGatewayPortForLane(lane);
@@ -693,10 +681,6 @@ export async function runInstallerFreshSuite(
       });
     }
 
-    // Keep the Windows installer lane validating Scheduled Task registration during
-    // onboarding and lifecycle commands, but use a manual gateway for the runtime
-    // checks after that so the installer validation does not depend on the more
-    // failure-prone managed Windows session state for the remainder of the lane.
     if (usesManagedGateway) {
       logLanePhase(lane, "gateway-stop-managed");
       await runInstalledCli({
@@ -711,17 +695,8 @@ export async function runInstallerFreshSuite(
         cwd: lane.homeDir,
         logPath: join(params.logsDir, "installer-fresh-gateway-stop-managed.log"),
         timeoutMs: 2 * 60 * 1000,
+        check: false,
       });
-      // A stopped Scheduled Task can still restart on failure. Retire the fixture's
-      // registration before checking the port and reusing the onboarded state.
-      logLanePhase(lane, "gateway-uninstall-managed");
-      await uninstallInstallerGateway({
-        lane,
-        cliPath: freshShell.cliPath,
-        env,
-        logsDir: params.logsDir,
-      });
-      managedTaskRemoved = true;
       await waitForInstalledGatewayToStop({
         lane,
         cliPath: freshShell.cliPath,
@@ -729,8 +704,6 @@ export async function runInstallerFreshSuite(
         logPath: join(params.logsDir, "installer-fresh-gateway-stop-managed-status.log"),
       });
     }
-    // `config set` refuses while a Gateway owns local state, so model setup runs only
-    // after the managed service has stopped and before the manual Gateway starts.
     logLanePhase(lane, "models-set");
     await runInstalledModelsSet({
       cliPath: freshShell.cliPath,
@@ -786,7 +759,6 @@ export async function runInstallerFreshSuite(
           lane,
           logsDir: params.logsDir,
           manualGateway: manualGateway.current,
-          managedTaskRemoved,
         });
       }
     } catch (error) {
@@ -843,9 +815,6 @@ export async function runDevUpdateSuite(
     logsDir: params.logsDir,
     suiteName: "dev-update",
   });
-  // Keep dev-update on a manual gateway even on Windows. The packaged lanes
-  // already cover the Scheduled Task path, while repaired git installs live in
-  // an ephemeral checkout that has proven flaky as a managed service in CI.
   const requestedRef = resolveExpectedDevUpdateRef(params.ref);
   if (!shouldRunMainChannelDevUpdate(requestedRef)) {
     throw new Error(
@@ -981,7 +950,6 @@ async function runInstalledGatewaySmoke(
     env,
     logPath: logPath("gateway"),
   });
-  // Managed installer checks retain their host-level cleanup owner.
   params.cleanup?.push(() => stopGateway(gatewayHolder.current));
   logLanePhase(lane, "gateway-status");
   await waitForInstalledGateway({
@@ -1021,7 +989,6 @@ async function runInstalledGatewaySmoke(
 
 function createLaneState(name: string): LaneState {
   const createdRootDir = mkdtempSync(join(tmpdir(), `openclaw-${name}-`));
-  // Canonicalize before deriving the launcher prefix and state paths, not only its environment.
   const rootDir =
     process.platform === "darwin" || process.platform === "win32"
       ? realpathSync.native(createdRootDir)
@@ -1076,8 +1043,6 @@ function buildLaneEnv(
 function inheritLaneEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   if (process.platform === "win32" || process.platform === "darwin") {
-    // Published updaters cannot be patched: use canonical paths for their
-    // handoff receipts while keeping the runner's physical temp directories.
     for (const key of Object.keys(env)) {
       const value = env[key];
       if (["TEMP", "TMP", "TMPDIR"].includes(key.toUpperCase()) && value) {
@@ -1141,8 +1106,6 @@ export function resolveManagedGatewayInstallerEnv(params: {
     "OPENCLAW_TASK_SCRIPT",
     "OPENCLAW_SERVICE_KIND",
   ]);
-  // Windows environment keys are case-insensitive. Remove every casing variant
-  // so the installed CLI cannot inherit the isolated lane identity.
   for (const key of Object.keys(env)) {
     if (isolatedIdentityKeys.has(key.toUpperCase())) {
       delete env[key];
@@ -1161,8 +1124,6 @@ export function parseManagedGatewayServiceInstalled(result: CommandResult): bool
   } catch {
     throw new Error("Managed gateway preflight did not return JSON status.");
   }
-  // The managed installer lane is Windows-only. Its status `loaded` field is backed by
-  // isScheduledTaskInstalled, which covers both the registered task and Startup fallback.
   const installed =
     parsed && typeof parsed === "object" && "service" in parsed
       ? (parsed.service as { loaded?: unknown }).loaded
@@ -1232,32 +1193,14 @@ export function acquireManagedGatewayInstallerHostLease(
   };
 }
 
-type InstallerGatewayParams = {
+async function cleanupManagedGatewayInstallerHost(params: {
+  accountHome: string;
   cliPath: string;
   env: NodeJS.ProcessEnv;
   lane: LaneState;
   logsDir: string;
-};
-
-async function uninstallInstallerGateway(params: InstallerGatewayParams, check = true) {
-  return runInstalledCli({
-    cliPath: params.cliPath,
-    args: ["gateway", "uninstall"],
-    env: params.env,
-    cwd: params.lane.homeDir,
-    logPath: join(params.logsDir, "installer-fresh-gateway-uninstall.log"),
-    timeoutMs: 2 * 60 * 1000,
-    check,
-  });
-}
-
-async function cleanupManagedGatewayInstallerHost(
-  params: InstallerGatewayParams & {
-    accountHome: string;
-    manualGateway: GatewayHandle | null;
-    managedTaskRemoved: boolean;
-  },
-): Promise<void> {
+  manualGateway: GatewayHandle | null;
+}): Promise<void> {
   const cleanupErrors: Error[] = [];
   try {
     await stopGateway(params.manualGateway);
@@ -1267,11 +1210,16 @@ async function cleanupManagedGatewayInstallerHost(
 
   let serviceRemoved = false;
   try {
-    // After handoff a new registration is not ours to uninstall or clean up.
-    const uninstallResult = params.managedTaskRemoved
-      ? null
-      : await uninstallInstallerGateway(params, false);
-    if (uninstallResult?.exitCode === 0) {
+    const uninstallResult = await runInstalledCli({
+      cliPath: params.cliPath,
+      args: ["gateway", "uninstall"],
+      env: params.env,
+      cwd: params.lane.homeDir,
+      logPath: join(params.logsDir, "installer-fresh-gateway-uninstall.log"),
+      timeoutMs: 2 * 60 * 1000,
+      check: false,
+    });
+    if (uninstallResult.exitCode === 0) {
       serviceRemoved = true;
     } else {
       const statusResult = await runInstalledCli({
@@ -1285,9 +1233,7 @@ async function cleanupManagedGatewayInstallerHost(
       });
       if (parseManagedGatewayServiceInstalled(statusResult)) {
         throw new Error(
-          uninstallResult
-            ? `Managed gateway uninstall failed with exit code ${uninstallResult.exitCode}; the service remains installed.`
-            : "Managed gateway registered again after uninstall; refusing to remove account state.",
+          `Managed gateway uninstall failed with exit code ${uninstallResult.exitCode}; the service remains installed.`,
         );
       }
       serviceRemoved = true;

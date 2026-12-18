@@ -68,6 +68,7 @@ it("filters usage, cron and approval responses after invited membership is remov
           {
             agentId: "main",
             range: "all",
+            query: "has:usage",
             projection: "overview",
             offset,
           },

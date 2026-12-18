@@ -45,8 +45,6 @@ export async function resolveMSTeamsThreadContext(params: {
   const core = getMSTeamsRuntime();
   const activity = params.context.activity;
   const { route } = params;
-  // Start the enrichment budget after media resolution so slow attachment
-  // transfers do not starve quote and thread lookups.
   const deadline = createMSTeamsInboundEnrichmentDeadline();
   const teamAadGroupId = await params.resolveTeamAadGroupId(deadline);
   let quoteBodyFull: string | undefined;
@@ -77,7 +75,6 @@ export async function resolveMSTeamsThreadContext(params: {
   }
 
   let threadContext: ReturnType<typeof buildThreadContext> = [];
-  // Use the same root as session routing; Teams can omit replyToId on replies.
   const threadParentId = params.threadRootId;
   if (threadParentId && threadParentId !== activity.id && params.isChannel && teamAadGroupId) {
     try {
@@ -89,7 +86,6 @@ export async function resolveMSTeamsThreadContext(params: {
         }),
         origin: resolveGraphOrigin(params.tokenProvider),
       };
-      // Keep successful parent context when the replies endpoint fails, and vice versa.
       const [parentResult, repliesResult] = await withMSTeamsRequestDeadline({
         deadline,
         label: "MS Teams thread history",

@@ -61,7 +61,6 @@ import {
 export { resolveEmbeddedAuthCooldownProbePolicy } from "./auth-profile-failure-policy.js";
 export type { EmbeddedRunAuthState } from "./auth-controller.types.js";
 
-/** Shares one transient probe across the selected owner's initial and later candidates. */
 export function createEmbeddedAuthProfileAdmission(
   params: Parameters<typeof resolveEmbeddedAuthCooldownProbePolicy>[0] & {
     provider: string;
@@ -88,9 +87,6 @@ export function createEmbeddedAuthProfileAdmission(
   };
 }
 
-/**
- * Own profile selection, runtime auth refresh and failover for one run's shared snapshots.
- */
 export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | undefined>(
   params: EmbeddedRunAuthControllerParams<TThinking>,
 ) {
@@ -107,8 +103,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
   });
   let requestAuthGeneration: object | undefined;
   let requestAuthAuthorization: AuthProfileAuthorization | undefined;
-  // Runtime auth overlays are profile-scoped. Keep the pre-auth model so a
-  // later profile cannot inherit an earlier profile's endpoint or headers.
   const baseRuntimeModel = state.models.runtime;
   const baseEffectiveModel = state.models.effective;
 
@@ -120,8 +114,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
     if (runtimeModel === model) {
       return;
     }
-    // Runtime auth plugins may override baseUrl and safe request auth headers,
-    // while the shared applier strips privileged transport knobs.
     state.models.runtime = runtimeModel;
     state.models.effective = applyPreparedRuntimeAuthToModel(state.models.effective, preparedAuth);
   };
@@ -196,7 +188,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
       // backstop bounds even when the run deadline is unlimited or paused.
       return runtimeAuthState.refreshInFlight;
     }
-    // Publish only while the captured credential state is still active.
     const refreshPromise: Promise<void> = (async () => {
       const sourceApiKey = runtimeAuthState.sourceApiKey.trim();
       if (!sourceApiKey) {
@@ -406,7 +397,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
         cause: failoverParams.error,
       });
     }
-    // Without fallbacks, an exhausted cooldown tier is refused with its stored reason.
     throw failoverParams.allInCooldown
       ? createAuthProfileCooldownError({
           store: params.authStore,
@@ -461,7 +451,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
         `Resolved ${apiKeyInfo.mode ?? "unknown"} credentials are incompatible with the selected ${preparedModel.authRequirement} route for ${preparedModel.runtimeModel.provider}.`,
       );
     }
-    // Preserve the checked source even when resolution fails before route commit.
     state.apiKeyInfo = apiKeyInfo;
     const usesAwsSdkChain = !apiKeyInfo.apiKey && apiKeyInfo.mode === "aws-sdk";
     if (!apiKeyInfo.apiKey && !usesAwsSdkChain) {
@@ -477,8 +466,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
     state.models.runtime = attachProviderAuthAuthority(state.models.runtime, authAuthority);
     state.models.effective = attachProviderAuthAuthority(state.models.effective, authAuthority);
     const runtimeModel = state.models.runtime;
-    // AWS's default credential chain has no explicit key. The sentinel admits
-    // runtime auth preparation or, without a plugin token, SDK request signing.
     const sourceApiKey = apiKeyInfo.apiKey || "__aws_sdk_auth__";
     const profileId = usesAwsSdkChain ? (apiKeyInfo.profileId ?? candidate) : apiKeyInfo.profileId;
     const generation = {};
@@ -492,7 +479,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
       }
       assertProviderAuthAuthority(runtimeModel);
     };
-    // Canonical writers retire account authorization on reconnect/removal; overlays keep their owner.
     const setupVerification =
       profileId &&
       selected?.setup?.replacement &&
@@ -565,7 +551,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
                 assertSelectionCurrent();
                 authorization.assertCurrent();
               };
-              // Omit the attempt's captured store. Canonical resolution owns refresh/rotation.
               const current = await withAuthDeadline(
                 "credential resolution",
                 async (credentialSignal) => {
@@ -592,8 +577,6 @@ export function createEmbeddedRunAuthController<TThinking extends ThinkLevel | u
                         }
                       },
                     });
-                    // A peer publication can begin as lookup completes. Settle it within the same
-                    // deadline, then resolve again so the request never carries the superseded token.
                     if (
                       !(await assertSettledAuthProfileAuthorization(
                         assertCurrent,

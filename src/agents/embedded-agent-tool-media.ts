@@ -146,8 +146,6 @@ export function filterToolResultMediaUrls(
     trustedLocalMediaToolNames,
   );
   if (isToolResultMediaTrusted(toolName, result, trustedLocalMediaToolNames)) {
-    // An omitted raw name needs private core-TTS provenance for each local path.
-    // A result field alone cannot grant that exception to a plugin with a core name.
     if (trustedLocalMediaToolNames !== undefined) {
       const registeredName = toolName?.trim();
       if (!registeredName || !trustedLocalMediaToolNames.has(registeredName)) {
@@ -296,7 +294,6 @@ function collectStructuredMedia(
       return;
     }
     const record = value as Record<string, unknown>;
-    // Provider metadata can break Gateway delivery; media trust remains policy-owned.
     const attachment: ReplyMediaAttachment = Object.fromEntries(
       Object.entries(record).filter(([key, entry]) => {
         if (!REPLY_ATTACHMENT_METADATA_KEYS.has(key)) {
@@ -385,8 +382,6 @@ export function extractToolResultMediaArtifact(
 
   const content = Array.isArray(record.content) ? record.content : null;
 
-  // Fall back to legacy details.path when image content exists but no
-  // structured media details.
   if (content?.some((item) => item && typeof item === "object" && item.type === "image")) {
     const details = record.details as Record<string, unknown> | undefined;
     const p = normalizeOptionalString(details?.path) ?? "";

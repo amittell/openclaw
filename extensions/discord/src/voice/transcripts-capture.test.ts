@@ -2,10 +2,6 @@ import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import { setDiscordTranscriptsVoiceManager } from "./transcripts-source.js";
 import { defineDiscordVoiceTests } from "./voice-test-harness.test-support.js";
 
-// Voice join lazily loads the audio budget reader. Load it during collection so
-// cold worker preparation does not consume the first test's deadline.
-await import("openclaw/plugin-sdk/media-understanding-runtime");
-
 defineDiscordVoiceTests(
   ({
     expect,
@@ -153,7 +149,6 @@ defineDiscordVoiceTests(
             expect(joinVoiceChannelMock).not.toHaveBeenCalled();
             expect(manager.status()).toEqual([]);
           }
-          // A completed leave only cancels earlier intent, not a new request.
           expect(await startTranscripts(manager, sink, "fresh-notes")).toMatchObject({ ok: true });
           expectConnectedStatus(manager, "1001");
           await receiveRecordedSpeech(manager, "fresh capture note");
@@ -342,7 +337,6 @@ defineDiscordVoiceTests(
           emitDecryptFailure(manager);
           emitDecryptFailure(manager);
           emitDecryptFailure(manager);
-          // Recovery has left its old transport and is now queued behind the newer join.
           await vi.waitFor(() => expect(joins).toHaveBeenCalledTimes(2));
           expect(joinVoiceChannelMock).toHaveBeenCalledTimes(2);
           if (outcome === "revoked capture") {
@@ -375,7 +369,6 @@ defineDiscordVoiceTests(
             expect(onUtterance).toHaveBeenCalledTimes(channelId === "1001" ? 1 : 0);
             if (outcome === "ready") {
               if (channelId !== "1001") {
-                // Only an ordinary manual join may move residency to the dormant capture.
                 expect(await manager.join({ guildId: "g1", channelId: "1001" })).toMatchObject({
                   ok: true,
                 });

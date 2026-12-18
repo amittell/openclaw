@@ -2,6 +2,7 @@ import {
   copyReplyPayloadMetadata,
   getReplyPayloadMetadata,
   isHostNoticePayload,
+  isQueueStatusNotice,
   isReplyPayloadStatusNotice,
 } from "../../auto-reply/reply-payload.js";
 import type { QueuedFollowupReplyBatch } from "../../auto-reply/reply/queue/types.js";
@@ -11,6 +12,7 @@ import { captureChatAbortRegistrationGuard } from "../chat-abort-lifecycle-inter
 import { appendChatCanvasBlocksToMessage } from "../chat-display-projection.canvas.js";
 import { attachManagedOutgoingMediaToMessage } from "../managed-image-attachments.js";
 import { captureNotificationRunFacts } from "../notification-run-facts.js";
+import { projectChatTerminalMessage } from "../server-chat-live-text.js";
 import { loadGatewaySessionEntryReadOnlyInWorker } from "../session-utils-store-worker.js";
 import {
   extractAssistantDisplayText,
@@ -36,6 +38,7 @@ import {
   createChatSendReplyFinalizationAuthority,
   type ChatSendReplyFinalizationParams,
 } from "./chat-send-delivery-authority.js";
+import type { BoundCommittedMediaSettlement } from "./chat-transcript-media-enrichment.js";
 import {
   assistantTranscriptScope,
   publishAssistantTranscriptRewrite,
@@ -66,7 +69,9 @@ type ChatSendAgentReplyFinalization =
   | { kind: "dropped"; reason: "no-visible-content" };
 
 export function createChatSendLateReplyFinalizer(
-  params: Omit<ChatSendReplyFinalizationParams, "emitFirstAssistantServerTiming">,
+  params: Omit<ChatSendReplyFinalizationParams, "emitFirstAssistantServerTiming"> & {
+    settleCommittedMedia?: BoundCommittedMediaSettlement;
+  },
 ) {
   const sourceIsCurrent = params.terminalEntry
     ? captureChatAbortRegistrationGuard([
@@ -89,8 +94,6 @@ export function createChatSendLateReplyFinalizer(
       isBatchCurrent() && (runId !== session.clientRunId || sourceIsCurrent());
     const runFacts =
       completion.kind !== "progress" ? captureNotificationRunFacts(runtimeRunId) : undefined;
-    // Session-message delivery owns model text, so this final may carry no message; the
-    // run's own reply payloads still show that it answered.
     const replied = payloads.some((payload) => {
       const metadata = getReplyPayloadMetadata(payload);
       return (
@@ -100,7 +103,6 @@ export function createChatSendLateReplyFinalizer(
     const notificationRun =
       runFacts && replied ? { ...runFacts, replied: true as const } : runFacts;
     const broadcastParams = {
-      // Recovery uses its new run's lifecycle owner, not the original source admission.
       terminalEntry: runId === session.clientRunId ? params.terminalEntry : undefined,
       context,
       runId,
@@ -112,8 +114,11 @@ export function createChatSendLateReplyFinalizer(
     let publicationStarted = false;
     try {
       if (!terminal) {
-        const queueNotices = payloads.filter(
-          (payload) => getReplyPayloadMetadata(payload)?.queueAdmissionNotice === "queued",
+        const queueNotices = payloads.filter((payload) =>
+          isQueueStatusNotice(getReplyPayloadMetadata(payload)?.queueAdmissionNotice),
+        );
+        const stuck = queueNotices.some(
+          (payload) => getReplyPayloadMetadata(payload)?.queueAdmissionNotice === "stuck",
         );
         if (queueNotices.length > 0) {
           const noticeResult = await finalizeChatSendAgentReplyPayloads({
@@ -126,15 +131,15 @@ export function createChatSendLateReplyFinalizer(
             publishMessage: (message) => {
               publicationStarted = true;
               const text = typeof message?.text === "string" ? message.text : undefined;
-              if (text) {
-                // Keep the existing final delivery checks, but never seed an answer buffer.
+              if (text && !stuck) {
                 broadcastChatQueueNotice({ ...broadcastParams, text });
               }
               return false;
             },
           });
           payloads = payloads.filter(
-            (payload) => getReplyPayloadMetadata(payload)?.queueAdmissionNotice !== "queued",
+            (payload) =>
+              !isQueueStatusNotice(getReplyPayloadMetadata(payload)?.queueAdmissionNotice),
           );
           if (payloads.length === 0) {
             return noticeResult;
@@ -149,6 +154,7 @@ export function createChatSendLateReplyFinalizer(
         isCurrent,
         session: { ...session, clientRunId: runId },
         suppressFinal: completion.kind === "failed" || completion.kind === "aborted",
+        settleCommittedMedia: params.settleCommittedMedia,
         publishMessage: (message, deliveryAuthorized, releaseAuthority) => {
           publicationStarted = true;
           if (completion.kind === "progress") {
@@ -212,19 +218,24 @@ export function createChatSendLateReplyFinalizer(
             ? { state: "error", errorMessage: completion.error, errorKind: completion.errorKind }
             : {
                 state: completion.kind === "aborted" ? "aborted" : "final",
-                ...((completion.kind === "aborted" && buffered.text && !buffered.suppress) ||
-                canvasOnly
+                ...(canvasOnly
                   ? {
                       message: appendChatCanvasBlocksToMessage(
-                        {
-                          role: "assistant",
-                          content: canvasOnly ? [] : [{ type: "text", text: buffered.text }],
-                          timestamp: Date.now(),
-                        },
+                        { role: "assistant", content: [], timestamp: Date.now() },
                         canvas,
                       ),
                     }
-                  : {}),
+                  : completion.kind === "aborted" && buffered.text && !buffered.suppress
+                    ? {
+                        message: projectChatTerminalMessage({
+                          runId,
+                          text: buffered.text,
+                          displayText: buffered.displayText,
+                          timestamp: Date.now(),
+                          canvasBlocks: canvas,
+                        }),
+                      }
+                    : {}),
               }),
         });
       }
@@ -236,7 +247,6 @@ export function createChatSendLateReplyFinalizer(
           }
         : result;
     } catch (error) {
-      // Preparation failure can still complete the run. An uncertain broadcast cannot be replayed.
       if (terminal && !publicationStarted && isCurrent()) {
         context.chatRunState.flushPendingText(runId);
         broadcastChatTerminal({
@@ -269,6 +279,7 @@ async function finalizeChatSendAgentReplyPayloads(
       releaseAuthority: () => void,
     ) => boolean;
     isCurrent?: () => boolean;
+    settleCommittedMedia?: BoundCommittedMediaSettlement;
   },
 ): Promise<ChatSendAgentReplyFinalization> {
   const { context, emitFirstAssistantServerTiming, session } = params;
@@ -285,7 +296,6 @@ async function finalizeChatSendAgentReplyPayloads(
     ) {
       return [input];
     }
-    // Session-message delivery owns model text. Late payloads may still carry media supplements.
     hasRuntimeOwnedReply = true;
     return replaceChatSendReplyPayload(
       input,
@@ -350,8 +360,6 @@ async function finalizeChatSendAgentReplyPayloads(
         for (const [replyIndex] of agentRunReplyPayloads.entries()) {
           const committedContent = committedSourceContent[replyIndex];
           if (committedContent) {
-            // The committed row already owns session.message/history delivery.
-            // Re-emitting its blocks as an unkeyed terminal creates a second occurrence.
             contentStates[replyIndex] = {
               broadcastContent: [],
               persistedContent: committedContent,
@@ -368,10 +376,12 @@ async function finalizeChatSendAgentReplyPayloads(
           const {
             persistedAssistantContent: persistedContent,
             broadcastContent: replyBroadcastContent,
+            mediaBySource,
           } = await buildContent(inputsByIndex[inputIndex] ?? []);
           const state: SourceReplyContentState = {
             broadcastContent: replyBroadcastContent ?? [],
             persistedContent: persistedContent ?? [],
+            ...(mediaBySource ? { mediaBySource } : {}),
             hasManagedOutgoingContent: hasManagedOutgoingAssistantContent(persistedContent),
             backedManagedOutgoingContent: false,
           };
@@ -448,6 +458,51 @@ async function finalizeChatSendAgentReplyPayloads(
         });
       }
     }
+    const settleCommittedMedia = params.settleCommittedMedia;
+    if (sourceReplyScope && settleCommittedMedia) {
+      for (const [replyIndex, payload] of agentRunReplyPayloads.entries()) {
+        const state = sourceReplyContentStates[replyIndex];
+        const messageId =
+          getReplyPayloadMetadata(payload)?.assistantTranscriptSource?.committedMessageId;
+        if (
+          !state ||
+          state.backedManagedOutgoingContent ||
+          !messageId ||
+          !hasAssistantDisplayMediaContent(state.persistedContent)
+        ) {
+          continue;
+        }
+        const settled = await settleCommittedMedia({
+          messageId,
+          content: state.persistedContent,
+          mediaBySource: state.mediaBySource,
+          responseUsageLine: getReplyPayloadMetadata(payload)?.responseUsageLine,
+          mediaUrls: [
+            ...(payload.mediaUrls ?? []),
+            ...(payload.mediaUrl && !payload.mediaUrls?.includes(payload.mediaUrl)
+              ? [payload.mediaUrl]
+              : []),
+          ],
+          scope: sourceReplyScope,
+          assertCurrent: mediaScope.assertCurrent,
+          abortSignal: params.abortSignal,
+          attachBlocks: state.hasManagedOutgoingContent ? state.persistedContent : undefined,
+        }).catch((error: unknown) => {
+          context.logGateway.warn(
+            `webchat queued assistant media rewrite failed: ${formatErrorMessage(error)}`,
+          );
+          return null;
+        });
+        if (settled) {
+          state.broadcastContent = settled.displayContent;
+          state.backedManagedOutgoingContent = true;
+        } else {
+          context.logGateway.warn(
+            "webchat queued assistant media rewrite skipped: committed occurrence unavailable",
+          );
+        }
+      }
+    }
     const sourceReplyContent = sourceReplyContentStates.flatMap((state) => {
       if (state.hasManagedOutgoingContent && !state.backedManagedOutgoingContent) {
         return (
@@ -469,7 +524,6 @@ async function finalizeChatSendAgentReplyPayloads(
           usage: { input: 0, output: 0, totalTokens: 0 },
         }
       : undefined;
-    // Failed turns retain source media/transcript finalization; chat.error carries no message.
     if (!params.suppressFinal) {
       if (!authorizeDelivery("broadcast")) {
         return { kind: "dropped", reason: "no-visible-content" };
@@ -503,7 +557,6 @@ async function finalizeChatSendAgentReplyPayloads(
   }
 }
 
-/** Persist and broadcast agent-run source/status replies that bypass the normal model turn. */
 export async function finalizeChatSendSourceReplies(
   params: ChatSendReplyFinalizationParams & {
     deliveredReplies: readonly DeliveredChatSendReply[];

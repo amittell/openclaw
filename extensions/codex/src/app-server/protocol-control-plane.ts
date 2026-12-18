@@ -112,7 +112,6 @@ export type CodexPluginInstallResponse = {
   appsNeedingAuth: CodexAppSummary[];
 };
 
-/** App inventory shape consumed by OpenClaw's existing plugin policy. */
 export type CodexAppInfo = {
   id: string;
   name: string;
@@ -127,7 +126,6 @@ export type CodexAppInfo = {
   isAccessible: boolean;
   isEnabled: boolean;
   pluginDisplayNames: string[];
-  /** Present when app/read was requested with includeTools. */
   toolSummaries?: CodexAppToolSummary[];
 };
 
@@ -252,7 +250,6 @@ type CodexConfigLayerMetadata = {
   version: string;
 };
 
-// Codex permits optional response object entries; outbound JSON stays strict.
 type CodexWireJsonValue =
   | null
   | boolean

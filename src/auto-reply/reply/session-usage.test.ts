@@ -569,7 +569,6 @@ describe("session actor usage accounting", () => {
       expect(Reflect.get(storedEntry, field)).toEqual(value);
     }
 
-    // A durable context observation is independent of the quiet turn's billing/model policy.
     await session.update({
       preserveUserFacingSessionModelState: true,
       currentContextSnapshot: { tokens: 40_030 },

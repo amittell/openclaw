@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
@@ -28,7 +28,6 @@ async function readMessages(config: OpenClawConfig, sessionKey: string): Promise
   const { storePath, entry } = await loadGatewaySessionEntryReadOnlyInWorker({
     cfg: config,
     key: sessionKey,
-    // The child Gateway's writes cannot invalidate this process's retained exact-row facts.
     exactRead: false,
   });
   if (!entry?.sessionId) {
@@ -121,12 +120,13 @@ describeLive("session event wake through a live Gateway", () => {
       const sessionKey = `agent:main:dashboard:${randomUUID()}`;
       const siblingSessionKey = `agent:main:dashboard:${randomUUID()}`;
       const mainSessionKey = "agent:main:main";
-      const nonce = randomBytes(8).toString("hex").toUpperCase();
-      const startedReply = `STARTED-${nonce}`;
-      const completionReply = `${exitCode === 0 ? "COMPLETION" : "WATCHER-FAILED"}-${nonce}`;
+      // Use short, readable markers so copying a long hex nonce does not dominate this routing test.
+      const nonce = randomInt(10, 100);
+      const startedReply = `Started ${nonce}`;
+      const completionReply = `${exitCode === 0 ? "Completed" : "Watcher failed"} ${nonce}`;
       const followupReply = busySibling ? `${completionReply} | code ${exitCode}` : completionReply;
-      const siblingReply = `SIBLING-FINISHED-${nonce}`;
-      const monitorReply = `MAIN-MONITOR-${nonce}`;
+      const siblingReply = `Sibling finished ${nonce}`;
+      const monitorReply = `Main monitor ${nonce}`;
       const monitorPrompt = `Reply exactly ${monitorReply}. Do no other work.`;
       const workspace = instance.state.workspaceDir;
       const gatePath = path.join(workspace, "release-completion");
@@ -140,7 +140,6 @@ describeLive("session event wake through a live Gateway", () => {
           path.join(workspace, "AGENTS.md"),
           "Follow exact reply instructions. Reply markers are opaque identifiers: copy every character verbatim without shortening or changing case. This workspace contains only synthetic live-test data.\n",
         );
-        // The external gate establishes foreground-final-before-process-exit ordering.
         await writeGateFixture(workspace, "completion", completionReply, exitCode);
         if (busySibling) {
           await writeGateFixture(workspace, "sibling", siblingReply, 0);
@@ -270,8 +269,6 @@ describeLive("session event wake through a live Gateway", () => {
         await vi.waitFor(
           async () => {
             expect(instance.logs()).not.toContain("Async work scope is closed");
-            // Internal sessions require a result; a persisted reply alone can
-            // precede finalization or recovery and is not a settled snapshot.
             const described = await client!.request<{ session: { hasActiveRun: boolean } }>(
               "sessions.describe",
               { key: sessionKey },
@@ -319,7 +316,6 @@ describeLive("session event wake through a live Gateway", () => {
           ).toContain(siblingReply);
         }
 
-        // The success case also exercises an ordinary main-session schedule.
         if (!busySibling) {
           const scheduled = await client.request<{ id: string }>("cron.add", {
             agentId: "main",

@@ -17,8 +17,6 @@ import { model as createModel } from "../agents/model-catalog-fixtures.test-supp
 import { loadBundledPluginFacade } from "../test-utils/bundled-plugin-public-surface.js";
 import { captureEnv } from "../test-utils/env.js";
 
-// Native plugins share the actual host graph, outside Vitest's transformed graph.
-// Prepare deferred runtime during collection, outside the recovery deadline.
 const requireHost = createRequire(import.meta.url);
 requireHost("../agents/prepared-model-runtime.ts");
 requireHost("./server-start.ts");
@@ -58,12 +56,13 @@ const { GATEWAY_STARTUP_MUTATED_ENV_KEYS } = requireHost(
 const { getRpcSource } = requireHost(
   "../sessions/session-controller.rpc-sources.ts",
 ) as typeof import("../sessions/session-controller.rpc-sources.js");
-const { captureSessionControllerSourceSettlement } = requireHost(
+const { captureSessionControllerSourceSettlement, sessionControllerMailboxes } = requireHost(
   "../sessions/session-controller.mailbox.ts",
 ) as typeof import("../sessions/session-controller.mailbox.js");
+const { onGatewayWorkMetricsChanged } = requireHost(
+  "../infra/gateway-work-metrics-events.ts",
+) as typeof import("../infra/gateway-work-metrics-events.js");
 
-// Native ESM exports cannot be spied on for retained-listener adoption.
-// Use the real listener with the same port-claim and client owners instead.
 async function startNativeGatewayWithClient(
   params: Pick<
     Parameters<typeof import("./test-helpers.e2e.js").startGatewayWithClient>[0],
@@ -107,14 +106,12 @@ type ReadyThread = { threadId: string; clientId: string; action: string };
 type NativeProcess = EventEmitter &
   Pick<ChildProcess, "stdin" | "stdout" | "pid" | "exitCode" | "signalCode" | "kill">;
 
-// Capture an own function before spying; forwarding calls supply their live receiver.
 function originalMethod<T, K extends keyof T>(owner: T, key: K): T[K] {
   const prop: TypedPropertyDescriptor<T[K]> = Object.getOwnPropertyDescriptor(owner, key) ?? {};
   assert(typeof prop.value === "function");
   return prop.value;
 }
 
-// Mirrors the Codex plugin's private CODEX_THREAD_UNLOAD_CONFIRMATION_TIMEOUT_MS.
 const CODEX_UNLOAD_CONFIRMATION_MS = 10_000;
 const SHUTDOWN_FAILURE_DETAIL =
   "The previous conversation process did not confirm shutdown; the conversation was preserved. Wait a moment, then try again in this conversation.";
@@ -137,7 +134,7 @@ const cases: Array<{
   { name: "cancels during physical exit without reacquisition", shutdown: "cancelled" },
   { name: "isolates native reset cleanup from other sessions", shutdown: "reset" },
   {
-    name: "preserves its binding when physical exit is unconfirmed",
+    name: "recovers after an unconfirmed native shutdown",
     shutdown: "unconfirmed",
   },
 ];
@@ -187,8 +184,6 @@ module.exports = {
         event,
         ...args
       ) {
-        // The transport facade shares the real Worker's input, but owns native
-        // pid/exit facts. Holding the Worker itself would prove the wrong exit.
         const child = this as NativeProcess;
         if (event === "spawn" && child.stdin && workerInputs.has(child.stdin)) {
           const captured = { output: "" };
@@ -206,7 +201,6 @@ module.exports = {
         transferList,
       ) {
         if (isRecord(message) && message.type === "launch" && Array.isArray(message.args)) {
-          // Keep native retention only in replacement controls, so no unload receipt arrives.
           message.args = message.args.map((arg: unknown) =>
             arg === "thread_unload_delay_secs=0" ? "thread_unload_delay_secs=1800" : arg,
           );
@@ -231,7 +225,6 @@ module.exports = {
     const releaseSibling = createDeferred();
     const server = http.createServer((req, res) => {
       if (req.method !== "POST" || req.url !== "/v1/responses") {
-        // 426 negotiates native HTTP fallback without retrying WebSocket handshakes.
         res.writeHead(req.method === "GET" && req.url === "/v1/responses" ? 426 : 404).end();
         return;
       }
@@ -304,7 +297,6 @@ module.exports = {
       OPENCLAW_SKIP_PROVIDERS: "0",
       OPENCLAW_DISABLE_BUNDLED_PLUGINS: "0",
       OPENCLAW_BUNDLED_PLUGINS_DIR: path.join(process.cwd(), "dist/extensions"),
-      // Keep the SDK on the running source host; the plugin artifact remains compiled.
       OPENCLAW_DEV_SOURCE_ROOT: process.cwd(),
       OPENCLAW_TEST_TRUST_BUNDLED_PLUGINS_DIR: "1",
       HTTP_PROXY: "http://127.0.0.1:9",
@@ -345,7 +337,6 @@ module.exports = {
         },
       },
       plugins: {
-        // Keep unrelated memory retries off the fixture's held transport clock.
         slots: { memory: "none" },
         allow: ["codex", "openai", "recovery-instructions"],
         load: { paths: [plugin] },
@@ -681,8 +672,13 @@ module.exports = {
       }
     }
     const beforeRecoveryProcesses = nativeProcesses.size;
+    const failedReplyStartedAt = performance.now();
+    const outcomeTimings: Array<{ stage: string; elapsedMs: number }> = [];
     const continued = await start("Continue with changed instructions.", "second");
-    const source = shutdown === "cancelled" ? getRpcSource(continued.runId) : undefined;
+    const source =
+      shutdown === "cancelled" || shutdown === "unconfirmed"
+        ? getRpcSource(continued.runId)
+        : undefined;
     let sourceSettled = false;
     const sourceSettlement = source
       ? captureSessionControllerSourceSettlement(source.input).then(() => {
@@ -690,10 +686,50 @@ module.exports = {
         })
       : undefined;
     void sourceSettlement?.catch(() => {});
+    const assertHealthyProgress = async (
+      expectedClientId: string,
+      targetSession = siblingSessionKey,
+    ) => {
+      const siblingStartedAt = performance.now();
+      const sibling = await start("RECOVERY_SIBLING_CONTROL", "healthy-control", targetSession);
+      expect(await wait(sibling.runId)).toMatchObject({ status: "ok" });
+      expect((await ready(sibling.runId)).clientId).toBe(expectedClientId);
+      await vi.waitFor(() => expect(finalRuns.has(sibling.runId)).toBe(true));
+      await assertHistoryAnswer(targetSession, "RECOVERY_SIBLING_CONTROL_OK");
+      outcomeTimings.push({
+        stage: "sibling-delivered-and-stored",
+        elapsedMs: performance.now() - siblingStartedAt,
+      });
+      const mainSeed = await start("RECOVERY_MAIN_SEED", "main-seed", "agent:main:main");
+      expect(await wait(mainSeed.runId)).toMatchObject({ status: "ok" });
+      expect((await ready(mainSeed.runId)).clientId).toBe(expectedClientId);
+      await vi.waitFor(() => expect(finalRuns.has(mainSeed.runId)).toBe(true));
+      mainWakeArmed = true;
+      const wakeStartedAt = performance.now();
+      const wake = await gateway.client.request("wake", {
+        mode: "now",
+        agentId: "main",
+        sessionKey: "agent:main:main",
+        text: "RECOVERY_WAKE_CONTROL",
+      });
+      expect(wake, JSON.stringify(wake)).toMatchObject({ ok: true });
+      const wakeRunId = await withinTest(wakeCompleted.promise, signal);
+      expect((await ready(wakeRunId)).clientId).toBe(expectedClientId);
+      await assertHistoryAnswer("agent:main:main", "RECOVERY_WAKE_CONTROL_OK");
+      outcomeTimings.push({
+        stage: "main-wake-delivered-and-stored",
+        elapsedMs: performance.now() - wakeStartedAt,
+      });
+      expect(recoveryControls).toEqual([
+        "RECOVERY_SIBLING_CONTROL",
+        "RECOVERY_MAIN_SEED",
+        "RECOVERY_WAKE_CONTROL",
+      ]);
+    };
+    let heldPeer: { runId: string; thread: ReadyThread; startedAt: number } | undefined;
+    let expectedProcessesBeforeRelease = beforeRecoveryProcesses;
     let abortRequest: ReturnType<typeof gateway.client.request> | undefined;
     if (exitGate) {
-      // The retained thread never confirms its unload, so closure starts only after Codex's
-      // 10s unload confirmation window (thread-lifecycle-adoption.ts) expires.
       await withTestTimeout(
         exitGate.waiting,
         CODEX_UNLOAD_CONFIRMATION_MS + 10_000,
@@ -703,6 +739,17 @@ module.exports = {
       expect(nativeProcesses.size).toBe(beforeRecoveryProcesses);
       expect(primaryRequests).toHaveLength(1);
       await assertOriginalBinding();
+      if (shutdown === "unconfirmed") {
+        const peerStartedAt = performance.now();
+        const peer = await start("SIBLING_HELD", "during-unconfirmed", siblingSessionKey);
+        await withinTest(siblingReceived.promise, signal);
+        const thread = await ready(peer.runId);
+        expect(thread.clientId).not.toBe(previous.clientId);
+        expect(chatFailures.has(continued.runId)).toBe(false);
+        heldPeer = { runId: peer.runId, thread, startedAt: peerStartedAt };
+        expectedProcessesBeforeRelease = nativeProcesses.size;
+        expect(expectedProcessesBeforeRelease).toBe(beforeRecoveryProcesses + 1);
+      }
       if (shutdown === "cancelled") {
         abortRequest = gateway.client.request("chat.abort", { sessionKey, runId: continued.runId });
         void abortRequest.catch(() => {});
@@ -715,6 +762,10 @@ module.exports = {
         expect(await wait(continued.runId)).toMatchObject({
           status: "error",
           error: SHUTDOWN_FAILURE_DETAIL,
+        });
+        outcomeTimings.push({
+          stage: "failed-reply",
+          elapsedMs: performance.now() - failedReplyStartedAt,
         });
         await vi.waitFor(() =>
           expect(chatFailures.get(continued.runId)).toBe(SHUTDOWN_FAILURE_DETAIL),
@@ -745,6 +796,26 @@ module.exports = {
             },
           },
         ]);
+        assert(heldPeer, "healthy peer must be active before the failed handoff settles");
+        expect(finalRuns.has(heldPeer.runId)).toBe(false);
+        expect(nodeProcess.kill(exitGate.pid, 0)).toBe(true);
+        await assertHealthyProgress(
+          heldPeer.thread.clientId,
+          `agent:main:recovery-independent-${runPrefix}`,
+        );
+        expect(finalRuns.has(heldPeer.runId)).toBe(false);
+        const peerRunId = heldPeer.runId;
+        releaseSibling.resolve();
+        expect(await wait(peerRunId)).toMatchObject({ status: "ok" });
+        await vi.waitFor(() => expect(finalRuns.has(peerRunId)).toBe(true));
+        await assertHistoryAnswer(siblingSessionKey, "SIBLING_COMPLETE");
+        outcomeTimings.push({
+          stage: "active-peer-delivered-and-stored-before-old-exit",
+          elapsedMs: performance.now() - heldPeer.startedAt,
+        });
+        expect(nodeProcess.kill(exitGate.pid, 0)).toBe(true);
+        expect(primaryRequests).toHaveLength(1);
+        expect(readyThreads.has(continued.runId)).toBe(false);
       }
       exitGate.release();
       await withTestTimeout(exitGate.exited, 10_000, "old native process did not exit");
@@ -757,53 +828,88 @@ module.exports = {
       }
       if (shutdown !== "delayed") {
         await wait(continued.runId);
-        expect(nativeProcesses.size).toBe(beforeRecoveryProcesses);
+        expect(nativeProcesses.size).toBe(expectedProcessesBeforeRelease);
         expect(readyThreads.has(continued.runId)).toBe(false);
         expect(primaryRequests).toHaveLength(1);
         await assertOriginalBinding();
-        if (shutdown === "cancelled") {
-          assert(source && sourceSettlement, "canceled startup source must be observable");
+        if (shutdown === "cancelled" || shutdown === "unconfirmed") {
+          assert(source && sourceSettlement, "failed startup source must be observable");
           await withinTest(sourceSettlement, signal);
           expect(source.input.phase).toBe("consumed");
           expect(source.input.mailbox.entries).not.toContain(source.input);
-          const successor = await start("Continue after the cancelled startup.", "after-cancel");
+          const sourceReservations = new Map<string, string | undefined>();
+          const stopObservingReservations = onGatewayWorkMetricsChanged(() => {
+            for (const mailbox of sessionControllerMailboxes()) {
+              if (mailbox.key !== sessionKey) {
+                continue;
+              }
+              for (const input of mailbox.entries) {
+                sourceReservations.set(input.instance.id, input.protocolRunId);
+              }
+            }
+          });
+          onTestFinished(stopObservingReservations);
+          const successorStartedAt = performance.now();
+          const successor = await start("Continue after the failed startup.", "after-shutdown");
+          const successorSource = getRpcSource(successor.runId);
+          assert(successorSource, "successor source must be observable");
+          const successorSettlement = captureSessionControllerSourceSettlement(
+            successorSource.input,
+          );
+          void successorSettlement.catch(() => {});
           expect(await wait(successor.runId)).toMatchObject({ status: "ok" });
           await vi.waitFor(() => expect(finalRuns.has(successor.runId)).toBe(true));
           const resumed = await ready(successor.runId);
           expect(resumed).toMatchObject({ threadId: previous.threadId, action: "resumed" });
           expect(resumed.clientId).not.toBe(previous.clientId);
+          if (heldPeer) {
+            expect(resumed.clientId).toBe(heldPeer.thread.clientId);
+          }
           expect(primaryRequests).toHaveLength(2);
           expect(primaryRequests[1]?.body).toContain("HISTORY_ALPHA");
           expect(primaryRequests[1]?.body).toContain("NEW_POLICY_BETA");
           await assertHistoryAnswer(sessionKey, "HISTORY_ALPHA NEW_POLICY_BETA");
-          const sibling = await start(
-            "RECOVERY_SIBLING_CONTROL",
-            "after-cancel-sibling",
-            siblingSessionKey,
-          );
-          expect(await wait(sibling.runId)).toMatchObject({ status: "ok" });
-          await vi.waitFor(() => expect(finalRuns.has(sibling.runId)).toBe(true));
-          await assertHistoryAnswer(siblingSessionKey, "RECOVERY_SIBLING_CONTROL_OK");
-          const mainSeed = await start("RECOVERY_MAIN_SEED", "main-seed", "agent:main:main");
-          expect(await wait(mainSeed.runId)).toMatchObject({ status: "ok" });
-          await vi.waitFor(() => expect(finalRuns.has(mainSeed.runId)).toBe(true));
-          mainWakeArmed = true;
-          const wake = await gateway.client.request("wake", {
-            mode: "now",
-            agentId: "main",
-            sessionKey: "agent:main:main",
-            text: "RECOVERY_WAKE_CONTROL",
+          outcomeTimings.push({
+            stage: "successor-delivered-and-stored",
+            elapsedMs: performance.now() - successorStartedAt,
           });
-          expect(wake, JSON.stringify(wake)).toMatchObject({ ok: true });
-          await withinTest(wakeCompleted.promise, signal);
-          await assertHistoryAnswer("agent:main:main", "RECOVERY_WAKE_CONTROL_OK");
-          expect(recoveryControls).toEqual([
-            "RECOVERY_SIBLING_CONTROL",
-            "RECOVERY_MAIN_SEED",
-            "RECOVERY_WAKE_CONTROL",
-          ]);
+          if (shutdown === "cancelled") {
+            await assertHealthyProgress(resumed.clientId);
+          }
           expect(finalRuns.has(continued.runId)).toBe(false);
           expect(exitGate.child.exitCode !== null || exitGate.child.signalCode !== null).toBe(true);
+          if (shutdown === "unconfirmed") {
+            await withinTest(successorSettlement, signal);
+            const successorMailbox = successorSource.input.mailbox;
+            expect(successorSource.input.phase).toBe("consumed");
+            expect(successorMailbox.entries).not.toContain(successorSource.input);
+            const currentMailboxes = () =>
+              [...sessionControllerMailboxes()].filter((mailbox) => mailbox.key === sessionKey);
+            expect(currentMailboxes()).toHaveLength(0);
+            const reservationsForSuccessor = () =>
+              [...sourceReservations.values()].filter((runId) => runId === successor.runId);
+            expect(reservationsForSuccessor()).toHaveLength(1);
+            const reservedInputIdsAfterRecovery = [...sourceReservations.keys()];
+            expect(successorMailbox.items).toHaveLength(0);
+            const providerRequestsAfterRecovery = requests.length;
+            const nativeProcessesAfterRecovery = nativeProcesses.size;
+            for (let replay = 0; replay < 2; replay += 1) {
+              const repeated = await start("Continue after the failed startup.", "after-shutdown");
+              expect(repeated.runId).toBe(successor.runId);
+              expect(await wait(repeated.runId)).toMatchObject({ status: "ok" });
+              await assertHistoryAnswer(sessionKey, "HISTORY_ALPHA NEW_POLICY_BETA");
+              expect(requests).toHaveLength(providerRequestsAfterRecovery);
+              expect(nativeProcesses.size).toBe(nativeProcessesAfterRecovery);
+              expect(currentMailboxes()).toHaveLength(0);
+              expect(reservationsForSuccessor()).toHaveLength(1);
+              expect([...sourceReservations.keys()]).toEqual(reservedInputIdsAfterRecovery);
+              expect(successorMailbox.items).toHaveLength(0);
+            }
+          }
+          console.info(
+            "[native-handoff gateway recovery]",
+            JSON.stringify({ shutdown, outcomeTimings }),
+          );
         }
         return;
       }
@@ -836,7 +942,6 @@ module.exports = {
   },
 );
 
-/** Hold only the observed native child's exit; protocol, writer lock and run cancellation stay real. */
 function holdNativeExit(
   processes: Map<NativeProcess, { output: string }>,
   threadId: string,
@@ -853,16 +958,12 @@ function holdNativeExit(
   let closing = false;
   child.once("exit", () => exited.resolve());
   const onListener = (event: string) => {
-    // close() installs its exit handler before ending stdin. closeAndWait()
-    // subsequently subscribes to physical exit, after closure has begun.
     if (event === "exit" && closing) {
       waiting.resolve();
     }
   };
   child.on("newListener", onListener);
   const end = vi.spyOn(stdin, "end").mockImplementation(() => {
-    // Pause only controls that release the child explicitly. Missing-exit proof
-    // needs real deadlines across asynchronous native containment.
     if (!closing && !withholdExitConfirmation && freezeTimers) {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     }
@@ -870,8 +971,6 @@ function holdNativeExit(
     return stdin;
   });
   const destroy = vi.spyOn(stdin, "destroy").mockImplementation(() => stdin);
-  // Lost exit notification and stale child status must not become a successful
-  // shutdown receipt. Keep actual Node exit state separately for teardown.
   let restoreExitConfirmation = () => {};
   if (withholdExitConfirmation) {
     const restoreStatus = (["exitCode", "signalCode"] as const).map((key) => {
@@ -900,8 +999,6 @@ function holdNativeExit(
       restoreStatus.forEach((restore) => restore());
     };
   }
-  // Containment stops the launcher before killing its native child. Keep it
-  // stopped after stdin closes: on resume it mirrors the child's fatal signal.
   const kill = nodeProcess.kill.bind(nodeProcess);
   const signal = vi.spyOn(nodeProcess, "kill").mockImplementation((targetPid, value) => {
     if (

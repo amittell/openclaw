@@ -19,7 +19,7 @@ import {
 import { runSqliteReadSnapshotSync } from "../../infra/sqlite-transaction.js";
 import { normalizeAgentId, parseAgentSessionKey } from "../../routing/session-key.js";
 import { isPromptCacheRecoveryCandidate } from "../../sessions/prompt-cache-recovery.js";
-import { isCronRunSessionKey } from "../../sessions/session-key-utils.js";
+import { isCronRunSessionKey, isSubagentSessionKey } from "../../sessions/session-key-utils.js";
 import {
   assertOpenClawAgentDatabaseIdentity,
   readOpenClawAgentDatabaseIdentity,
@@ -115,6 +115,7 @@ function readSessionEntryPage(
 ): ListPage {
   const db = getNodeSqliteKysely<DB>(database.db);
   const {
+    activeSubagentCandidates,
     cleanup,
     cronRetention,
     expiredCronRuns,
@@ -127,7 +128,7 @@ function readSessionEntryPage(
   const after = scope.afterSessionKey ?? cronRetention?.afterSessionKey;
   const limit = Math.min(
     SQLITE_BYTE_PAGE_ROWS,
-    Math.max(1, cronRetention?.limit ?? SQLITE_BYTE_PAGE_ROWS),
+    Math.max(1, activeSubagentCandidates ?? cronRetention?.limit ?? SQLITE_BYTE_PAGE_ROWS),
   );
   const cron = cronRetention || expiredCronRuns;
   const filtered =
@@ -144,10 +145,14 @@ function readSessionEntryPage(
   let candidates = db
     .selectFrom("session_nodes")
     .select(["session_key", "current_session_id", "updated_at"])
+    .$if(activeSubagentCandidates !== undefined, (query) => query.select("created_via"))
     .orderBy("session_key")
     .limit(limit);
   if (after !== undefined) {
     candidates = candidates.where("session_key", ">", after);
+  }
+  if (activeSubagentCandidates !== undefined) {
+    candidates = candidates.where("archived_at", "is", null);
   }
   if (filtered) {
     candidates = candidates.where((eb) =>
@@ -165,22 +170,27 @@ function readSessionEntryPage(
   }
 
   const identities = executeSqliteQuerySync(database.db, candidates).rows;
-  const selected = identities.filter(({ session_key: key, current_session_id: id }) => {
-    if (isInternalSessionEffectsKey(key)) {
-      return false;
-    }
-    if (cronRetention || expiredCronRuns) {
+  const selected = identities.filter(
+    ({ session_key: key, current_session_id: id, created_via }) => {
+      if (isInternalSessionEffectsKey(key)) {
+        return false;
+      }
+      if (activeSubagentCandidates !== undefined) {
+        return isSubagentSessionKey(key) || created_via === "spawn";
+      }
+      if (cronRetention || expiredCronRuns) {
+        return (
+          isCronRunSessionKey(key) &&
+          (!expiredCronRuns ||
+            normalizeAgentId(parseAgentSessionKey(key)!.agentId) === expiredCronRuns.agentId)
+        );
+      }
       return (
-        isCronRunSessionKey(key) &&
-        (!expiredCronRuns ||
-          normalizeAgentId(parseAgentSessionKey(key)!.agentId) === expiredCronRuns.agentId)
+        (!keySelection || matchesSessionEntryKey(key, keySelection)) &&
+        (!cleanup || matchesPluginHostCleanupSession(key, { sessionId: id }, cleanup.sessionKey))
       );
-    }
-    return (
-      (!keySelection || matchesSessionEntryKey(key, keySelection)) &&
-      (!cleanup || matchesPluginHostCleanupSession(key, { sessionId: id }, cleanup.sessionKey))
-    );
-  });
+    },
+  );
   const fields = restartRecovery
     ? ({
         ...canonicalFields,

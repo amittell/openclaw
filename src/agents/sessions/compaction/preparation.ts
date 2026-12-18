@@ -61,7 +61,6 @@ type WorkSource<E, P> = {
   emptyReplacementTokens: (preparation: P, budget: CompactionRequestBudget) => number;
 };
 
-/** Plans the SDK's current-array compaction without model, session, or write authority. */
 export function prepareAgentCompactionWork(
   pathEntries: SessionEntry[],
   options: AgentCompactionPreparationOptions,
@@ -170,7 +169,6 @@ function prepareAgentCompactionSource<
   } else {
     const result = source.prepare(
       options.settings,
-      // Unrecorded queued input belongs to the prompt owner, not older history.
       pendingUserIdempotencyKey && pendingEntryIndex < 0 ? undefined : options.requestState,
       requestBudget || requestBoundaryEntryId
         ? {
@@ -201,7 +199,6 @@ function prepareAgentCompactionSource<
     const emptyRequestTokens = source.emptyReplacementTokens(preparation, requestBudget);
     requestTokenLimit = retention.replacementLimit(emptyRequestTokens);
     const remaining = requestTokenLimit - emptyRequestTokens;
-    // Leave one token for independent summary and complete-request rounding.
     preparation.summaryTokenBudget = Math.floor(remaining / SAFETY_MARGIN) - 1;
   }
   return {
@@ -215,10 +212,9 @@ function prepareAgentCompactionSource<
 }
 
 /**
- * One projection owner for full history and the private retained-only consumer. The fork renders
- * a checkpoint line with the active boundary's id and shadow count, and token estimates read its
- * content, so callers pass the id the committed boundary will carry; the count is taken from the
- * full branch here, as the committing append counts it.
+ * The fork renders a checkpoint line with the active boundary's id and shadow count, and token
+ * estimates read its content, so callers pass the id the committed boundary will carry; the count
+ * is taken from the full branch here, as the committing append counts it.
  */
 function createCompactionReplacementProjector(
   pathEntries: SessionEntry[],

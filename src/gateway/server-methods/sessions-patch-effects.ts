@@ -1,6 +1,7 @@
 import type { SessionsPatchParams } from "../../../packages/gateway-protocol/src/index.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import type { SessionEntryCommitContext } from "../../config/sessions/session-accessor.types.js";
+import { archiveSubagentDescendants } from "../../config/sessions/session-subagent-archive.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { disableCronJobsBoundToSessions } from "../../cron/job-session-bindings.js";
 import { formatErrorMessage } from "../../infra/errors.js";
@@ -13,7 +14,6 @@ import type { GroupAdmissionResult } from "./sessions-patch-types.js";
 import { sessionLog } from "./sessions-shared.js";
 import type { GatewayRequestContext } from "./types.js";
 
-/** Publish committed patch effects even when active-runtime application later reports an error. */
 export async function publishSessionPatchEffects(params: {
   cfg: OpenClawConfig;
   context: GatewayRequestContext;
@@ -62,7 +62,10 @@ export async function publishSessionPatchEffects(params: {
           ? { catalogChanged: true }
           : {}),
       },
-      { accessChanged },
+      {
+        accessChanged,
+        ...(target.fullPatch.archived === true ? { rowAlreadyPublished: true } : {}),
+      },
     );
     if (target.accessProgramChange) {
       const { publishSessionPatchAccessProgramNotice } =
@@ -88,6 +91,24 @@ export async function publishSessionPatchEffects(params: {
     }
     if (target.fullPatch.archived === true) {
       archivedSessionKeys.add(target.canonicalKey);
+      if (entry.archivedAt !== undefined && target.initialEntry?.archivedAt === undefined) {
+        try {
+          await archiveSubagentDescendants({
+            cfg: params.cfg,
+            root: {
+              agentId: target.targetAgentId,
+              sessionKey: target.canonicalKey,
+            },
+          });
+        } catch (error) {
+          sessionLog.warn(
+            "sessions.patch: subagent archive failed for " +
+              target.canonicalKey +
+              ": " +
+              formatErrorMessage(error),
+          );
+        }
+      }
     }
   }
 
@@ -114,7 +135,6 @@ export async function publishSessionPatchEffects(params: {
       timing?.finish();
     }
   }
-  // Repeated archives and sessions without a checkout create no worktree cleanup work.
   return params.targets.some(
     ({ target, entry }) =>
       target.fullPatch.archived === true &&
@@ -123,7 +143,6 @@ export async function publishSessionPatchEffects(params: {
   );
 }
 
-/** Only applied assignments may repair the catalog; detached and status-model no-ops cannot. */
 export function createSessionPatchCategoryRegistration(params: {
   patch: { category?: SessionsPatchParams["category"] };
   context: GatewayRequestContext;

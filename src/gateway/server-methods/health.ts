@@ -39,7 +39,7 @@ const unpublishedHealth: HealthSummary = {
 };
 
 export const healthHandlers: GatewayRequestHandlers = {
-  health: async ({ respond, context, params, client }) => {
+  health: async ({ respond, context, params, client, signal }) => {
     const { getHealthCache, refreshHealthSnapshot, logHealth } = context;
     const includeSensitive = client?.connect.scopes?.includes(ADMIN_SCOPE) ?? false;
     const liveFields = (viability: ChildRuntimeViability) => ({
@@ -49,20 +49,38 @@ export const healthHandlers: GatewayRequestHandlers = {
       childRuntime: formatPublishedChildRuntime(viability, includeSensitive),
       recentCrashes: getGatewayRecentCrashes(),
     });
+    const getSessionWarnings = async () => {
+      if (params?.includeSessionMaintenanceWarnings !== true) {
+        return undefined;
+      }
+      const cfg = context.getRuntimeConfig();
+      if (cfg.session?.maintenance?.mode !== "warn") {
+        return undefined;
+      }
+      const { readSessionMaintenanceWarnings } =
+        await import("../../config/sessions/session-maintenance-warnings.js");
+      return readSessionMaintenanceWarnings(cfg, signal);
+    };
     if (params?.probe === true) {
       await respondUnavailableOnThrow(respond, async () => {
         const snap = await refreshHealthSnapshot({ probe: true, includeSensitive });
         const childRuntime = await prepareChildRuntimeViability();
+        const sessionMaintenanceWarnings = await getSessionWarnings();
         respond(
           true,
           omitRuntimeConfigHealthForClient(
-            { ...snap, ...liveFields(childRuntime.publish()) },
+            {
+              ...snap,
+              ...liveFields(childRuntime.publish()),
+              ...(sessionMaintenanceWarnings?.length ? { sessionMaintenanceWarnings } : {}),
+            },
             client?.connect?.caps,
           ),
         );
       });
       return;
     }
+    const sessionMaintenanceWarnings = await getSessionWarnings();
     // The fork's cache reads null once a config observation or runtime publication retires its
     // sample. Like hello, the pending answer then carries the current config facts, and the
     // refresh starts now instead of at the next cadence slot (concurrent refreshes share one run).
@@ -76,6 +94,7 @@ export const healthHandlers: GatewayRequestHandlers = {
       omitRuntimeConfigHealthForClient(
         {
           ...sample,
+          ...(sessionMaintenanceWarnings?.length ? { sessionMaintenanceWarnings } : {}),
           ...(runtimeConfig ? { runtimeConfig } : {}),
           ...liveFields(getRecordedChildRuntimeViability()),
           ...(eventLoop ? { eventLoop } : {}),

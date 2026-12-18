@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { StatementSync } from "node:sqlite";
-import { DEFAULT_WORKER_PENDING_TASKS } from "@openclaw/worker-runtime";
 import { expect, it, vi } from "vitest";
 import { LEGACY_MISSING_TOOL_RESULT_TEXT } from "../../../packages/agent-core/src/harness/session/tool-result-pairing.js";
+import { withinTest } from "../../../test/helpers/promise.js";
 import { makeUserMessage } from "../../../test/helpers/user-message.js";
 import {
   appendTranscriptEvent,
@@ -68,16 +68,18 @@ function fingerprint(scope: Parameters<typeof SessionManager.open>[0]) {
   return hash.digest("hex");
 }
 
-it("reports context queue overload without losing context and completes every admitted read", async () => {
+it("reports context queue overload without losing context and completes every admitted read", async ({
+  signal,
+}) => {
   await withSessionState("context-pressure", async ({ scope }) => {
     const source = SessionManager.open(scope);
     source.appendMessage(makeUserMessage("retain this context", 1));
     await waitForSessionTranscriptProjection(scope);
     const expected = source.buildSessionContext();
     const release = createDeferredCore();
-    const { signal } = new AbortController();
-    // oxlint-disable-next-line typescript-eslint/unbound-method -- The spy calls the saved method with the real pool as its receiver.
-    const run = WorkerTaskPool.prototype.run;
+    const refusal = createDeferredCore<unknown>();
+    const run = Object.getOwnPropertyDescriptors(WorkerTaskPool.prototype).run.value;
+    assert.ok(run);
     const spy = vi.spyOn(WorkerTaskPool.prototype, "run").mockImplementation(function (
       this: WorkerTaskPool<unknown, unknown>,
       input,
@@ -85,35 +87,44 @@ it("reports context queue overload without losing context and completes every ad
     ) {
       return run.call(
         this,
-        options.signal === signal
-          ? async () => {
-              await release.promise;
-              return typeof input === "function" ? await input() : input;
-            }
-          : input,
+        async () => {
+          await release.promise;
+          return typeof input === "function" ? await input() : input;
+        },
         options,
       );
     });
-    const reads = Array.from({ length: DEFAULT_WORKER_PENDING_TASKS + 1 }, () =>
-      readModelAsync(scope, { signal }),
+    const overload = { name: "WorkerTaskError", code: "overloaded" };
+    let completed = 0;
+    const reads = Promise.allSettled(
+      Array.from({ length: 129 }, async () => {
+        try {
+          const context = await SessionManager.openModelContextAsync(scope);
+          completed++;
+          return context.buildSessionContext();
+        } catch (error) {
+          refusal.resolve(error);
+          throw error;
+        }
+      }),
     );
-    const settled = Promise.allSettled(reads);
     try {
-      await expect(Promise.race(reads)).rejects.toMatchObject({
-        name: "WorkerTaskError",
-        code: "overloaded",
-      });
+      expect(await withinTest(refusal.promise, signal)).toMatchObject(overload);
+      expect(completed).toBe(0);
       expect(source.buildSessionContext()).toEqual(expected);
       release.resolve();
-      const completed = (await settled).filter((read) => read.status === "fulfilled");
-      expect(completed.map((read) => read.value)).toEqual(
-        Array.from({ length: DEFAULT_WORKER_PENDING_TASKS }, () => expected),
-      );
+      const results = await reads;
+      expect(results.filter((result) => result.status === "rejected")).toEqual([
+        { status: "rejected", reason: expect.objectContaining(overload) },
+      ]);
+      expect(
+        results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : [])),
+      ).toEqual(Array.from({ length: 128 }, () => expected));
       expect(await readModelAsync(scope)).toEqual(expected);
     } finally {
       release.resolve();
       spy.mockRestore();
-      await settled;
+      await reads;
     }
   });
 });
@@ -147,7 +158,6 @@ it("acquires a long sparse context with bounded queries and preserved message or
           .filter((entry) => !entry.message.excludeFromContext)
           .map((entry) => entry.message.content),
       );
-      // Protect acquisition cost independently of the exact chunk size or query implementation.
       expect(iterate.mock.calls.length + get.mock.calls.length).toBeLessThan(20);
       expect(await readModelAsync(scope)).toEqual(context);
     } finally {
@@ -390,7 +400,6 @@ it("keeps durable model reads non-persisting", async () => {
     expect(view.buildSessionContext()).toEqual(source.buildSessionContext());
     expect(view.isPersisted()).toBe(false);
     const database = openOpenClawAgentDatabase({ agentId: "main", path: scope.storePath });
-    // A transient reader reconstructs navigation from its own read snapshot, not a stale cache.
     database.db
       .prepare("UPDATE session_transcript_index_state SET needs_rebuild = 1 WHERE session_id = ?")
       .run(scope.sessionId);
@@ -583,7 +592,6 @@ it.each(["details", "text", "duplicate-object", "late-array-call"])(
       if (marker === "duplicate-object") {
         await waitForSessionTranscriptProjection(scope);
         const database = openOpenClawAgentDatabase({ agentId: "main", path: scope.storePath });
-        // Preserve duplicate members from imported JSON; JavaScript objects would collapse them.
         const content = `{"part":{"type":"text","text":"ordinary"},"part":{"type":"text","text":${JSON.stringify(LEGACY_MISSING_TOOL_RESULT_TEXT)}}}`;
         database.db
           .prepare(
@@ -629,7 +637,6 @@ it.each(["reset", "compaction"])(
       } else {
         source.appendCompaction("summary", kept, 100);
       }
-      // A checkpoint after the boundary is retired too: provider compaction no longer replays.
       source.appendMessage(
         makeAgentAssistantMessage({
           content: [{ type: "text", text: "new answer" }],

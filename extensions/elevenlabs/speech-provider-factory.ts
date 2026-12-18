@@ -22,6 +22,7 @@ import {
   asFiniteNumberInRange,
   asOptionalRecord,
   asSafeIntegerInRange,
+  filterStringRecord,
   normalizeOptionalString as trimToUndefined,
   normalizeLowercaseStringOrEmpty,
   parseBooleanValue,
@@ -384,6 +385,7 @@ export function buildElevenLabsSpeechProvider({
           : { baseUrl: normalizeElevenLabsBaseUrl(trimToUndefined(talkProviderConfig.baseUrl)) }),
         ...definedSettings({
           voiceId: trimToUndefined(talkProviderConfig.voiceId),
+          voiceAliases: filterStringRecord(talkProviderConfig.voiceAliases),
           modelId: normalizeElevenLabsTtsModelId(trimToUndefined(talkProviderConfig.modelId)),
           outputFormat: trimToUndefined(talkProviderConfig.outputFormat),
           seed: normalizeElevenLabsSeed(talkProviderConfig.seed),
@@ -491,7 +493,6 @@ export function buildElevenLabsSpeechProvider({
         }
       }
     },
-    // Retained for synchronous SDK consumers through 2026-12-31.
     isConfigured,
     isConfiguredAsync: async (ctx) => isConfigured(ctx),
     synthesize: async (req) => {

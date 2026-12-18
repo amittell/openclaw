@@ -81,7 +81,6 @@ export function resolveFollowupPayloadContext(turn: AdmittedFollowupTurn) {
   return {
     cfg: turn.config,
     currentMessageId,
-    // Resolve standalone anchors before dedupe and first-mode consumption, not on every send.
     implicitReplyToId:
       turn.queued.prepareQueuedOriginReply && anchorMessageId
         ? anchorMessageId
@@ -100,7 +99,6 @@ export function resolveFollowupPayloadContext(turn: AdmittedFollowupTurn) {
   };
 }
 
-/** One threading budget for every deliverable batch of a queued answer. */
 export function createFollowupPayloadPreparer(params: FollowupDeliveryRoute) {
   const replyMessageProvider = resolveOriginMessageProvider({
     originatingChannel: params.originatingChannel,
@@ -139,7 +137,7 @@ export function createFollowupPayloadPreparer(params: FollowupDeliveryRoute) {
         ? []
         : (normalizeReplyPayload(payload, {
             applyChannelTransforms: false,
-            providerNotice: { cfg: params.cfg },
+            providerNotice: { cfg: params.cfg, preview: true },
           }) ?? []),
     );
     return sanitizedPayloads.flatMap((incomingPayload) => {

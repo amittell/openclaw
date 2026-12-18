@@ -173,7 +173,6 @@ test("projects a channel avatar route without exposing its media-store reference
     channelAvatarUrl: row.channelAvatarUrl,
   });
 
-  // A changed backing reference must invalidate browser blob/404 caches.
   const replacedRow = readRow(avatarEntry("/private/state/media/inbound/avatar-2.png"));
   expect(replacedRow.channelAvatarUrl).toBeDefined();
   expect(replacedRow.channelAvatarUrl).not.toBe(row.channelAvatarUrl);

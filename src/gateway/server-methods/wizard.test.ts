@@ -109,15 +109,7 @@ async function callWizard(
   context: WizardTestContext,
   respond = vi.fn(),
 ) {
-  await expectDefined(
-    wizardHandlers[method],
-    method,
-  )({
-    req: { type: "req", id: "test", method },
-    params,
-    respond,
-    context,
-  } as never);
+  await expectDefined(wizardHandlers[method], method)({ params, respond, context } as never);
   return respond;
 }
 
@@ -341,11 +333,7 @@ describe("wizard setup ownership", () => {
     await expectDefined(
       systemAgentHandlers["openclaw.setup.activate"],
       "openclaw.setup.activate test invariant",
-    )({
-      req: { type: "req", id: "test", method: "openclaw.setup.activate" },
-      params: { kind: "claude-cli" },
-      respond: activateRespond,
-    } as never);
+    )({ params: { kind: "claude-cli" }, respond: activateRespond } as never);
     try {
       expectBusy(activateRespond, { retryable: true });
     } finally {
@@ -588,14 +576,13 @@ describe("channel setup operator profile", () => {
             ["operator.admin"],
             profile ? { authenticatedUserProfile: gatewayProfile(profile.id, "Ada") } : {},
           );
-          const params = { flow: "channels" };
           try {
             await expectDefined(
               wizardHandlers["wizard.start"],
               "wizard.start",
             )({
-              req: { type: "req", id: "wizard-operator-profile", method: "wizard.start", params },
-              params,
+              req: { type: "req", id: "wizard-operator-profile", method: "wizard.start" },
+              params: { flow: "channels" },
               respond: vi.fn(),
               context,
               client,
@@ -619,7 +606,6 @@ describe("lost terminal results", () => {
       wizardHandlers["wizard.next"],
       "wizard.next",
     )({
-      req: { type: "req", id: "test", method: "wizard.next" },
       params: { sessionId },
       respond,
       context,
@@ -653,7 +639,6 @@ describe("lost terminal results", () => {
     keepWizardTerminalResult(session);
     runnerSettled.resolve();
 
-    // This reply is the one a closed socket would lose.
     const terminal = await finish(context, start.sessionId, owner);
     expect(terminal).toMatchObject({
       done: true,

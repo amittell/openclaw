@@ -18,10 +18,8 @@ export function createSqliteReclamationCommitGate(): SharedArrayBuffer {
   return new SharedArrayBuffer(DEADLINE_OFFSET + BigInt64Array.BYTES_PER_ELEMENT);
 }
 
-/** A refused request may reuse its connection only after native rollback is confirmed. */
 export class SqliteReclamationRequestRefusedError extends Error {}
 
-/** Preserve the reclamation owner's context when an unrelated synchronous writer helps. */
 export async function withSqliteReclamationAuthorization<T>(
   buffer: SharedArrayBuffer,
   database: EngineConnection | string,
@@ -43,8 +41,6 @@ export async function withSqliteReclamationAuthorization<T>(
     try {
       inOwnerContext(() => {
         assertCurrent();
-        // Acceptance is the commit edge. Pending revocation wins this race;
-        // accepted work keeps its writer permit and lifetime through native settlement.
         const deadline = Atomics.load(new BigInt64Array(buffer, DEADLINE_OFFSET, 1), 0);
         if (deadline <= process.hrtime.bigint()) {
           throw new Error("SQLite session reclamation commit checkpoint expired");
@@ -64,9 +60,7 @@ export async function withSqliteReclamationAuthorization<T>(
     if (Atomics.load(shared, 0) === REQUESTED) {
       try {
         authorize();
-      } catch {
-        // Rejection belongs to reclamation; its queued request propagates the error.
-      }
+      } catch {}
     }
   };
   if (typeof database !== "string") {
@@ -74,7 +68,6 @@ export async function withSqliteReclamationAuthorization<T>(
       run(authorize),
     );
   }
-  // The execution owner's admitted native location does not require a host connection.
   const release = retainSqliteWriteAdmissionService([database], service);
   try {
     return await run(authorize);
@@ -89,12 +82,10 @@ function rejectCommit(shared: Int32Array): void {
   Atomics.notify(shared, 0);
 }
 
-/** Revoke a pending request before a synchronous native close can wait on its writer lock. */
 export function revokeSqliteReclamationCommit(buffer: SharedArrayBuffer): void {
   rejectCommit(new Int32Array(buffer));
 }
 
-/** Called by the Worker while its deletion transaction still owns the writer lock. */
 export function waitForSqliteReclamationCommit(
   buffer: SharedArrayBuffer,
   request: () => void,
@@ -121,7 +112,6 @@ export function waitForSqliteReclamationCommit(
   }
 }
 
-/** Physical qualification can block; consume the same live or accepted grant afterward. */
 export function assertSqliteReclamationAuthority(
   buffer: SharedArrayBuffer,
   assertPendingCurrent?: () => void,
@@ -139,7 +129,6 @@ export function assertSqliteReclamationAuthority(
   );
 }
 
-/** Publish only after the transaction ended or its connection successfully closed. */
 export function markSqliteReclamationSettled(buffer: SharedArrayBuffer | undefined): void {
   if (buffer) {
     const shared = new Int32Array(buffer);

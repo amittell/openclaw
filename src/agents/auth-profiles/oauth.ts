@@ -1,8 +1,3 @@
-/**
- * Auth profile API-key/OAuth runtime resolver.
- * Converts selected auth profiles into provider API keys, refreshes OAuth
- * credentials, resolves SecretRefs, and maintains runtime store snapshots.
- */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { getRuntimeConfig, getRuntimeConfigSourceSnapshot } from "../../config/config.js";
@@ -66,7 +61,6 @@ function isProfileConfigCompatible(params: {
     !profileConfig ||
     (profileConfig.provider === params.provider &&
       (profileConfig.mode === params.mode ||
-        // OAuth and manually supplied bearer tokens share a transport contract.
         ((profileConfig.mode === "oauth" || profileConfig.mode === "token") &&
           (params.mode === "oauth" || params.mode === "token"))))
   );
@@ -79,7 +73,6 @@ type ResolveApiKeyForProfileResult = {
   profileId: string;
   profileType: AuthProfileCredential["type"];
   credential?: AuthProfileCredential;
-  /** Retained credential authority; null denotes a runtime-only credential. */
   readCurrentCredential: (() => AuthProfileCredential | undefined) | null;
 };
 
@@ -102,7 +95,6 @@ function buildApiKeyProfileResult(
   return result as ResolveApiKeyForProfileResult;
 }
 
-/** Detect provider errors caused by single-use OAuth refresh token races. */
 function isRefreshTokenReusedError(error: unknown): boolean {
   // Reuse wording has one owner: the shared refresh-failure classifier. A
   // divergent copy here is how the race got misclassified as permanent.
@@ -117,9 +109,7 @@ type ResolveApiKeyForProfileParams = {
   forceRefresh?: boolean;
   allowProfileFallback?: boolean;
   signal?: AbortSignal;
-  /** Reject an OAuth credential before the resolver persists, adopts, or returns it. */
   validateOAuthCredential?: (credential: OAuthCredential) => void;
-  /** Admission only: an already claimed refresh retains independent settlement. */
   assertRefreshAdmission?: () => void;
 };
 
@@ -127,7 +117,6 @@ type SecretDefaults = NonNullable<OpenClawConfig["secrets"]>["defaults"];
 
 const offlineEmbeddingAgent = new AsyncLocalStorage<{ agentDir?: string }>();
 
-/** Scope a single embedding auth lookup, not a replacement runtime or setup grant. */
 export async function withEmbeddingAccountLookup<T>(
   agentDir: string | undefined,
   lookup: () => Promise<T>,
@@ -157,7 +146,6 @@ export async function withEmbeddingAccountLookup<T>(
   }
 }
 
-/** Refresh one OAuth credential and merge provider-returned token fields. */
 export async function refreshOAuthCredentialForRuntime(params: {
   credential: OAuthCredential;
   cfg?: OpenClawConfig;
@@ -252,11 +240,9 @@ function authProfileSecretRefKey(
   return ref ? secretRefKey(ref) : undefined;
 }
 
-/** Resolve a selected auth profile into the provider API key string. */
 export async function resolveApiKeyForProfile(
   params: ResolveApiKeyForProfileParams,
 ): Promise<ResolveApiKeyForProfileResult | null> {
-  // Credential and degraded-owner lookups must share the store read's bounded auth scope.
   const scopedParams = { ...params, agentDir: resolveRuntimeAuthProfileAgentDir(params.agentDir) };
   params.signal?.throwIfAborted();
   const resolved = isUserModelAuthProfileId(params.profileId)
@@ -288,8 +274,6 @@ async function resolveApiKeyForProfileOwned(
   ) {
     return null;
   }
-  // Claude owns this native login slot. Legacy persisted copies must never
-  // resolve, refresh, or leave OpenClaw as bearer tokens.
   if (profileId === CLAUDE_CLI_PROFILE_ID) {
     return null;
   }
@@ -355,7 +339,6 @@ async function resolveApiKeyForProfileOwned(
     }
     const ownerId = resolveAuthProfileSecretOwnerId(params);
     const degraded = findActiveDegradedSecretOwner("account", ownerId);
-    // Another store may reuse this profile id; only the matching published credential is blocked.
     if (degraded && published) {
       throw new SecretSurfaceUnavailableError(degraded);
     }
@@ -372,7 +355,6 @@ async function resolveApiKeyForProfileOwned(
       setupProfile === undefined &&
       (!runtimeProfile || isDeepStrictEqual(runtimeProfile, storedProfile))
     ) {
-      // A saved ref, even beside a stale literal, belongs to the secrets resolver.
       apiKey = undefined;
       try {
         const { prepareSecretsRuntimeSnapshot } = await import("../../secrets/runtime.js");
@@ -393,7 +375,6 @@ async function resolveApiKeyForProfileOwned(
         apiKey =
           profile?.type === "api_key" ? normalizeOptionalSecretInput(profile.key) : undefined;
       } catch {
-        // Keep the selected account's failure terminal; never retry a different credential.
         params.signal?.throwIfAborted();
       }
     }
@@ -457,7 +438,6 @@ async function resolveApiKeyForProfileOwned(
         clearedLastGood = true;
       } catch (cleanupError) {
         settlementComplete = false;
-        // The refresh failure owns the operator diagnosis; stale last-good cleanup is secondary.
         authProfilesLog.warn("failed to clear stale OAuth last-good state after refresh failure", {
           error: formatErrorMessage(cleanupError),
         });
@@ -513,7 +493,6 @@ async function resolveApiKeyForProfileOwned(
         }
       } catch {
         params.signal?.throwIfAborted();
-        // keep original error
       }
     }
 

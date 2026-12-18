@@ -112,7 +112,6 @@ async function admitted(
     [Symbol.dispose]: admission.close,
     invoke: (input: Parameters<typeof capability.invoke>[0]) =>
       withCaller(() => capability.invoke(input)),
-    assertWorkspaceCurrent: () => withCaller(() => capability.assertWorkspaceCurrent?.()),
     execute: (tool: ReturnType<typeof createSkillLibraryTool>, input: unknown) =>
       withCaller(() => tool.execute("test", input)),
     context,
@@ -218,23 +217,15 @@ describe("human personal namespace authority", () => {
     expect(await readSkillLibrary(direct, saved.entry.skillId)).toMatchObject({ content });
   });
 
-  it("decides workspace authority once, from the turn grant", async () => {
+  it("decides shared-skill authoring from the turn grant, not the profile count", async () => {
     const { alice, request } = await setup();
     const owner = request(alice.id);
     owner.client!.connect.scopes = ["operator.admin"];
     owner.context.getRuntimeConfig = () => roles("administrator", "operator.admin");
-    const run = await admitted(await authoring(owner));
-    const writer = await admitted(await authoring(request(alice.id)), "writer-turn");
-    try {
-      await expect(run.assertWorkspaceCurrent()).resolves.toBeUndefined();
-      // A role change applies to the next turn; this admitted turn finishes.
-      setUserProfileRole(alice.id, "reader");
-      await expect(run.assertWorkspaceCurrent()).resolves.toBeUndefined();
-      await expect(writer.assertWorkspaceCurrent()).rejects.toThrow("administrator authority");
-    } finally {
-      run.close();
-      writer.close();
-    }
+    const admin = await authoring(owner);
+    expect(admin).toMatchObject({ defaultTarget: "workspace", multipleProfiles: true });
+    expect(admin.assertWorkspaceCurrent).toBeUndefined();
+    expect(await authoring(request(alice.id))).toMatchObject({ defaultTarget: "personal" });
   });
 
   it("returns the actual slug and personal namespace edit permissions while retaining operator administration", async () => {

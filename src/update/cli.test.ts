@@ -12,6 +12,7 @@ import type * as ConfigMutate from "../config/mutate.js";
 import { GatewayCredentialsRequiredError } from "../gateway/call-device-auth.js";
 import type { CallGatewayOptions } from "../gateway/call-options.js";
 import * as openclawRoot from "../infra/openclaw-root.js";
+import * as installStatus from "../infra/update-install-status.js";
 import * as updateRunReader from "../infra/update-run-reader.js";
 import type { UpdateRunRecord } from "../infra/update-run-record.js";
 import { createUpdateRunRecordFixture } from "../infra/update-run-record.test-support.js";
@@ -66,7 +67,6 @@ const confirmDowngrade = vi.hoisted(() =>
 const gatewayRunId = vi.hoisted(() => "e901d247-3929-4f73-94ef-0e54efbcfb73");
 const createRun = vi.hoisted(() => vi.fn(async () => ({ runId: gatewayRunId })));
 const mutateConfig = vi.hoisted(() => vi.fn());
-// Keep ordinary promise timers real; the polling case installs its controlled wait.
 vi.mock("node:timers/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:timers/promises")>();
   return { ...original, setTimeout: vi.fn(original.setTimeout) };
@@ -188,7 +188,6 @@ vi.mock("../gateway/call.js", async (importOriginal) => ({
 }));
 
 afterEach(async () => {
-  // Wire fixtures restore their clock before closing their peers.
   if (!useWireGateway.enabled) {
     vi.useRealTimers();
   }
@@ -225,6 +224,7 @@ it("prepares a pinned commit locally from main without a tracking branch", async
 
 it("sends a pinned commit and the --timeout budget that the Gateway protocol accepts", async () => {
   const sha = "a".repeat(40);
+  const discovery = vi.spyOn(installStatus, "resolveStartupInstallStatus");
   await expect(
     runReleaseUpdateCli({
       json: true,
@@ -234,7 +234,7 @@ it("sends a pinned commit and the --timeout budget that the Gateway protocol acc
       timeoutMs: 5_000,
     }),
   ).rejects.toThrow("refused for the test");
-  // The Gateway gets what remains of the budget after this command's own work.
+  expect(discovery).toHaveBeenCalledOnce();
   expect(sent).toEqual([
     {
       target: { kind: "git", upstreamRef: "origin/main", upstreamSha: sha },
@@ -406,7 +406,6 @@ it.each(["status", "restart"] as const)(
     const record = createUpdateRunRecordFixture(gatewayRunId, { status: "succeeded" });
     if (method === "status") {
       runsGet.push(() => {
-        // A captured response survives the RPC owner's joined cleanup.
         vi.setSystemTime(deadline + 1);
         return { run: record };
       });
@@ -482,8 +481,6 @@ it("says the update is still running when the --timeout budget ends first", asyn
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   const deadline = Date.now() + 100;
   runsGet.push(() => {
-    // Reporting requires an observed running record; filesystem setup must not
-    // decide whether this unit control reaches that boundary.
     vi.setSystemTime(deadline);
     return { run: { status: "running", phase: "staging", steps: [], after: {}, origin: {} } };
   });
@@ -562,7 +559,6 @@ it.each(nextStartScenarios)(
       }
       return { status: "pending" };
     });
-    // Without a service, nothing answers the restart request.
     if (scenario === "restart-unconfirmed" || scenario === "no-service") {
       restartReply.mockRejectedValueOnce(
         new GatewayCredentialsRequiredError({
@@ -942,6 +938,34 @@ it.each([{ restart: false }, { restart: true, tag: "beta" }])(
     expect(createRun).not.toHaveBeenCalled();
   },
 );
+
+it.each([false, true])("shows the next-start state check estimate (JSON: %s)", async (json) => {
+  install.kind = "package";
+  localRun.status = "running";
+  localRun.phase = "activating";
+  const warning = {
+    code: "startup-state-database-check",
+    message: "The next Gateway start will run a full check of the state database (8.6 GB).",
+  };
+  localRun.origin.releaseAdmission = {
+    owner: "candidate",
+    candidateVersion: VERSION,
+    verdict: "admit",
+    warnings: [warning],
+  };
+  const log = vi.spyOn(defaultRuntime, "log").mockImplementation(() => {});
+  const writeJson = vi.spyOn(defaultRuntime, "writeJson").mockImplementation(() => {});
+  prepareReply.mockResolvedValueOnce({ status: "pending" });
+  await runReleaseUpdateCli({ json, restart: false, runningRoot: root, yes: true, tag: VERSION });
+  expect(sent).toEqual([]);
+  if (json) {
+    expect(writeJson).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: { releaseAdmission: localRun.origin.releaseAdmission } }),
+    );
+  } else {
+    expect(log).toHaveBeenCalledWith(warning.message);
+  }
+});
 
 it("restarts the local Gateway after preparing an explicit package tag and follows its outcome", async () => {
   install.kind = "package";

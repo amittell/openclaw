@@ -109,7 +109,6 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
       config: cfg,
       runtime: opts.runtime,
       buildContext: pluginChannelRuntime.inbound.buildContext,
-      // Pass the owning runtime's bound dispatcher through to the turn plan.
       dispatchReplyFromConfig: pluginChannelRuntime?.reply?.dispatchReplyFromConfig,
       abortSignal: opts.abortSignal,
       setStatus: opts.setStatus,
@@ -162,8 +161,6 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
       abortSignal: opts.abortSignal,
     });
 
-    // Preserve sticky IPv4 fallback state across clean/conflict restarts.
-    // Dirty polling cycles rebuild transport inside TelegramPollingSession.
     const createTelegramTransportForPolling = () =>
       resolveTelegramTransport(proxyFetch, {
         network: account.config.network,

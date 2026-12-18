@@ -132,7 +132,6 @@ function childHistoryFixture(name: string, replace = false) {
             key: targetSessionKey,
             sessionId: expectedSessionId,
             parentSessionKey: requesterSessionKey,
-            // Older Gateways exposed the expired display projection alongside durable lineage.
             childOwnerSessionKeys: [],
           },
         };
@@ -299,6 +298,18 @@ it("preserves recalled secret-shaped session text", async () => {
     truncated: false,
   });
 });
+
+it.each([{}, { queuedCount: 0 }, { queuedCount: 2 }])(
+  "preserves the Gateway queue count on an empty pending page: %j",
+  async (count) => {
+    const page = { items: [], total: 5, nextBefore: 3, ...count };
+    const { tool } = historyFixture({
+      messages: [],
+      pendingInputs: { ...page, hasQueuedInput: true },
+    });
+    expect((await readHistory(tool)).pendingInputs).toStrictEqual(page);
+  },
+);
 
 it("returns cancellation metadata without the stopped request on an anchored pending page", async () => {
   const anchor = { role: "assistant", content: "Current reply", __openclaw: { id: "anchor" } };
@@ -747,8 +758,6 @@ it.each([
     );
 
     await tool.execute("owned-history", { sessionKey: requested });
-    // A qualified key implies its owner; repeating the same id would re-gate
-    // the read against the fixed-store owner.
     expect(requests).toContainEqual({
       method: "chat.history",
       params:
@@ -901,7 +910,6 @@ it("counts only retained clipping in conversation-only mixed rows", async () => 
         return {};
       }
       const { maxChars } = request.params as { maxChars: number };
-      // History can pass through the display projection more than once.
       const first = sanitizeChatHistoryMessage(source, maxChars).message;
       return { messages: [sanitizeChatHistoryMessage(first, maxChars).message] };
     });

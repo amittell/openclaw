@@ -79,7 +79,6 @@ describeLive("cron tool allowlists through live harnesses", () => {
               entries: { probe: { workspace } },
             },
             tools: {
-              // This probe checks direct tool receipts, not model-selected code-mode wrappers.
               codeMode: false,
               toolSearch: false,
               exec: { host: "gateway", security: "full", ask: "off" },
@@ -129,7 +128,6 @@ describeLive("cron tool allowlists through live harnesses", () => {
           expect(job.payload).toMatchObject({ toolsAllow: [] });
           const sessionKeys = new Set<string>();
           for (const cap of ["", "read", "group:fs", "r*", "bash"]) {
-            // The random contents never appear in the prompt or a previous run.
             const marker = `CRON_FILE_${randomUUID()}`;
             // Exec starts in the probe workspace. Do not make the model transcribe a random temp path.
             const name = cap === "bash" ? "cron-exec-probe.txt" : `probe-${randomUUID()}.txt`;
@@ -174,7 +172,6 @@ describeLive("cron tool allowlists through live harnesses", () => {
             );
             sessionKeys.add(sessionKey);
 
-            // Completed runs retire their alias; the stable row owns this transcript generation.
             const history = (await cliJson(instance, [
               "gateway",
               "call",

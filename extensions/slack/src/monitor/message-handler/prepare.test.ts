@@ -1164,7 +1164,6 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
   ])("$name", async ({ options, cached, channel, message, expected }) => {
     const { account, conversationsInfo, ctx } = createMissingChannelInfoBotCtx(options);
     if (cached) {
-      // The real message ingress boundary records this before preparation starts.
       ctx.rememberSlackChannelType(channel, "mpim");
     }
     const prepared = await prepareInbound(
@@ -1394,9 +1393,11 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
               },
             },
       );
-      const rootText = mpim ? "starter from mpim" : "starter topic";
+      const rootText = mpim
+        ? "starter from mpim"
+        : Array.from({ length: 20 }, (_, i) => `<@U${100 + i}>`).join(" ");
       const richReply = historyKind === "rich-preview" ? `  ${"x".repeat(198)}STOP!` : undefined;
-      const followUpText = richReply?.trim() ?? (mpim ? "mpim follow-up" : "user follow-up");
+      const followUpText = richReply?.trim() ?? (mpim ? "mpim follow-up" : "ask <@U2>");
       const second =
         historyKind === "answered-window"
           ? { text: "  indented reply", user: "U1", ts: `${threadNumber}.900` }
@@ -1404,6 +1405,7 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
       const firstId = `${threadNumber}.800`;
       const hasUnseenReply = historyKind === "unseen" || historyKind === "rich-preview";
       if (!mpim && historyKind !== "unchanged-window") {
+        const storedText = richReply?.trim() ?? "ask <@U2> (Alice)";
         const target = {
           agentId: "main",
           sessionId: "existing-dm-session",
@@ -1414,7 +1416,7 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
           ...target,
           message: {
             role: "user",
-            content: second ? `${followUpText}\n${second.text}` : followUpText,
+            content: second ? `${storedText}\n${second.text}` : storedText,
             timestamp: now,
             __openclaw: {
               transport: {
@@ -2094,7 +2096,7 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
           },
         ),
       });
-      ctx.mediaMaxBytes = 4096;
+      ctx.mediaLimit = { ...ctx.mediaLimit, maxBytes: 4096 };
       ctx.resolveChannelName = async () => ({ name: "voice chat", type: channelType });
       ctx.resolveUserName = async () => ({ name: "Sender" });
 
@@ -2178,7 +2180,12 @@ describe("prepareSlackMessage sender prefix", () => {
     ctx.useAccessGroups = false;
     ctx.threadHistoryScope = "channel";
     ctx.textLimit = 2000;
-    ctx.mediaMaxBytes = 1000;
+    ctx.mediaLimit = {
+      maxBytes: 1000,
+      source: "channel" as const,
+      channel: "slack",
+      configKey: "channels.slack.mediaMaxMb",
+    };
     ctx.resolveChannelName = async () => ({ name: "general", type: "channel" });
     return ctx;
   }
@@ -2269,7 +2276,12 @@ describe("prepareSlackMessage sender prefix", () => {
       threadStarter: null,
       isBotMessage: false,
       botToken: "xoxb-test",
-      mediaMaxBytes: 1000,
+      mediaLimit: {
+        maxBytes: 1000,
+        source: "channel" as const,
+        channel: "slack",
+        configKey: "channels.slack.mediaMaxMb",
+      },
       resolveUserName,
     });
 

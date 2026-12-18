@@ -33,14 +33,11 @@ type GuestGatewayOptions = {
   approvalOwnership?: boolean;
   invitedScopes?: OperatorScope[];
   maxInvitedAccess?: "read" | "suggest" | "send";
-  /** "creator" makes carol an uncapped non-admin writer instead of a capped invitee. */
   carolRole?: "invited" | "creator" | "administrator";
-  /** Adds a second model on the same provider as the default model's fallback. */
   fallbackModelId?: string;
   invitedTools?: string[];
   cronEnabled?: boolean;
   invitedAlsoAllow?: string[];
-  /** Registry projects the invited role may use without operator.write. */
   invitedProjects?: "*" | string[];
   setupPlugins?: (
     state: Awaited<ReturnType<typeof createOpenClawTestState>>,
@@ -137,15 +134,12 @@ async function startInvitedGuestGateway(
   const guestScopes: OperatorScope[] = options.approvalOwnership
     ? ["operator.read", "operator.write", "operator.approvals"]
     : ["operator.sessions.read", "operator.sessions.write"];
-  const creatorScopes: OperatorScope[] = ["operator.read", "operator.write"];
   const invitedScopes: OperatorScope[] = options.invitedScopes ?? [
     "operator.read",
     "operator.write",
     "operator.questions",
     "operator.approvals",
   ];
-  const memberScopes =
-    options.invitedScopes ?? (options.carolRole === "creator" ? creatorScopes : invitedScopes);
   const auth = {
     mode: "trusted-proxy" as const,
     trustedProxy: {
@@ -163,8 +157,8 @@ async function startInvitedGuestGateway(
     },
     identityScopes: {
       "bob@committed-mention.example.test": guestScopes,
-      "carol@committed-mention.example.test": memberScopes,
-      "dave@committed-mention.example.test": memberScopes,
+      "carol@committed-mention.example.test": invitedScopes,
+      "dave@committed-mention.example.test": invitedScopes,
       "alice@committed-mention.example.test": options.approvalOwnership ? guestScopes : scopes,
       ...(options.approvalOwnership ? { [senderEmail]: scopes } : {}),
     },
@@ -242,7 +236,7 @@ async function startInvitedGuestGateway(
             },
             creator: {
               agents: ["main"],
-              scopes: creatorScopes,
+              scopes: ["operator.read", "operator.write"],
               sessions: { others: "write" },
             },
             invited: {
@@ -303,7 +297,7 @@ async function startInvitedGuestGateway(
       edgeAuthHeaders: headers(email),
       clientName: "openclaw-control-ui",
       mode: "webchat",
-      scopes: memberScopes,
+      scopes: invitedScopes,
       caps: [GATEWAY_CLIENT_CAPS.APPROVALS],
       onEvent,
       deviceIdentity: loadOrCreateDeviceIdentity({

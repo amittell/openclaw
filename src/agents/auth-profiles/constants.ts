@@ -15,7 +15,6 @@ export {
 // runtime budget. With retries=22 the jitter-free floor is 162.7s (12.7s over
 // the 150s in-lock ceiling) and the jittered max stays under the 180s stale
 // window: 100+200+...+6400 (attempts 0-6) + 15*10_000 (capped attempts 7-21).
-/** Cross-agent lock policy for claiming and settling OAuth generations, not provider I/O. */
 export const OAUTH_REFRESH_LOCK_OPTIONS = {
   retries: {
     retries: 22,
@@ -27,7 +26,6 @@ export const OAUTH_REFRESH_LOCK_OPTIONS = {
   stale: 180_000,
 } as const;
 
-/** Caller observation deadline; the refresh owner must still durably settle after timeout. */
 export const OAUTH_REFRESH_CALL_TIMEOUT_MS = 120_000;
 
 // Hard upper bound on the ENTIRE held-lock critical section, not just the
@@ -43,16 +41,12 @@ export const OAUTH_REFRESH_CALL_TIMEOUT_MS = 120_000;
 /** Maximum duration for the full held-lock OAuth refresh critical section. */
 export const OAUTH_REFRESH_INLOCK_TIMEOUT_MS = 150_000;
 
-/** Freshness window for syncing external CLI auth into auth profiles. */
 export const EXTERNAL_CLI_SYNC_TTL_MS = 15 * 60 * 1000;
 
 export const authProfilesLog = createSubsystemLogger("agents/auth-profiles");
 
-/** Post-commit diagnostics cannot replace an acknowledged durable result. */
 export function reportCommittedInlineAuthFailure(message: string, error: unknown): void {
   try {
     authProfilesLog.warn(message, { error });
-  } catch {
-    // The write is already authoritative even when a diagnostic sink fails.
-  }
+  } catch {}
 }

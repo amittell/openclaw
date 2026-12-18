@@ -7,7 +7,6 @@ import { BrokerChild } from "../spawn-broker/child.js";
 import { sendServiceChildMessage } from "./service-child-protocol.js";
 import type { ProcessCleanupResult } from "./types.js";
 
-/** The outside subreaper, not its command anchor, certifies a strict Linux tree. */
 export function retainServiceChildNativeCustody(params: {
   child: ChildProcess;
   generation: string;
@@ -40,7 +39,6 @@ export function retainServiceChildNativeCustody(params: {
       return confirmed;
     },
     wait: (cleanup: Promise<void>) => Promise.race([closed.promise, cleanup]),
-    // Kill only the retained inner anchor; this owner must survive to reap it.
     force: () =>
       sendServiceChildMessage(params.child, {
         type: "cancel",
@@ -79,7 +77,6 @@ export function retireAnchor(
   owner.kill("SIGKILL");
 }
 
-/** Retain admitted transport for cancellation; transport loss asks the native owner to drain. */
 export function stopServiceChildOwner(
   child: ChildProcess,
   retainDescendantCustody: boolean,
@@ -98,7 +95,6 @@ export function stopServiceChildOwner(
   }
 }
 
-/** The relay reaps its anchor before the host releases the retained relay handle. */
 export function createServiceChildRelayRetirement(params: {
   child: ChildProcess;
   generation: string;
@@ -189,13 +185,11 @@ export function createServiceChildRelayRetirement(params: {
   };
 }
 
-/** Join startup cleanup without letting its failure replace the anchor's startup failure. */
 export async function joinStartupFailureCleanup(
   startupError: unknown,
   acknowledgement: Promise<void> | undefined,
   cleanup: Promise<void>,
 ): Promise<unknown> {
-  // A failed acknowledgement already loses identity, so the cleanup result reports it.
   await acknowledgement?.catch(() => {});
   const cleanupError = await cleanup.then(
     () => undefined,

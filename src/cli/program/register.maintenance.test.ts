@@ -73,8 +73,8 @@ function expectFailure(message: string, json: boolean) {
   expect(runtime.exit).toHaveBeenCalledWith(2);
 }
 
-async function runCli(input: string) {
-  const args = input.trim().split(/\s+/);
+async function runCli(input: string | string[]) {
+  const args = typeof input === "string" ? input.trim().split(/\s+/) : input;
   const program = new Command();
   registerMaintenanceCommands(program);
   const previousArgv = process.argv;
@@ -254,6 +254,11 @@ describe("registered maintenance commands", () => {
     expect(runtime.exit).toHaveBeenCalledWith(2);
   });
 
+  it("preserves an explicitly empty session SQLite agent for Doctor validation", async () => {
+    await runCli(["doctor", "--session-sqlite", "import", "--session-sqlite-agent", ""]);
+    expectDoctorOptions({ sessionSqlite: "import", sessionSqliteAgent: "" });
+  });
+
   it("dispatches session SQLite recover with its selectors", async () => {
     await runCli(
       "doctor --session-sqlite recover --session-sqlite-agent main --session-sqlite-store /tmp/sessions.json --json --github-issue --yes",
@@ -357,7 +362,6 @@ describe("registered maintenance commands", () => {
     expectFailure(message, json);
   });
 
-  // Other commands keep the default disposition; Node already resets an inherited ignore.
   it.each([
     {
       case: "triage drains cleanup and exits 129",

@@ -17,7 +17,6 @@ function writeCandidate(
     helpStatus?: number;
     hang?: boolean;
     exitCode?: number;
-    uninstallMode?: "legacy" | "current";
     reinstallMode?: "explicit" | "direct";
     brokenReinstall?: boolean;
   } = {},
@@ -92,7 +91,7 @@ function runCandidate(
       ...process.env,
       HOME: root,
       OPENCLAW_ENTRY: entry,
-      OPENCLAW_FROZEN_TARGET_PLUGIN_UNINSTALL_MODE: options.uninstallMode ?? "current",
+      OPENCLAW_FROZEN_TARGET_PLUGIN_UNINSTALL_MODE: "current",
       OPENCLAW_FROZEN_TARGET_PLUGIN_REINSTALL_MODE: options.reinstallMode ?? "direct",
       OPENCLAW_PLUGINS_TMP_DIR: root,
       KITCHEN_SINK_TMP_DIR: root,
@@ -155,7 +154,6 @@ source scripts/lib/openclaw-e2e-instance.sh
 openclaw_e2e_fixture_plugin_command openclaw_e2e_maybe_timeout 5s node "$OPENCLAW_ENTRY" --
 `.trim();
 
-// Replace artifact construction and inventory assertions, not the CLI runner or scenario order.
 const sweepFixtureLoader = `
 source() {
   if [[ "$1" == scripts/e2e/lib/plugins/fixtures.sh ]]; then
@@ -187,15 +185,10 @@ run_failure_scenario
 `;
 
 describe("package fixture consent compatibility", () => {
-  it.each([
-    ["legacy", "explicit"],
-    ["legacy", "direct"],
-    ["current", "explicit"],
-    ["current", "direct"],
-  ] as const)(
-    "exercises the reinstalled plugin with %s uninstall and %s activation",
-    (uninstallMode, reinstallMode) => {
-      const result = runCandidate(sweepFixtureLoader, { uninstallMode, reinstallMode });
+  it.each(["explicit", "direct"] as const)(
+    "exercises the reinstalled plugin with %s activation",
+    (reinstallMode) => {
+      const result = runCandidate(sweepFixtureLoader, { reinstallMode });
       expect(result.status, result.stderr).toBe(0);
       const retained = result.calls.findIndex((args) => args.includes("--keep-files"));
       expect(retained).toBeGreaterThanOrEqual(0);

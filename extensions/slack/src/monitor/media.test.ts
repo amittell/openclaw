@@ -117,7 +117,8 @@ async function saveFetchedMedia(
   };
 }
 
-vi.mock("./media.runtime.js", () => ({
+vi.mock("./media.runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./media.runtime.js")>()),
   captureChannelReadAuthority: () => undefined,
   fetchWithRuntimeDispatcher: fetchWithRuntimeDispatcherMock,
   saveRemoteMedia: saveRemoteMediaMock,
@@ -415,7 +416,6 @@ describe("resolveSlackMedia", () => {
   });
 
   it("overrides video/* MIME to audio/* for slack_audio voice messages", async () => {
-    // MP4 sniffing must not undo the voice-message MIME override.
     saveRemoteMediaMock.mockResolvedValueOnce({
       ...createSavedMedia("/tmp/voice.mp4", "video/mp4"),
       fileName: "voice.mp4",
@@ -553,6 +553,7 @@ describe("Slack message file intake", () => {
   });
   const preloadedFile = (fileName: string, reference: string) => ({
     path: `/tmp/${fileName}`,
+    size: 1,
     fileName,
     placeholder: `[Slack file: ${fileName} (${reference})]`,
   });
@@ -577,10 +578,38 @@ describe("Slack message file intake", () => {
       threadStarter: null,
       isBotMessage: false,
       botToken: "xoxb-test-token",
-      mediaMaxBytes: 1024,
+      mediaLimit: {
+        maxBytes: 1024,
+        source: "channel" as const,
+        channel: "slack",
+        configKey: "channels.slack.mediaMaxMb",
+      },
       preloadedMedia: params.preloadedMedia,
     });
   }
+
+  it("names the cap and the key to raise when a file is over the media limit", async () => {
+    saveRemoteMediaMock.mockRejectedValueOnce(
+      new MediaFetchError("max_bytes", "payload exceeds maxBytes 20971520"),
+    );
+    const result = await resolveSlackMessageContent({
+      message: { type: "message", channel: "C123", text: "Archive", files: [file("FZIP")] },
+      isThreadReply: false,
+      threadStarter: null,
+      isBotMessage: false,
+      botToken: "xoxb-test-token",
+      mediaLimit: {
+        maxBytes: 20 * 1024 * 1024,
+        source: "channel",
+        channel: "slack",
+        configKey: "channels.slack.mediaMaxMb",
+      },
+    });
+    expect(saveRemoteMediaMock).toHaveBeenCalledOnce();
+    expect(result?.rawBody).toContain(
+      "FZIP.png (image/png, fileId: FZIP) unavailable (larger than the 20MB limit; send a smaller file or share it another way, or an operator can raise channels.slack.mediaMaxMb)",
+    );
+  });
 
   it("names the limit when a forwarded image body exceeds the media cap", async () => {
     mockFetch.mockResolvedValueOnce(mediaResponse("x".repeat(1025), "image/png"));
@@ -629,6 +658,7 @@ describe("Slack message file intake", () => {
     const voice = file("FVOICE");
     const preloaded = {
       path: "/tmp/preloaded-voice.ogg",
+      size: 1,
       contentType: "audio/ogg",
       placeholder: "[Slack file: voice.ogg (fileId: FVOICE)]",
     };

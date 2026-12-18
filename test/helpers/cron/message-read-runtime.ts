@@ -13,13 +13,8 @@ import { createPluginRecord } from "../../../src/plugins/status.test-fixtures.js
 import type { CliBackendPlugin } from "../../../src/plugins/types.js";
 import { loadBundledPluginFacade } from "../../../src/test-utils/bundled-plugin-public-surface.js";
 
-export async function installScheduledMessageReadRuntime(params: {
-  cfg: OpenClawConfig;
-  childPath: string;
-  nativeCreatorAccountId?: string;
-  cleanup: Array<() => void | Promise<void>>;
-}): Promise<() => Promise<void>> {
-  const [{ buildAnthropicCliBackend }, { discordPlugin }] = await Promise.all([
+export function loadScheduledMessagePlugins() {
+  return Promise.all([
     loadBundledPluginFacade<{ buildAnthropicCliBackend: () => CliBackendPlugin }>({
       pluginId: "anthropic",
       artifactBasename: "api.js",
@@ -29,6 +24,15 @@ export async function installScheduledMessageReadRuntime(params: {
       artifactBasename: "api.js",
     }),
   ]);
+}
+
+export async function installScheduledMessageReadRuntime(params: {
+  cfg: OpenClawConfig;
+  childPath: string;
+  nativeCreatorAccountId?: string;
+  cleanup: Array<() => void | Promise<void>>;
+}): Promise<() => Promise<void>> {
+  const [{ buildAnthropicCliBackend }, { discordPlugin }] = await loadScheduledMessagePlugins();
   const owner = createPluginRegistry({
     logger: { info() {}, warn() {}, error() {}, debug() {} },
     runtime: createPluginRuntime(),
@@ -52,8 +56,6 @@ export async function installScheduledMessageReadRuntime(params: {
   params.cleanup.push(() => resetPluginRuntimeStateForTest());
   let stopBindingManager = async () => {};
   if (params.nativeCreatorAccountId) {
-    // Minimal Gateway startup omits channel monitors; the simulated inbound creator
-    // still needs the channel's real binding owner, without starting its transport.
     const plugin = expectDefined(
       owner.registry.channels.find((entry) => entry.plugin.id === "discord")?.plugin,
       "registered Discord channel",
@@ -70,7 +72,6 @@ export async function installScheduledMessageReadRuntime(params: {
     stopBindingManager = () => (stopping ??= Promise.resolve().then(() => manager.stop()));
     params.cleanup.push(stopBindingManager);
   }
-  // Both acquisition paths borrow the same real registrations; prepared-runtime ownership stays real.
   vi.spyOn(runtimePlugins, "loadAgentRuntimePluginRegistryHandle").mockImplementation(
     (_params, onPrimaryRegistry) => {
       onPrimaryRegistry?.(owner.registry);

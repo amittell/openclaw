@@ -181,7 +181,6 @@ export async function prepareCooldownProbeAttempt(params: {
   }
 
   if (decision.markProbe) {
-    // Reserve with the cooldown decision before observers can yield to another turn.
     const reservation = markProbeAttempt(now, probeThrottleKey);
     state.probeReservation = reservation;
     state.runOptions = {
@@ -232,8 +231,6 @@ function resolveCooldownDecision(params: {
       forModel: params.candidate.model,
     }) ?? "unknown";
   let shouldProbe = params.isPrimary && isProbeThrottleOpen(params.now, params.probeThrottleKey);
-  // Without fallbacks, probe on every open throttle slot: rolling caps can
-  // recover before the provider's reported reset, which may be days away.
   if (shouldProbe && params.hasFallbackCandidates) {
     const soonest = params.authRuntime.getSoonestCooldownExpiry(
       params.authStore,
@@ -252,8 +249,6 @@ function resolveCooldownDecision(params: {
     };
   }
 
-  // Billing can recover after a balance change; permit primary probes while
-  // preserving the throttle and preference for available fallback candidates.
   const shouldAttemptDespiteCooldown =
     inferredReason === "billing"
       ? params.isPrimary && shouldProbe

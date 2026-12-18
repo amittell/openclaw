@@ -1,4 +1,3 @@
-// Msteams tests cover attachments plugin behavior.
 import {
   useAttachmentTestTransport,
   type AttachmentTestTransport,
@@ -762,7 +761,6 @@ describe("msteams attachments", () => {
 
         expectAttachmentMediaLength(media, 1);
         expect(media[0]?.path).toBe(SAVED_PDF_PATH);
-        // The only host that should be fetched is graph.microsoft.com.
         const calledUrls = (fetchMock.mock.calls as Array<[RequestInfo | URL, RequestInit?]>).map(
           ([input]) => resolveRequestUrl(input),
         );
@@ -770,16 +768,11 @@ describe("msteams attachments", () => {
         for (const url of calledUrls) {
           expect(url.startsWith(GRAPH_SHARES_URL_PREFIX)).toBe(true);
         }
-        // Graph scope token was acquired for the shares fetch.
         expect(tokenProvider.getAccessToken).toHaveBeenCalled();
       });
     });
 
     describe("error logging (issue #63396)", () => {
-      // Before this fix, fetch failures were swallowed by empty `catch {}`
-      // blocks, leaving operators with no signal that SharePoint downloads
-      // were silently failing on Node 24+. These tests pin the logger contract
-      // so the regression cannot return.
       it("invokes logger.warn when a remote media download fails", async () => {
         const logger = { warn: vi.fn(), error: vi.fn() };
         const fetchMock = vi.fn(async () => createTextResponse("server error", 500));
@@ -794,8 +787,6 @@ describe("msteams attachments", () => {
         expectAttachmentMediaLength(media, 1);
         expect(media[0]).toEqual({ kind: "image" });
 
-        // Migration inlines host + error into the message text — the structured
-        // meta object was being dropped by the logger formatter pre-migration.
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringMatching(/msteams attachment download failed.*host=.*error=.*HTTP 500/),
         );

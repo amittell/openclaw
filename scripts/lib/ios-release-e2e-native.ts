@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -31,20 +31,86 @@ import {
   summarizeIOSBuildTiming,
 } from "./ios-release-e2e-diagnostics.js";
 import { prepareIOSReleaseGateway } from "./ios-release-gateway.js";
-import {
-  installStablePairingFixture,
-  needsStablePairingFixture,
-} from "./ios-release-pairing-fixture.js";
 import { waitForIOSSimulatorHeadroom } from "./ios-simulator-headroom.js";
 import { hasUnjoinedWork, runManagedCommand } from "./managed-child-process.mjs";
 
 const DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro";
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+// Match only the start of a GatewayDiagnostics entry. URLs, hosts and errors stay local.
+const CONNECTION_MARKERS = [
+  ["connect attempt epochMs=", "node-attempt"],
+  ["gateway connected host=", "node-connected"],
+  ["gateway connect error:", "node-error"],
+  ["gateway disconnected reason:", "node-disconnected"],
+  ["operator gateway connected host=", "operator-connected"],
+  ["operator gateway connect error:", "operator-error"],
+  ["operator gateway disconnected reason=", "operator-disconnected"],
+  ["Gateway credential handoff missing roles:", "handoff-incomplete"],
+  ["Gateway credential handoff persistence failed", "handoff-persistence-failed"],
+] as const;
+
+function setupCompletion(value: unknown, setupId: string | undefined) {
+  if (!setupId || !isRecord(value)) {
+    return "unavailable";
+  }
+  if (isRecord(value.completion) && value.completion.setupId === setupId) {
+    return "confirmed";
+  }
+  if (isRecord(value.deliveryUncertain) && value.deliveryUncertain.setupId === setupId) {
+    return "delivery-uncertain";
+  }
+  return Object.keys(value).length === 0 ? "not-recorded" : "unavailable";
+}
+
 const CHAT_MARKERS = [
   ["first", "OPENCLAW_E2E_FIRST"],
   ["second", "OPENCLAW_E2E_SECOND"],
   ["relaunch", "OPENCLAW_E2E_RELAUNCH"],
 ] as const;
+
+// v2026.12.12 stages pasted endpoints, but its XCTest still expects the old success screen.
+// Adapt only the test driver, not the stable app or its endpoint review.
+export async function stableIOSPairingDriver(clientRoot: string, clientSha: string) {
+  if (clientSha !== "7ee53dbe2ecd10dd503a769da5d1395b4fa25e36") {
+    return undefined;
+  }
+  const target = path.join(clientRoot, "apps/ios/UITests/OpenClawSnapshotUITests+Helpers.swift");
+  const frozen = await readFile(target, "utf8");
+  const apply = 'app.buttons["Apply"].tap()';
+  const success = `XCTAssertTrue(app.staticTexts["You're connected"].waitForExistence(timeout: 45))
+        app.buttons["Go to Chat"].tap()`;
+  if (frozen.split(apply).length !== 2 || frozen.split(success).length !== 2) {
+    throw new OperationError("native-build", "identity-mismatch");
+  }
+  const driver = frozen
+    .replace(
+      apply,
+      `${apply}
+        // The frozen app exposes two Connect buttons and predates Onboarding.SetupLink.Connect.
+        // Only the staged endpoint places Connect immediately before Use Manual Setup.
+        XCTAssertTrue(app.buttons["Use Manual Setup"].waitForExistence(timeout: 5))
+        let buttons = app.buttons.allElementsBoundByIndex
+        let manual = try XCTUnwrap(buttons.firstIndex { $0.label == "Use Manual Setup" })
+        let connect = try XCTUnwrap(buttons.prefix(manual).last.flatMap { $0.label == "Connect" ? $0 : nil })
+        connect.tap()`,
+    )
+    .replace(
+      success,
+      `XCTAssertTrue(self.destinationAnchor(in: app, destination: initialDestination)
+            .wait(for: \\.isHittable, toEqual: true, timeout: 45))`,
+    );
+  return {
+    digest: createHash("sha256").update(driver).digest("hex"),
+    async build(run: () => Promise<void>) {
+      try {
+        await writeFile(target, driver);
+        await run();
+      } finally {
+        await writeFile(target, frozen);
+      }
+    },
+  };
+}
 
 // Keep only fixed categories: raw RPC messages may contain private data.
 const UNAVAILABLE_SEND_PREFIXES = [
@@ -59,29 +125,6 @@ const UNAVAILABLE_SEND_PREFIXES = [
   ["OpenClaw's storage worker ran out of memory.", "storage-memory"],
   ["The database connection was lost.", "storage-connection"],
 ] as const;
-
-// Observed log events only, not a substitute for the paired UI checkpoint.
-function collectConnectionFacts(log: string, facts: Set<string>) {
-  const events = [
-    ["connect attempt epochMs=", "node-attempt"],
-    ["gateway connected host=", "node-connected"],
-    ["gateway connect error: ", "node-error"],
-    ["gateway disconnected reason: ", "node-disconnected"],
-    ["operator gateway connected host=", "operator-connected"],
-    ["operator gateway connect error: ", "operator-error"],
-    ["operator gateway disconnected reason=", "operator-disconnected"],
-  ] as const;
-  for (const line of log.split("\n")) {
-    const message = line.replace(/^\[[^\]]+\] /u, "");
-    if (message === line) {
-      continue;
-    }
-    const event = events.find(([prefix]) => message.startsWith(prefix));
-    if (event) {
-      facts.add(`app-connection:${event[1]}`);
-    }
-  }
-}
 
 function collectUnavailableSendFacts(log: string, facts: Set<string>) {
   const marker = "] chat.send failed error=chat.send: [UNAVAILABLE] ";
@@ -210,7 +253,6 @@ export async function createNativeDependencies(options: {
           !`${stdout}\n${stderr}`.matchAll(IOS_RELEASE_TEST_FAILURE_LOCATION).next().done
         ) {
           const timing = `failure-evidence-at-ms:${Math.round(performance.now() - started)}`;
-          // Snapshot at the assertion, before XCTest's potentially lengthy teardown; always join below.
           failureContext = Promise.resolve()
             .then(capture)
             .then(
@@ -299,7 +341,6 @@ export async function createNativeDependencies(options: {
         throw new OperationError("source-head", "identity-mismatch");
       }
     }
-    // The harness owns fixtures; the candidate owns the Gateway and the release owns native code.
     const sources = [{ root: cwd, sha: harnessSha }];
     if (options.clientRoot) {
       sources.push({ root: clientRoot, sha: clientSha });
@@ -372,7 +413,6 @@ export async function createNativeDependencies(options: {
   });
   const root = await mkdtemp(path.join(os.tmpdir(), "openclaw-ios-release-e2e-"));
   let disposeGateway: (() => Promise<void>) | undefined;
-  // Never export raw xcresults or fixture logs: they can contain pairing credentials.
   const cleanup = async () => {
     await disposeGateway?.();
     if (retainRoot) {
@@ -434,7 +474,6 @@ export async function createNativeDependencies(options: {
             sharedStateMode: "read-only",
             method: "device.pair.setupStatus",
             params: { setupId: randomUUID() },
-            // Pairing methods are intentionally unadvertised; prove setupStatus by calling it.
             requiredMethods: ["chat.send", "chat.history"],
             timeoutMs: 30_000,
             signal: options.signal,
@@ -467,7 +506,6 @@ export async function createNativeDependencies(options: {
       "-showBuildTimingSummary",
       `ARCHS=${process.arch}`,
       "COMPILER_INDEX_STORE_ENABLE=NO",
-      // Simulator Keychain access needs entitlements, but no signing certificate.
       "CODE_SIGNING_ALLOWED=YES",
       "CODE_SIGN_IDENTITY=-",
       "CODE_SIGN_STYLE=Manual",
@@ -488,7 +526,9 @@ export async function createNativeDependencies(options: {
       const developerDir = await realpath(
         await command("xcode-version", "xcode-select", ["--print-path"]),
       );
-      const pairingFixture = needsStablePairingFixture(options);
+      const pairingDriver = options.clientRoot
+        ? await stableIOSPairingDriver(clientRoot, clientSha)
+        : undefined;
       const build = await phase("native-build-reuse", () =>
         prepareIOSReleaseNativeBuild({
           buildDir: options.buildDir ?? path.join(root, "native-build"),
@@ -502,30 +542,28 @@ export async function createNativeDependencies(options: {
             arch: process.arch,
             developerDir,
             buildArgs,
-            generatorArgs: pairingFixture
-              ? ["ios:gen", `stable-pairing:${harnessSha}`]
-              : ["ios:gen"],
+            generatorArgs: ["ios:gen", ...(pairingDriver ? [pairingDriver.digest] : [])],
           },
           assertCurrentSource,
           build: async (destination) => {
             await command("native-generate", "pnpm", ["ios:gen"], { cwd: clientRoot });
-            if (pairingFixture) {
-              await installStablePairingFixture(clientRoot);
-            }
-            await command(
-              "native-build",
-              "xcodebuild",
-              [
-                ...buildArgs,
-                "-derivedDataPath",
-                destination,
-                "-destination",
-                "generic/platform=iOS Simulator",
-                ...IOS_RELEASE_TESTS.map((test) => `-only-testing:${test}`),
-                "build-for-testing",
-              ],
-              { cwd: clientRoot, timeoutMs: 1_800_000 },
-            );
+            const compile = async () => {
+              await command(
+                "native-build",
+                "xcodebuild",
+                [
+                  ...buildArgs,
+                  "-derivedDataPath",
+                  destination,
+                  "-destination",
+                  "generic/platform=iOS Simulator",
+                  ...IOS_RELEASE_TESTS.map((test) => `-only-testing:${test}`),
+                  "build-for-testing",
+                ],
+                { cwd: clientRoot, timeoutMs: 1_800_000 },
+              );
+            };
+            await (pairingDriver ? pairingDriver.build(compile) : compile());
           },
         }),
       );
@@ -556,6 +594,7 @@ export async function createNativeDependencies(options: {
           let udid: string | undefined;
           let instance: OpenClawTestInstance | undefined;
           let setupCode = "";
+          let setupId: string | undefined;
           const mockAbort = new AbortController();
           let mockDone: Promise<void> | undefined;
           let mockFailed = false;
@@ -733,7 +772,6 @@ export async function createNativeDependencies(options: {
                   }
                 },
               );
-              // Observe eager failures, then join this same owner during cleanup.
               void mockDone.catch(() => {});
               const readinessAbort = new AbortController();
               let port: number;
@@ -818,9 +856,7 @@ export async function createNativeDependencies(options: {
                             slowDiagnostics = captureSetupDiagnostics(
                               "setup-code-slow",
                               true,
-                            ).catch(() => {
-                              // Observation must not fail an otherwise successful setup.
-                            });
+                            ).catch(() => {});
                           }, 10_000)
                         : undefined;
                     try {
@@ -858,8 +894,6 @@ export async function createNativeDependencies(options: {
                           timings.responseReceivedMs = elapsed();
                           return response;
                         } catch (error) {
-                          // A stalled handshake may close before setupCode is sent.
-                          // Only reconnect when the transport confirms no request was dispatched.
                           if (
                             operation !== "setup-code" ||
                             rpcEvidence.attempts >= 3 ||
@@ -880,7 +914,6 @@ export async function createNativeDependencies(options: {
                     } finally {
                       timings.elapsedMs = elapsed();
                       clearTimeout(slowTimer);
-                      // A started observer must finish before the fixture can be cleaned up.
                       await slowDiagnostics;
                     }
                   });
@@ -913,7 +946,6 @@ export async function createNativeDependencies(options: {
                     if (error.kind === "closed") {
                       failure.diagnostic.context.push(
                         `rpc-close-code:${error.code ?? "unknown"}`,
-                        // Arbitrary close reasons can contain credentials.
                         `rpc-close-reason:${error.reason === "invalid-handshake" ? error.reason : "withheld"}`,
                       );
                     }
@@ -922,13 +954,10 @@ export async function createNativeDependencies(options: {
                   throw operationError(operation, error);
                 }
               };
-              // Prepare the real setup handler and worker before cold Simulator boot.
-              // Status prunes expired completion records but issues no credential.
               await callSetupRpc("setup-status", { setupId: randomUUID() });
               await captureSetupDiagnostics("before-simulator");
               try {
                 if (!options.gatewayOnly) {
-                  // Capture the created device before reacting to Gateway death; cleanup needs its identity.
                   udid = await command("simulator-create", "xcrun", [
                     "simctl",
                     "create",
@@ -985,13 +1014,13 @@ export async function createNativeDependencies(options: {
                 }
                 throw error;
               }
-              // Issue the consumed credential after boot so preparation cannot spend its TTL.
               await captureSetupDiagnostics("after-simulator");
               const setup = await callSetupRpc<DevicePairSetupCodeResult>("setup-code", {
                 publicUrl: readyInstance.url,
                 includeQr: false,
               });
               setupCode = setup.setupCode;
+              setupId = setup.setupId;
               if (!setupCode.trim()) {
                 throw new OperationError("setup-code", "failed");
               }
@@ -1052,21 +1081,32 @@ export async function createNativeDependencies(options: {
                                 facts.add(`model-any-request-stage:${stage}`);
                               }
                             }
-                            const [requests, history, appLog] = await Promise.allSettled([
+                            // The preflight probes a random ID, not this trial's setup completion.
+                            const readOnly = {
+                              config: {},
+                              configPath: fixture.configPath,
+                              url: fixture.url,
+                              token: fixture.gatewayToken,
+                              ignoreEnvUrlOverride: true,
+                              deviceIdentity: null,
+                              sharedStateMode: "read-only",
+                              timeoutMs: 5_000,
+                              signal: options.signal,
+                            } as const;
+                            const [requests, history, status, appLog] = await Promise.allSettled([
                               readFile(requestLog, "utf8"),
                               callGateway<unknown>({
-                                config: {},
-                                configPath: fixture.configPath,
-                                url: fixture.url,
-                                token: fixture.gatewayToken,
-                                ignoreEnvUrlOverride: true,
-                                deviceIdentity: null,
-                                sharedStateMode: "read-only",
+                                ...readOnly,
                                 method: "chat.history",
                                 params: { sessionKey: "main", limit: 20, maxBytes: 50_000 },
-                                timeoutMs: 5_000,
-                                signal: options.signal,
                               }),
+                              setupId
+                                ? callGateway<unknown>({
+                                    ...readOnly,
+                                    method: "device.pair.setupStatus",
+                                    params: { setupId },
+                                  })
+                                : undefined,
                               (async () => {
                                 const bundleID = await command(
                                   "app-diagnostics",
@@ -1096,7 +1136,21 @@ export async function createNativeDependencies(options: {
                                 );
                               })(),
                             ]);
+                            facts.add(
+                              `setup-completion:${setupCompletion(status.status === "fulfilled" ? status.value : undefined, setupId)}`,
+                            );
                             if (appLog.status === "fulfilled") {
+                              for (const line of appLog.value.split("\n")) {
+                                const entry = line.replace(/^\[[0-9T:.Z-]+\] /u, "");
+                                if (entry !== line) {
+                                  const marker = CONNECTION_MARKERS.find(([prefix]) =>
+                                    entry.startsWith(prefix),
+                                  );
+                                  if (marker) {
+                                    facts.add(`app-connection:${marker[1]}`);
+                                  }
+                                }
+                              }
                               if (
                                 appLog.value.includes(
                                   "] chat.send skipped before dispatch: route changed",
@@ -1135,7 +1189,6 @@ export async function createNativeDependencies(options: {
                                 }
                               }
                               collectUnavailableSendFacts(appLog.value, facts);
-                              collectConnectionFacts(appLog.value, facts);
                               facts.add("app-evidence-read");
                             } else {
                               facts.add("app-evidence-unavailable");

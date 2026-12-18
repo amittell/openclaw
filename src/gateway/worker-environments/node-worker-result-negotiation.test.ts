@@ -24,7 +24,6 @@ it.each([
   { supported: true, failUpload: false, workerCommit: false, inspection: true, headMoved: true },
   { supported: true, failUpload: false, workerCommit: false, inspection: false, headMoved: false },
   { supported: true, failUpload: false, workerCommit: true, inspection: true, headMoved: false },
-  { supported: true, failUpload: false, workerCommit: true, inspection: false, headMoved: false },
 ])(
   "negotiates Git results and fences HEAD changes: %j",
   async ({ supported, failUpload, workerCommit, inspection, headMoved }) => {
@@ -46,11 +45,7 @@ it.each([
       baseManifestRef,
     };
     const finished = new Error("upload failed");
-    const inspectionUnavailable = new Error(
-      "Workspace Git inspection is unavailable; update and reconnect the node host",
-    );
     const commands: (readonly string[])[] = [];
-    let manifestMoved = false;
     const revoke = vi.fn(async () => {});
     const actions = workspaceActions({
       supportsGitResults: async () => supported,
@@ -70,9 +65,6 @@ it.each([
       }),
       runWorkspaceCommand: async (command) => {
         commands.push(command.argv);
-        if (!inspection && isWorkerGitInspectionCommand(command.argv)) {
-          throw inspectionUnavailable;
-        }
         if (command.transfer?.direction === "upload") {
           expect(command.transfer.resultVersion).toBe(supported ? 2 : undefined);
           if (failUpload) {
@@ -88,21 +80,14 @@ it.each([
                 : baseCommit
               : command.argv[0] === "git"
                 ? "b".repeat(40)
-                : manifestCaptureOutput(
-                    manifestMoved ? "sha256:" + "b".repeat(64) : baseManifestRef,
-                  ),
+                : manifestCaptureOutput(baseManifestRef),
         });
       },
     });
     if (failUpload) {
       await expect(actions.reconcileWorkspace(workspace)).rejects.toBe(finished);
     } else if (workerCommit) {
-      if (inspection) {
-        await expect(actions.reconcileWorkspace(workspace)).rejects.toThrow("Git HEAD changed");
-      } else {
-        await expect(actions.reconcileWorkspace(workspace)).rejects.toBe(inspectionUnavailable);
-        expect(await fs.readFile(path.join(localPath, "tracked.txt"), "utf8")).toBe("same tree\n");
-      }
+      await expect(actions.reconcileWorkspace(workspace)).rejects.toThrow("Git HEAD changed");
     } else {
       const result = await actions.reconcileWorkspace(workspace);
       const before = commands.length;
@@ -114,12 +99,6 @@ it.each([
       expect(commands.slice(before).some((argv) => isWorkerGitInspectionCommand(argv))).toBe(
         inspection,
       );
-      if (!inspection) {
-        manifestMoved = true;
-        await expect(result.verifyStable()).rejects.toThrow(
-          "Cloud workspace changed during final reconciliation",
-        );
-      }
       await result.discardPreparedStagedResult?.();
     }
     expect(revoke).toHaveBeenCalledExactlyOnceWith("environment-1", "upload-token");

@@ -33,7 +33,6 @@ function completion(text: string): SessionEventReceipt {
 test("coalesces close completions and keeps waking a long task without a human message", async () => {
   vi.useFakeTimers();
   setRuntimeConfigSnapshot({ agents: { entries: { main: {} } } });
-  // A started turn adopts its occurrences, as ordinary admission does.
   mocks.enqueue.mockImplementation((_text: string, options: SessionEventOptions) => {
     consumeSelectedSystemEventEntries(options.sessionKey, options.occurrences ?? []);
     return {
@@ -43,7 +42,6 @@ test("coalesces close completions and keeps waking a long task without a human m
       settled: Promise.resolve({ status: "completed", executionStarted: true, delivered: true }),
     };
   });
-  // Five exits inside the settle window share one turn.
   const burst = ["a", "b", "c", "d", "e"].map(completion);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(mocks.enqueue).toHaveBeenCalledTimes(1);

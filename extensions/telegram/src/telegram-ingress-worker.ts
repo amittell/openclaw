@@ -27,9 +27,7 @@ export type TelegramIngressWorkerMessage =
   | {
       type: "poll-error";
       message: string;
-      /** Telegram Bot API error_code (e.g. 409 for getUpdates conflicts). */
       errorCode?: number;
-      /** Actual server-directed flood wait currently being honored by the worker. */
       retryAfterMs?: number;
       finishedAt: number;
     }
@@ -77,7 +75,6 @@ export type TelegramIngressWorkerOptions = {
   timeoutSeconds?: number;
   network?: TelegramNetworkConfig;
   proxy?: string;
-  /** Set by the parent when its debug proxy settings enable capture. */
   debugProxyCapture?: boolean;
 };
 
@@ -117,7 +114,6 @@ export const createTelegramIngressWorker: TelegramIngressWorkerFactory = (option
       reject(new Error(`Telegram ingress worker exited with code ${code}`));
     });
   });
-  // Keep the constructing plugin's runtime even if another scope assigns onMessage.
   worker.on(
     "message",
     AsyncLocalStorage.bind((message: TelegramIngressWorkerMessage) => {
@@ -136,12 +132,9 @@ export const createTelegramIngressWorker: TelegramIngressWorkerFactory = (option
           } satisfies TelegramIngressWorkerCommand,
           [],
         );
-      } catch {
-        // Worker may have exited after the parent committed the queue write.
-      }
+      } catch {}
     },
     async stop() {
-      // Forced termination is replay-safe: the parent commits each batch before its ACK.
       await raceWithTimeout(
         () => {
           worker.postMessage({ type: "stop" } satisfies TelegramIngressWorkerCommand, []);

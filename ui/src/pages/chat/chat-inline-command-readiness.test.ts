@@ -123,7 +123,6 @@ function savedInlinePane() {
     updatedAt: 1,
   };
   const mounted = createMountedPanes([row]);
-  // The legacy host constructor also creates an unused context; bind writes to this pane.
   onTestFinished(
     bindUiPreferences({
       gatewayUrl: () => mounted.context.gateway.connection.gatewayUrl,

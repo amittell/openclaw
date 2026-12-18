@@ -1,4 +1,3 @@
-// Health-state tests cover probe coalescing, sensitive snapshots, and broadcast version behavior.
 import "../../test-utils/prepare-compiled-subprocesses.js";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,9 +11,6 @@ import type { ConfigReloadObservation } from "../config-reload-observed.js";
 import type { HealthSummary } from "../health/types.js";
 import type { GatewayEventLoopHealth } from "./event-loop-health.js";
 
-/**
- * Health-state cache tests covering coalescing, sensitive probes, and broadcasts.
- */
 const {
   buildRuntimeConfigHealthMock,
   collectGatewayHealthSnapshotMock,
@@ -81,8 +77,6 @@ function healthSnapshotCallArg(index = 0) {
     | undefined;
 }
 
-// Vitest manual mocks cannot resolve concurrent imports from one module. Enter
-// each collector separately while keeping its result pending to test overlap.
 function createPendingHealthSnapshot() {
   const started = createDeferred();
   const result = createDeferred<HealthSummary>();
@@ -346,7 +340,6 @@ describe("refreshGatewayHealthSnapshot", () => {
     expect(broadcast).toHaveBeenCalledExactlyOnceWith(first);
     expect(healthState.getHealthVersion()).toBe(version + 1);
 
-    // An explicit check still returns fresh diagnostic readings, without an unchanged event.
     const probe = snapshot(3);
     collectGatewayHealthSnapshotMock.mockResolvedValueOnce(probe);
     await expect(healthState.refreshGatewayHealthSnapshot({ probe: true })).resolves.toBe(probe);

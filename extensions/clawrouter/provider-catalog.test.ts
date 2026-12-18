@@ -104,8 +104,6 @@ function buildFetchGuard() {
 describe("ClawRouter provider catalog", () => {
   beforeEach(() => {
     clearLiveCatalogCacheForTests();
-    // These fixtures check catalog mapping and cache identity, not discovery timing.
-    // Keep the monotonic budget independent of runner stalls; cache TTL uses Date.now().
     vi.spyOn(performance, "now").mockReturnValue(0);
   });
   afterEach(() => vi.restoreAllMocks());
@@ -458,7 +456,6 @@ describe("ClawRouter provider catalog", () => {
       expect(headers).toBeInstanceOf(Headers);
       expect((headers as Headers).get("authorization")).toBe("Bearer catalog-key-b");
 
-      // A cache hit does not renew the original deadline indefinitely.
       now.mockReturnValue(1_800_000_000_000 + 60 * 60_000);
       await buildClawRouterProviderConfig(params);
       expect(fetchGuard).toHaveBeenCalledTimes(4);
@@ -469,7 +466,6 @@ describe("ClawRouter provider catalog", () => {
 });
 
 describe("OpenCode catalog offer selection", () => {
-  // Independent wire expectations: do not derive these from the production transport table.
   const transports = [
     ["openai-responses", "llm.responses", "openai.responses", "/responses"],
     ["openai-completions", "llm.chat", "openai.chat_completions", "/chat/completions"],

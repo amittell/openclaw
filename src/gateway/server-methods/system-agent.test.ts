@@ -1,4 +1,3 @@
-// OpenClaw gateway tests cover activation serialization and chat sessions.
 import "./system-agent.mocks.test-support.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,7 +18,6 @@ import { SystemAgentInferenceUnavailableError } from "../../system-agent/inferen
 import { detectSetupInference } from "../../system-agent/setup-inference-detect.js";
 import type { ActivateSetupInferenceParams } from "../../system-agent/setup-inference.js";
 import type { WizardPrompter } from "../../wizard/prompts.js";
-import { gatewayRequest } from "../request-frame.test-support.js";
 import * as setupAdmission from "./setup-admission.js";
 import { activateGatewaySetupInference } from "./system-agent-execution.js";
 import { makeContext as makeWizardContext } from "./system-agent-setup.test-support.js";
@@ -105,7 +103,6 @@ describe("openclaw.setup", () => {
       const { calls, respond } = makeRespond();
       const sessionId = `custom-auth-${String(isLocalClient)}`;
       await systemAgentHandler("openclaw.setup.auth.start")({
-        req: { type: "req", id: "test", method: "openclaw.setup.auth.start" },
         params: {
           sessionId,
           authChoice: "custom-api-key",
@@ -170,7 +167,6 @@ describe("openclaw.setup", () => {
     try {
       const { calls, respond } = makeRespond();
       await systemAgentHandler("openclaw.setup.activate")({
-        req: { type: "req", id: "test", method: "openclaw.setup.activate" },
         params: { kind: "claude-cli" },
         respond,
       } as never);
@@ -212,12 +208,7 @@ describe("openclaw.setup", () => {
 
     try {
       const { calls, respond } = makeRespond();
-      await systemAgentHandler(method)({
-        req: { type: "req", id: "test", method },
-        params,
-        respond,
-        context,
-      } as never);
+      await systemAgentHandler(method)({ params, respond, context } as never);
 
       expect(calls).toEqual([
         {
@@ -243,8 +234,6 @@ describe("openclaw.chat", () => {
   let pendingDiscovery: Promise<void> | undefined;
 
   afterEach(async () => {
-    // A timeout does not cancel the body. Join it before the outer fixture resets
-    // mocks and env, so its lazy RPC import cannot overlap the next case's import.
     if (pendingDiscovery) {
       await Promise.allSettled([pendingDiscovery]);
       pendingDiscovery = undefined;
@@ -318,8 +307,6 @@ describe("openclaw.chat", () => {
           env: { ...process.env, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: stateDir },
           homedir: () => stateDir,
         });
-        // Exercise first-write privacy separately from roster arrangement: the
-        // ownership-transition writer also runs unrelated legacy cron migration.
         await io.writeConfigFile(
           metadataCommand === "doctor"
             ? applyWizardMetadata({}, { command: "doctor", mode: "local" })
@@ -349,7 +336,6 @@ describe("openclaw.chat", () => {
         );
         const { calls, respond } = makeRespond();
         await systemAgentHandler("openclaw.setup.detect")({
-          req: { type: "req", id: "test", method: "openclaw.setup.detect" },
           params: { agentId: "research" },
           respond,
         } as never);
@@ -386,7 +372,6 @@ describe("openclaw.chat", () => {
     const activeAtResponse: number[] = [];
 
     const pending = systemAgentHandler("openclaw.setup.detect")({
-      req: { type: "req", id: "test", method: "openclaw.setup.detect" },
       params: { agentId: "research" },
       respond: () => {
         activeAtResponse.push(systemAgentLane().activeCount);
@@ -434,12 +419,7 @@ describe("openclaw.chat", () => {
     }
     const { calls, respond } = makeRespond();
 
-    await systemAgentHandler("openclaw.setup.verify")({
-      req: { type: "req", id: "test", method: "openclaw.setup.verify" },
-      params: {},
-      respond,
-      context,
-    } as never);
+    await systemAgentHandler("openclaw.setup.verify")({ params: {}, respond, context } as never);
 
     expect(calls).toEqual([
       {
@@ -553,7 +533,6 @@ describe("openclaw.chat", () => {
       );
       const { calls, respond } = makeRespond();
       const pending = systemAgentHandler("openclaw.setup.activate")({
-        req: { type: "req", id: "test", method: "openclaw.setup.activate" },
         params: { kind: "codex-cli" },
         respond,
       } as never);
@@ -565,7 +544,6 @@ describe("openclaw.chat", () => {
         expect(calls).toEqual([]);
         expect(systemAgentLane().activeCount).toBe(0);
         await systemAgentHandler("openclaw.setup.verify")({
-          req: { type: "req", id: "test", method: "openclaw.setup.verify" },
           params: { agentId: "research" },
           respond: () => {},
           context: await makeVerificationContext(),
@@ -629,7 +607,6 @@ describe("openclaw.chat", () => {
       const activeAtResponse: number[] = [];
 
       const pending = systemAgentHandler("openclaw.setup.activate")({
-        req: { type: "req", id: "test", method: "openclaw.setup.activate" },
         params: {
           kind: "api-key",
           agentId: "research",
@@ -845,7 +822,7 @@ describe("openclaw.chat", () => {
     const invoke = async (params: Record<string, unknown>) => {
       const { calls, respond } = makeRespond();
       await systemAgentHandler("openclaw.chat.history")({
-        req: gatewayRequest("system-agent-history", "openclaw.chat.history", params),
+        req: { type: "req", id: "system-agent-history", method: "openclaw.chat.history" },
         params,
         respond,
       } as never);
@@ -867,10 +844,9 @@ describe("openclaw.chat", () => {
       createDeferred<Awaited<ReturnType<typeof transcriptStoreMocks.readTranscriptTailAsync>>>();
     transcriptStoreMocks.readTranscriptTailAsync.mockReturnValueOnce(read.promise);
     const { calls, respond } = makeRespond();
-    const params = {};
     const pending = systemAgentHandler("openclaw.chat.history")({
-      req: gatewayRequest("system-agent-history-read", "openclaw.chat.history", params),
-      params,
+      req: { type: "req", id: "system-agent-history-read", method: "openclaw.chat.history" },
+      params: {},
       respond,
     } as never);
     expect(calls).toEqual([]);

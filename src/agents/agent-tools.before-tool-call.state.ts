@@ -1,11 +1,9 @@
 import { pruneMapToMaxSize } from "../infra/map-size.js";
 
 export const MAX_TRACKED_TOOL_CALL_IDS = 1024;
-/** Detached execution facts; internal readers borrow the same snapshot. */
 const adjustedParamsByToolCallId = new Map<string, unknown>();
 const preExecutionBlockedToolCallIds = new Set<string>();
 export const structuredReplaySafeToolCallIds = new Set<string>();
-// A tracked call starts pending (false), then crosses the implementation boundary (true).
 const trackedToolCallIds = new Map<string, boolean>();
 
 export function buildAdjustedParamsKey(params: { runId?: string; toolCallId: string }): string {
@@ -15,7 +13,6 @@ export function buildAdjustedParamsKey(params: { runId?: string; toolCallId: str
   return params.toolCallId;
 }
 
-/** Detach before mutable execution; mutable hook/middleware inputs get their own copies. */
 export function recordAdjustedParamsForToolCall(
   toolCallId: string | undefined,
   params: unknown,
@@ -48,7 +45,6 @@ export function recordPreExecutionBlockedToolCall(toolCallId?: string, runId?: s
   }
 }
 
-/** Consume and remove hook-adjusted params for a completed tool call. */
 export function consumeAdjustedParamsForToolCall(toolCallId: string, runId?: string): unknown {
   const key = buildAdjustedParamsKey({ runId, toolCallId });
   const params = adjustedParamsByToolCallId.get(key);
@@ -56,22 +52,18 @@ export function consumeAdjustedParamsForToolCall(toolCallId: string, runId?: str
   return params;
 }
 
-/** Borrow execution facts without consuming later outcome bookkeeping. */
 export function peekAdjustedParamsForToolCall(toolCallId: string, runId?: string): unknown {
   return adjustedParamsByToolCallId.get(buildAdjustedParamsKey({ runId, toolCallId }));
 }
 
-/** Consume whether policy prevented the target tool from starting. */
 export function consumePreExecutionBlockedToolCall(toolCallId: string, runId?: string): boolean {
   return preExecutionBlockedToolCallIds.delete(buildAdjustedParamsKey({ runId, toolCallId }));
 }
 
-/** Snapshot whether policy prevented execution without stealing cleanup from the tool owner. */
 export function peekPreExecutionBlockedToolCall(toolCallId: string, runId?: string): boolean {
   return preExecutionBlockedToolCallIds.has(buildAdjustedParamsKey({ runId, toolCallId }));
 }
 
-/** Record active wrapper ownership so a racing timeout can inspect the boundary. */
 export function recordToolExecutionTracked(toolCallId: string, runId?: string): void {
   const key = buildAdjustedParamsKey({ runId, toolCallId });
   if (!trackedToolCallIds.has(key)) {
@@ -83,15 +75,10 @@ export function recordToolExecutionStarted(toolCallId: string, runId?: string): 
   trackedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), true);
 }
 
-/** Release execution-boundary evidence when the wrapped invocation settles. */
 export function clearTrackedToolExecution(toolCallId: string, runId?: string): void {
   trackedToolCallIds.delete(buildAdjustedParamsKey({ runId, toolCallId }));
 }
 
-/**
- * Consume exact in-flight execution state. Undefined means the wrapper already
- * settled or the producer does not participate in OpenClaw boundary tracking.
- */
 export function consumeTrackedToolExecutionStarted(
   toolCallId: string,
   runId?: string,

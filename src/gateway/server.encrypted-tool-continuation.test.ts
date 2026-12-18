@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { createDeferred } from "../../test/helpers/promise.js";
 import { modelDefinition } from "../agents/model-auth.fixtures.test-support.js";
 import {
@@ -24,9 +24,10 @@ type ProviderRequest = { model: string; messages: ProviderMessage[] };
 type HistoryMessage = { role: string; content: unknown; stopReason?: string };
 
 describe("chat.send encrypted tool continuation", () => {
+  const timeout = 90_000;
   const cleanup = new AsyncDisposableStack();
   let runCase: (order: string) => Promise<void>;
-  afterAll(() => cleanup.disposeAsync());
+  afterAll(() => cleanup.disposeAsync(), timeout);
 
   beforeAll(async () => {
     let arrival = "before";
@@ -215,7 +216,16 @@ describe("chat.send encrypted tool continuation", () => {
       await disconnectGatewayClient(gateway.client);
       await gateway.server.close();
     });
+    const waitForRun = (runId: string) =>
+      gateway.client.request<{ status: string; stopReason?: string }>(
+        "agent.wait",
+        { runId, timeoutMs: 60_000 },
+        { timeoutMs: 65_000 },
+      );
+    const isSettled = ({ status }: { status: string }) => status === "ok" || status === "error";
+    let previousRun: { settled: boolean } | undefined;
     runCase = async (order: string) => {
+      expect(previousRun?.settled ?? true, "previous chat run did not settle").toBe(true);
       arrival = order;
       if (order.startsWith("renamed-")) {
         details = order === "renamed-signed" ? [{ ...detail, id: "callB" }] : [];
@@ -230,19 +240,27 @@ describe("chat.send encrypted tool continuation", () => {
       requests.length = 0;
       events.length = 0;
       const sessionKey = `agent:main:encrypted-${arrival}`;
+      const runId = `encrypted-${arrival}`;
+      const run = { settled: false };
+      previousRun = run;
+      onTestFinished(async () => {
+        if (run.settled) {
+          return;
+        }
+        await gateway.client.request("chat.abort", { sessionKey, runId });
+        const drained = await waitForRun(runId);
+        expect(isSettled(drained), `could not drain ${runId}: ${drained.status}`).toBe(true);
+        run.settled = true;
+      });
       const started = await gateway.client.request<{ runId: string; status: string }>("chat.send", {
         sessionKey,
         message: "Read fixture.txt twice and report the result.",
         deliver: false,
-        idempotencyKey: `encrypted-${arrival}`,
+        idempotencyKey: runId,
         thinking: order === "visible" ? "low" : "off",
       });
       expect(started.status).toBe("started");
-      const waiting = gateway.client.request<{ status: string; stopReason?: string }>(
-        "agent.wait",
-        { runId: started.runId, timeoutMs: 60_000 },
-        { timeoutMs: 65_000 },
-      );
+      const waiting = waitForRun(started.runId);
       if (order === "abort") {
         const first = await Promise.race([
           partialResponse.promise.then(() => ({ phase: "partial response" })),
@@ -255,6 +273,9 @@ describe("chat.send encrypted tool continuation", () => {
         await abortedResponse.promise;
       }
       const waited = await waiting;
+      if (isSettled(waited)) {
+        run.settled = true;
+      }
       const { messages } = await gateway.client.request<{ messages: HistoryMessage[] }>(
         "chat.history",
         { sessionKey, limit: 30 },
@@ -335,7 +356,7 @@ describe("chat.send encrypted tool continuation", () => {
         }),
       );
     };
-  }, 90_000);
+  }, timeout);
 
   it.each([
     "before",
@@ -350,8 +371,7 @@ describe("chat.send encrypted tool continuation", () => {
     "abort",
   ])(
     "retains only matching encrypted tool state across real reads and reasoning visibility (%s)",
-    async (order) => {
-      await runCase(order);
-    },
+    { timeout },
+    (order) => runCase(order),
   );
 });

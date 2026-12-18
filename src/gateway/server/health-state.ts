@@ -74,7 +74,6 @@ export function buildGatewaySnapshot(opts: {
   const presenceRows = listSystemPresence({ includeConnectionId: opts.client?.connId });
   const presence = createPresenceRecipientProjection({
     cfg,
-    // The presence stream delivers the roster; hello still owns profile bootstrap.
     presence: opts.client?.connect.caps?.includes(GATEWAY_CLIENT_CAPS.HELLO_PRESENCE_SELF)
       ? presenceRows.filter((row) => row.connectionId === opts.client?.connId)
       : presenceRows,
@@ -89,7 +88,6 @@ export function buildGatewaySnapshot(opts: {
   const snapshot: Snapshot = {
     suspension: { phase: getGatewaySuspendAdmissionPhase() },
     presence,
-    // Health is async; the caller replaces this with the collected snapshot.
     health: {},
     stateVersion: { presence: presenceVersion, health: healthVersion },
     uptimeMs,
@@ -109,7 +107,6 @@ export function buildGatewaySnapshot(opts: {
     updateSchedule,
   };
   if (opts.includeSensitive === true) {
-    // Surface resolved paths only to admin callers that already have broader gateway access.
     snapshot.configPath = CONFIG_PATH;
     snapshot.stateDir = STATE_DIR;
   }
@@ -179,13 +176,9 @@ function healthEventDigest(snap: HealthSummary): string {
         }
       : {}),
   });
-  // The sampler owns continuous degradation age; brief load spikes are diagnostics.
   const sustainedEventLoopDegradation =
     snap.eventLoop?.degraded === true &&
     (snap.eventLoop.degradedSinceMs ?? 0) >= HEALTH_REFRESH_INTERVAL_MS;
-  // Keep lifecycle timestamps/errors and plugin-owned status. Sampling noise and
-  // routine activity are diagnostics, not health transitions; tick owns liveness
-  // and session events own session activity. Full diagnostics remain in the cache.
   return stableStringify({
     ...snap,
     ts: undefined,
@@ -267,8 +260,6 @@ export async function refreshGatewayHealthSnapshot(opts?: {
   const audience: HealthAudience = includeSensitive ? "admin" : "public";
   const state = healthRefreshStates[audience];
   const strength: HealthRefreshStrength = opts?.probe === false ? "passive" : "probe";
-  // Passive callers can reuse a stronger probe, but an explicit probe must not
-  // inherit a passive refresh that deliberately skipped live channel checks.
   const existing = strength === "passive" ? (state.probe ?? state.passive) : state.probe;
   if (existing) {
     return existing;
@@ -308,8 +299,6 @@ export async function refreshGatewayHealthSnapshot(opts?: {
         collected,
         contextAfterCollection,
       );
-      // Channel collection can outlive several sampling windows. Read diagnostics
-      // only when this new snapshot is ready to return, cache, or broadcast.
       const eventLoop = opts?.getEventLoopHealth?.();
       if (eventLoop) {
         snap.eventLoop = eventLoop;
@@ -318,7 +307,6 @@ export async function refreshGatewayHealthSnapshot(opts?: {
       if (configKey !== readRuntimeConfigHealthContext().key) {
         continue;
       }
-      // Diagnostic snapshots publish in completion order; the next refresh replaces them.
       if (!includeSensitive) {
         publishPublicHealthSnapshot(snap, configKey);
       }

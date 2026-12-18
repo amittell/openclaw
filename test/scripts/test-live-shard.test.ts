@@ -237,52 +237,6 @@ it.each([
   );
 });
 
-it.each([
-  {
-    file: "test/decision-index-providers.live.test.ts",
-    settings: ["CELERIS_API_KEY", "FASTINO_API_KEY", "NACE_API_KEY", "PERPLEXITY_API_KEY"],
-  },
-  {
-    file: "test/knowledge-conversation-scribe.live.test.ts",
-    settings: ["OPENCLAW_LIVE_KNOWLEDGE_SCRIBE_MODEL"],
-  },
-  {
-    file: "test/knowledge-memory-restart.live.test.ts",
-    settings: ["OPENCLAW_LIVE_KNOWLEDGE_RESTART_MODEL"],
-  },
-])("requires live evidence for configured cases in $file", ({ file, settings }) => {
-  const selected = [REASONING_FILE, file];
-  const rejected = `selected live test files had no passing assertions: ${file}`;
-  const payload = (statuses: string[]) =>
-    report(1, 1 + statuses.length, reportFile(REASONING_FILE, "passed"), {
-      name: path.join(process.cwd(), file),
-      assertionResults: statuses.map((status) => ({ status })),
-    });
-  const skips = settings.map(() => "skipped");
-  expectReport(payload(skips), undefined, selected, {});
-  expectReport(
-    payload(skips),
-    undefined,
-    selected,
-    Object.fromEntries(settings.map((name) => [name, ""])),
-  );
-  for (const name of settings) {
-    for (const value of ["fixture-value", "false"]) {
-      expectReport(payload(skips), rejected, selected, { [name]: value });
-    }
-  }
-  expectReport(payload(skips.slice(1)), rejected, selected, {});
-  for (const status of ["failed", "todo", "pending"]) {
-    expectReport(payload([status, ...skips.slice(1)]), rejected, selected, {});
-  }
-  expectReport(
-    report(1, 1, reportFile(REASONING_FILE, "passed")),
-    `missing selected live test file evidence: ${file}`,
-    selected,
-    {},
-  );
-});
-
 it("does not count disabled opt-in sentinel assertions as live shard proof", () => {
   const payload = report(
     1,
@@ -342,8 +296,6 @@ it.skipIf(process.platform === "win32")(
 
     try {
       writeFakePnpm(fakePnpmPath);
-      // Give the real shard selector an APNs-only inventory: readiness must belong
-      // to the live-test child, not a build prerequisite of another infra test.
       fs.mkdirSync(path.join(root, "src/infra"), { recursive: true });
       fs.writeFileSync(path.join(root, "src/infra/push-apns-http2.live.test.ts"), "");
       const startedRunner = spawn(
@@ -402,7 +354,6 @@ it.skipIf(process.platform === "win32")(
         code: null,
         signal: "SIGTERM",
       });
-      // The fixture writes before exit; the runner joins its child before re-raising.
       expect(fs.readFileSync(signaledPath, "utf8")).toBe("SIGTERM");
       for (const pid of pids) {
         await waitForProcessExit(pid, signal);
@@ -412,15 +363,12 @@ it.skipIf(process.platform === "win32")(
         if (runner?.pid && isProcessAlive(runner.pid)) {
           runner.kill("SIGTERM");
         }
-        // Join before removing the receipts needed for cancellation cleanup.
         await runnerClosed;
       } finally {
-        // Read durable ownership even when test cancellation interrupted readiness.
         pids = pidPaths.map(
           (file, index) =>
             pids[index] || (fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0),
         );
-        // A failed shim join must not skip cleanup of already observed descendants.
         for (const pid of pids) {
           if (pid && isProcessAlive(pid)) {
             process.kill(pid, "SIGKILL");

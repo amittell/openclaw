@@ -202,8 +202,6 @@ export async function readWorkspaceStateSnapshot(
       options,
       filesystem,
     );
-  // Recovery predicates require the worker's current journal check. Ordinary
-  // preparation reuses state until its owning writer publishes a change.
   const snapshot =
     options.recoveryHoldPredicate || options.beforeLegacyApply
       ? await read()
@@ -273,7 +271,6 @@ export async function replaceWorkspaceAttestation(
   );
 }
 
-/** Clear expired state only when no concurrent writer refreshed the vanished workspace. */
 export async function clearExpiredWorkspaceStateForVanishedWorkspace(
   workspaceDir: string,
   nowMs = Date.now(),
@@ -292,7 +289,6 @@ export async function clearExpiredWorkspaceStateForVanishedWorkspace(
   return result !== false;
 }
 
-/** Capture workspace identity before the filesystem entry is removed. */
 export async function prepareWorkspaceStateDeletion(
   workspaceDir: string,
   scope: "workspace" | "alias" = "workspace",
@@ -321,7 +317,6 @@ export async function prepareWorkspaceStateDeletion(
 export async function deleteWorkspaceState(
   plan: WorkspaceStateDeletionPlan,
   options: Pick<OpenClawStateDatabaseOptions, "database" | "path" | "env"> & {
-    /** Host-only authority; the deletion owner supplies durable transaction predicates. */
     assertCurrent?: () => void;
     deletion?: AgentDeletionWorkerAuthority;
   } = {},

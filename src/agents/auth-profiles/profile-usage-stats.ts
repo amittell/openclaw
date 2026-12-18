@@ -57,7 +57,6 @@ function readProviderReset(value: unknown): ProfileUsageStats["rateLimitReset"] 
     : { at, model };
 }
 
-/** Normalizes one credential owner's persisted cooldown and usage record. */
 export function coerceProfileUsageStats(raw: unknown): ProfileUsageStats | undefined {
   if (!isRecord(raw)) {
     return undefined;
@@ -135,12 +134,6 @@ export function coerceProfileUsageStats(raw: unknown): ProfileUsageStats | undef
   return Object.keys(stats).length > 0 ? stats : undefined;
 }
 
-/**
- * Releases state written by the retired local rate-limit backoff. Only that writer
- * persisted `failureCounts.rate_limit`, so its rate-limit window has no provider
- * basis; the next provider-timed failure records a fresh one. The count survives
- * only as the session-recovery fact it also served.
- */
 function releaseRetiredRateLimitBackoff(stats: ProfileUsageStats, rawCounts: unknown): void {
   const legacyCount = isRecord(rawCounts) ? asFiniteNumber(rawCounts.rate_limit) : undefined;
   if (legacyCount === undefined || legacyCount <= 0) {

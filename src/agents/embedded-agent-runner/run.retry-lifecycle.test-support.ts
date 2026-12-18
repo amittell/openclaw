@@ -4,7 +4,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { createDeferred } from "../../../test/helpers/promise.js";
 import { makeTextToolResult } from "../../../test/helpers/text-tool-result.js";
 import { createAgentLifecycleTerminalBackstop } from "../../auto-reply/reply/agent-lifecycle-terminal.js";
-import { DEGENERATE_OUTPUT_ERROR_CODE } from "../../llm/types.js";
 import { makeAssistantMessageFixture } from "../test-helpers/assistant-message-fixtures.js";
 import { makeCompactionSuccess, makeOverflowError } from "./run.overflow-compaction.fixture.js";
 import {
@@ -51,73 +50,113 @@ describe("direct embedded retry lifecycle", () => {
     await session?.cleanup();
   });
 
-  it("continues from settled tool results when degenerate-output retry status delivery fails", async () => {
-    useOpenAIPlatformAuthFixture();
-    const provider = "openai";
-    const model = "gpt-4.1";
-    const prompt = "Write once and summarize.";
-    const owner = { provider, model };
-    const written = makeAssistantMessageFixture({
-      ...owner,
-      stopReason: "toolUse",
-      content: [{ type: "toolCall", id: "write-once", name: "write", arguments: {} }],
-    });
-    const stopped = makeAssistantMessageFixture({
-      ...owner,
-      stopReason: "error",
-      errorCode: DEGENERATE_OUTPUT_ERROR_CODE,
-      errorMessage: "Degenerate output",
-      content: [],
-    });
-    const answer = makeAssistantMessageFixture({
-      ...owner,
-      stopReason: "stop",
-      content: [{ type: "text", text: "Written." }],
-    });
-    const messages = [
-      { role: "user" as const, content: prompt, timestamp: 1 },
-      written,
-      makeTextToolResult("write-once", "write", "receipt=37", false, 3),
-      stopped,
-    ];
-    mockedRunEmbeddedAttempt
-      .mockImplementationOnce(async () =>
-        session.makeAttemptResult({
-          assistantTexts: [],
+  it.each(["default", "finish", "repeat"] as const)(
+    "dispatches only an opted-in repetition continuation after a settled write: %s",
+    async (mode) => {
+      useOpenAIPlatformAuthFixture();
+      const provider = "openai";
+      const model = "gpt-5.6-sol";
+      const prompt = "Write once and summarize.";
+      const marker = "[Repetitive output stopped]";
+      const written = makeAssistantMessageFixture({
+        provider,
+        model,
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "write-once", name: "write", arguments: {} }],
+      });
+      const stopped = makeAssistantMessageFixture({
+        provider,
+        model,
+        stopReason: "error",
+        errorCode: "openclaw_repetitive_output",
+        errorMessage:
+          "Repetitive output stopped. Shorten or rephrase your request before retrying.",
+        content: [{ type: "text", text: marker }],
+      });
+      const answer = makeAssistantMessageFixture({
+        provider,
+        model,
+        stopReason: "stop",
+        content: [{ type: "text", text: "Written." }],
+      });
+      const messages = [
+        { role: "user" as const, content: prompt, timestamp: 1 },
+        written,
+        makeTextToolResult("write-once", "write", "receipt=37", false, 3),
+        stopped,
+      ];
+      let attempts = 0;
+      mockedRunEmbeddedAttempt.mockImplementation(async (attempt) => {
+        attempts++;
+        expect(attempts).toBeLessThanOrEqual(2);
+        expect(attempt.provider).toBe(provider);
+        expect(attempt.modelId).toBe(model);
+        if (attempts === 1) {
+          expect(attempt.prompt).toBe(prompt);
+        } else {
+          expect(attempt.skipPreparedUserTurnMessage).toBe(true);
+          expect(attempt.prompt).toContain(
+            "Continue the current task from the existing transcript",
+          );
+          if (mode === "finish") {
+            return session.makeAttemptResult({
+              assistantTexts: ["Written."],
+              lastAssistant: answer,
+              currentAttemptAssistant: answer,
+              messagesSnapshot: [...messages, answer],
+            });
+          }
+        }
+        return session.makeAttemptResult({
+          assistantTexts: [marker],
+          messagesSnapshot: messages,
           lastAssistant: stopped,
           currentAttemptAssistant: stopped,
-          messagesSnapshot: messages,
           toolMetas: [{ toolName: "write", toolCallId: "write-once", replaySafe: false }],
           itemLifecycle: { startedCount: 1, completedCount: 1, activeCount: 0 },
-        }),
-      )
-      .mockImplementationOnce(async (attempt) => {
-        expect(attempt.skipPreparedUserTurnMessage).toBe(true);
-        expect(attempt.prompt).not.toBe(prompt);
-        return session.makeAttemptResult({
-          assistantTexts: ["Written."],
-          lastAssistant: answer,
-          currentAttemptAssistant: answer,
-          messagesSnapshot: [...messages, answer],
         });
       });
-    const retryReasons: unknown[] = [];
-    const result = await run({
-      ...session.runParams,
-      ...owner,
-      prompt,
-      agentHarnessRuntimeOverride: "openclaw",
-      onAgentEvent: async ({ stream, data }) => {
-        if (stream === "run_status" && data.phase === "retrying") {
-          retryReasons.push(data.reason);
-          throw new Error("Retry status delivery failed");
-        }
-      },
-    });
-    expect(retryReasons).toEqual([DEGENERATE_OUTPUT_ERROR_CODE]);
-    expect(mockedRunEmbeddedAttempt).toHaveBeenCalledTimes(2);
-    expect(result.meta.error).toBeUndefined();
-  });
+      const retryReasons: unknown[] = [];
+      const config = session.runParams.config;
+      const result = await run({
+        ...session.runParams,
+        provider,
+        model,
+        prompt,
+        agentHarnessRuntimeOverride: "openclaw",
+        onAgentEvent: async ({ stream, data }) => {
+          if (stream === "run_status" && data.phase === "retrying") {
+            retryReasons.push(data.reason);
+            if (mode === "finish") {
+              throw new Error("Retry status delivery failed");
+            }
+          }
+        },
+        config: {
+          ...config,
+          agents: {
+            ...config.agents,
+            defaults: {
+              ...config.agents?.defaults,
+              models:
+                mode === "default"
+                  ? {}
+                  : {
+                      [`${provider}/${model}`]: { params: { repetitionRecovery: "continue-once" } },
+                    },
+            },
+          },
+        },
+      });
+      expect(retryReasons).toEqual(mode === "default" ? [] : ["openclaw_repetitive_output"]);
+      expect(attempts).toBe(mode === "default" ? 1 : 2);
+      if (mode === "finish") {
+        expect(result.meta.error).toBeUndefined();
+      } else {
+        expect(result.meta.error?.code).toBe("openclaw_repetitive_output");
+      }
+    },
+  );
 
   it.each(
     [0, 1].flatMap((maxRetries) =>
@@ -202,7 +241,6 @@ describe("direct embedded retry lifecycle", () => {
               source: "prompt",
               error: new Error("server_is_overloaded"),
             },
-            // An explicit host count takes precedence over a legacy SDK result.
             providerRetryMaxRetries: 9,
             assistantTexts: [],
             messagesSnapshot: messages,
@@ -361,13 +399,13 @@ describe("direct embedded retry lifecycle", () => {
   );
 
   it.each([
-    { progress: true, budget: 8, retryNumbers: [1, 1] },
-    { progress: false, budget: 8, retryNumbers: [1, 2] },
-    { progress: true, budget: 1, retryNumbers: [1, 1] },
-    { progress: false, budget: 1, retryNumbers: [1] },
+    { progress: true, budget: 8, expectedAttempts: 3, expectedRetries: [1, 1] },
+    { progress: false, budget: 8, expectedAttempts: 3, expectedRetries: [1, 2] },
+    { progress: true, budget: 1, expectedAttempts: 3, expectedRetries: [1, 1] },
+    { progress: false, budget: 1, expectedAttempts: 2, expectedRetries: [1] },
   ])(
-    "recovers a later outage after model progress=$progress with retry budget=$budget",
-    async ({ progress, budget, retryNumbers }) => {
+    "handles a later outage after model progress=$progress with retry budget=$budget",
+    async ({ progress, budget, expectedAttempts, expectedRetries }) => {
       const { buildEmbeddedRunPayloads } =
         await vi.importActual<typeof import("./run/payloads.js")>("./run/payloads.js");
       mockedBuildEmbeddedRunPayloads.mockImplementation(buildEmbeddedRunPayloads);
@@ -379,7 +417,6 @@ describe("direct embedded retry lifecycle", () => {
         mockedRunEmbeddedAttempt.mockImplementation(async () => {
           attempts += 1;
           if (attempts === 2) {
-            // A resumed task can complete model/tool work for minutes before another outage.
             nowMs += 130_000;
           }
           const failed = attempts < 3;
@@ -403,18 +440,20 @@ describe("direct embedded retry lifecycle", () => {
           timeoutMs: 30 * 60_000,
           onAgentEvent,
         });
-        expect(mockedRunEmbeddedAttempt).toHaveBeenCalledTimes(retryNumbers.length + 1);
+        expect(mockedRunEmbeddedAttempt).toHaveBeenCalledTimes(expectedAttempts);
         const retries = onAgentEvent.mock.calls
           .map(([event]) => event)
           .filter((event) => event.stream === "run_status" && event.data.phase === "retrying");
-        expect(retries.map((event) => event.data.retryAttempt)).toEqual(retryNumbers);
-        if (retryNumbers.length === 2) {
+        expect(retries.map((event) => event.data.retryAttempt)).toEqual(expectedRetries);
+        if (expectedAttempts === 3) {
           expect(result.payloads).toEqual(
             expect.arrayContaining([expect.objectContaining({ text: "Recovered reply" })]),
           );
         } else {
-          expect(result.payloads).toEqual(
-            expect.arrayContaining([expect.objectContaining({ isError: true })]),
+          expect(result.meta.stopReason).toBe("error");
+          expect(result.payloads).toEqual([expect.objectContaining({ isError: true })]);
+          expect(result.payloads).not.toContainEqual(
+            expect.objectContaining({ text: "Recovered reply" }),
           );
         }
         for (const [attempt] of mockedRunEmbeddedAttempt.mock.calls.slice(1)) {
@@ -441,7 +480,6 @@ describe("direct embedded retry lifecycle", () => {
         const failed = attempts < 40;
         const assistant = makeRetryAssistant(failed, providerError);
         return session.makeAttemptResult({
-          // Three failures per outage also exercise the outer run-loop guard.
           hasSuccessfulModelResponse: progress && attempts > 1 && attempts % 3 === 1,
           assistantTexts: failed ? [] : ["Recovered reply"],
           lastAssistant: assistant,
@@ -489,8 +527,6 @@ describe("direct embedded retry lifecycle", () => {
   it.each(["assistant", "prompt"] as const)(
     "explains exhausted rate-limit retries through the replay-safe %s failure path",
     async (source) => {
-      // The shared harness normally disables coercion; exercise the real terminal
-      // owner here so its structured exhaustion context reaches the thrown error.
       const failover = await import("../failover-error.js");
       const actualFailover =
         await vi.importActual<typeof import("../failover-error.js")>("../failover-error.js");
@@ -563,7 +599,6 @@ describe("direct embedded retry lifecycle", () => {
         let attempts = 0;
         mockedRunEmbeddedAttempt.mockImplementation(async (params) => {
           attempts += 1;
-          // Each model attempt keeps its own budget; caller cancellation spans them.
           expect(params.timeoutMs).toBe(30_000);
           params.onAttemptDeadlineChanged?.({
             kind: "bounded",
@@ -680,7 +715,6 @@ describe("direct embedded retry lifecycle", () => {
         const failed = ++attempts === 1 || outcome === "exhausted";
         const assistant = makeRetryAssistant(failed, "provider failure");
         await params.onAgentEvent?.({ stream: "lifecycle", data: { phase: "start" } });
-        // Harnesses defer their attempt terminal when the logical-run owner requests it.
         await params.onAgentEvent?.({
           stream: "lifecycle",
           data: {

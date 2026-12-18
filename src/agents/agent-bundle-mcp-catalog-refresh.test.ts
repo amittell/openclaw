@@ -1,12 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { createDeferred, withinTest } from "../../test/helpers/promise.js";
+import { createDeferred } from "../../test/helpers/promise.js";
 import { createTestGatewayScheduler } from "../test-utils/gateway-scheduler-clock.js";
 import { startMcpLifecycleServer } from "./agent-bundle-mcp-lifecycle.test-support.js";
 import { createSessionMcpRuntimeManager } from "./agent-bundle-mcp-manager.js";
 import { materializeBundleMcpToolsForRun } from "./agent-bundle-mcp-materialize.js";
 import { refreshMcpCatalog, snapshotMcpTools } from "./agent-bundle-mcp-recovery.test-support.js";
 import type { BundleMcpToolRuntime } from "./agent-bundle-mcp-types.js";
-import * as mcpCatalogListing from "./mcp-catalog-listing.js";
 
 it.for(["none", "name", "schema"] as const)(
   "keeps a subagent's first-send snapshot while refresh is held (change=%s)",
@@ -158,26 +157,17 @@ it.for(["endpoint", "headers", "agentDir"] as const)(
   },
 );
 
-it("bounds a first-ever hung listing and keeps its diagnostic alongside healthy tools", async ({
-  signal,
-}) => {
+it("bounds a first-ever hung listing and keeps its diagnostic alongside healthy tools", async () => {
   const scheduler = createTestGatewayScheduler();
   const manager = createSessionMcpRuntimeManager({ scheduler });
-  const hungListingStarted = createDeferred();
-  const healthyListingFinished = createDeferred();
+  const listed = createDeferred();
   const release = createDeferred();
-  const listAllMcpTools = mcpCatalogListing.listAllMcpTools;
-  using _ = vi.spyOn(mcpCatalogListing, "listAllMcpTools").mockImplementation(async (...args) => {
-    const tools = await listAllMcpTools(...args);
-    healthyListingFinished.resolve();
-    return tools;
-  });
   const server = await startMcpLifecycleServer({
     toolName: "probe",
     text: () => "called",
     async onList(endpoint) {
       if (endpoint === "/hung") {
-        hungListingStarted.resolve();
+        listed.resolve();
         await release.promise;
       }
     },
@@ -200,12 +190,10 @@ it("bounds a first-ever hung listing and keeps its diagnostic alongside healthy 
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     preparing = materializeBundleMcpToolsForRun(acquired);
-    await withinTest(
-      Promise.all([hungListingStarted.promise, healthyListingFinished.promise]),
-      signal,
-    );
+    await listed.promise;
+    await acquired.runtime.listTools!("healthy");
     await vi.advanceTimersByTimeAsync(10_000);
-    const prepared = await withinTest(preparing, signal);
+    const prepared = await preparing;
     expect(prepared.tools.map((tool) => tool.name)).toEqual(["healthy__probe"]);
     expect(prepared.diagnostics).toEqual([
       expect.objectContaining({

@@ -3,15 +3,28 @@ import {
   normalizeOptionalString,
   normalizeStringifiedOptionalString,
 } from "@openclaw/normalization-core/string-coerce";
-import { listAgentEntries } from "../agents/agent-scope-config.js";
+import {
+  listAgentEntries,
+  resolveAgentWorkspaceDir,
+  resolveEffectiveAgentDir,
+} from "../agents/agent-scope-config.js";
 import { resolveConfiguredToolPolicies } from "../agents/agent-tools.policy.js";
-import { resolveSandboxConfigForAgent } from "../agents/sandbox/config.js";
+import {
+  isLocalSandboxWorkspaceBackend,
+  resolveSandboxConfigForAgent,
+} from "../agents/sandbox/config.js";
 import { isDangerousNetworkMode, normalizeNetworkMode } from "../agents/sandbox/network-mode.js";
-import { getBlockedBindReason } from "../agents/sandbox/validate-sandbox-security.js";
+import { resolveSandboxWorkspaceLayoutPaths } from "../agents/sandbox/shared.js";
+import {
+  getBlockedBindReason,
+  iterateSandboxBindRefusals,
+} from "../agents/sandbox/validate-sandbox-security.js";
 import { isToolAllowedByPolicies } from "../agents/tool-policy-match.js";
 import { formatCliCommand } from "../cli/command-format.js";
 import { describeBinding } from "../commands/agents.binding-format.js";
+import { isProbablyCloudSyncedPath } from "../commands/doctor-state-storage-platform.js";
 import { mergeAccountConfig } from "../config/channel-account-config.js";
+import { resolveAgentMainSessionKey } from "../config/sessions/main-session.js";
 import type { GatewayAuthConfig } from "../config/types.gateway.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import type { AgentToolsConfig } from "../config/types.tools.js";
@@ -23,6 +36,7 @@ import {
   resolveNodePairingCommandAllowlist,
 } from "../gateway/node-command-policy.js";
 import { listEffectiveGroupRouteBindings } from "../routing/resolve-route.js";
+import { DEFAULT_AGENT_ID } from "../routing/session-key.js";
 import { levenshteinDistance } from "../shared/levenshtein-distance.js";
 import { isAuditGatewayRemotelyExposed } from "./audit-gateway-bind.js";
 import { listConfiguredOpenInboundPolicyPaths } from "./audit-open-inbound.js";
@@ -38,17 +52,6 @@ type GatewayAuthSharedSecretReuse = {
   label: GatewayAuthSharedSecretLabel;
   source: "config" | "override";
 };
-
-function isProbablySyncedPath(p: string): boolean {
-  const s = p.toLowerCase();
-  return (
-    s.includes("icloud") ||
-    s.includes("dropbox") ||
-    s.includes("google drive") ||
-    s.includes("googledrive") ||
-    s.includes("onedrive")
-  );
-}
 
 function findHooksTokenGatewayAuthReuse(params: {
   hooksToken: string;
@@ -156,7 +159,6 @@ function looksLikeNodeCommandPattern(value: string): boolean {
 }
 
 function suggestKnownNodeCommands(needle: string, known: Set<string>): string[] {
-  // Fast path: prefix-ish suggestions.
   const prefix = needle.includes(".") ? needle.split(".").slice(0, 2).join(".") : needle;
   const prefixHits = Array.from(known)
     .filter((cmd) => cmd.startsWith(prefix))
@@ -165,7 +167,6 @@ function suggestKnownNodeCommands(needle: string, known: Set<string>): string[] 
     return prefixHits;
   }
 
-  // Fuzzy: Levenshtein over a small-ish known set.
   const ranked = Array.from(known)
     .map((cmd) => ({ cmd, d: levenshteinDistance(needle, cmd) }))
     .toSorted((a, b) => a.d - b.d || a.cmd.localeCompare(b.cmd));
@@ -325,18 +326,37 @@ function collectToolExposureContexts(cfg: OpenClawConfig): {
 }
 
 export function collectSyncedFolderFindings(params: {
+  cfg: OpenClawConfig;
+  env: NodeJS.ProcessEnv;
   stateDir: string;
   configPath: string;
 }): SecurityAuditFinding[] {
   const findings: SecurityAuditFinding[] = [];
-  if (isProbablySyncedPath(params.stateDir) || isProbablySyncedPath(params.configPath)) {
+  const { stateDir, configPath, env } = params;
+  if (isProbablyCloudSyncedPath(stateDir, env) || isProbablyCloudSyncedPath(configPath, env)) {
     findings.push({
       checkId: "fs.synced_dir",
       severity: "warn",
       title: "State/config path looks like a synced folder",
       detail: `stateDir=${params.stateDir}, configPath=${params.configPath}. Synced folders (iCloud/Dropbox/OneDrive/Google Drive) can leak tokens and chat history onto other devices.`,
-      remediation: `Keep OPENCLAW_STATE_DIR on a local-only volume and re-run "${formatCliCommand("openclaw security audit --fix")}".`,
+      remediation:
+        "Move any synced paths to a local-only volume and update OPENCLAW_STATE_DIR or OPENCLAW_CONFIG_PATH as needed.",
     });
+  }
+  for (const agent of listAgentEntries(params.cfg)) {
+    if (!normalizeOptionalString(agent.agentDir)) {
+      continue;
+    }
+    const agentDir = resolveEffectiveAgentDir(params.cfg, agent.id, params);
+    if (isProbablyCloudSyncedPath(agentDir, env)) {
+      findings.push({
+        checkId: "fs.synced_dir",
+        severity: "warn",
+        title: "Agent directory looks like a synced folder",
+        detail: `agents.entries.${agent.id}.agentDir=${agentDir}. Synced folders (iCloud/Dropbox/OneDrive/Google Drive) can leak tokens and chat history onto other devices.`,
+        remediation: "Move the agent directory to a local-only volume and update its agentDir.",
+      });
+    }
   }
   return findings;
 }
@@ -407,7 +427,6 @@ export function collectHooksHardeningFindings(
   }
 
   const allowRequestSessionKey = cfg.hooks?.allowRequestSessionKey === true;
-  const defaultSessionKey = normalizeOptionalString(cfg.hooks?.defaultSessionKey) ?? "";
   const allowedAgentIds = resolveAllowedAgentIds(cfg.hooks?.allowedAgentIds);
   const allowedPrefixes = Array.isArray(cfg.hooks?.allowedSessionKeyPrefixes)
     ? cfg.hooks.allowedSessionKeyPrefixes
@@ -415,17 +434,6 @@ export function collectHooksHardeningFindings(
         .filter((prefix) => prefix.length > 0)
     : [];
   const remoteExposure = isAuditGatewayRemotelyExposed(cfg.gateway);
-
-  if (!defaultSessionKey) {
-    findings.push({
-      checkId: "hooks.default_session_key_unset",
-      severity: "warn",
-      title: "hooks.defaultSessionKey is not configured",
-      detail:
-        "Hook agent runs without explicit sessionKey use generated per-request keys. Set hooks.defaultSessionKey to keep hook ingress scoped to a known session.",
-      remediation: 'Set hooks.defaultSessionKey (for example, "hook:ingress").',
-    });
-  }
 
   if (allowedAgentIds === undefined) {
     findings.push({
@@ -650,9 +658,6 @@ export function collectSandboxDangerousConfigFindings(cfg: OpenClawConfig): Secu
         });
         continue;
       }
-      if (blocked.kind !== "covers" && blocked.kind !== "targets") {
-        continue;
-      }
       const verb = blocked.kind === "covers" ? "covers" : "targets";
       findings.push({
         checkId: "sandbox.dangerous_bind_mount",
@@ -709,6 +714,49 @@ export function collectSandboxDangerousConfigFindings(cfg: OpenClawConfig): Secu
         title: "AppArmor unconfined in sandbox config",
         detail: `${source}.apparmorProfile is "unconfined" which disables AppArmor enforcement.`,
         remediation: `Remove ${source}.apparmorProfile or use a named AppArmor profile.`,
+      });
+    }
+  }
+
+  const bindAgents = agents.length > 0 ? agents : [{ id: DEFAULT_AGENT_ID, sandbox: undefined }];
+  for (const agent of bindAgents) {
+    if (!defaultDocker?.binds?.length && !agent.sandbox?.docker?.binds?.length) {
+      continue;
+    }
+    const sandbox = resolveSandboxConfigForAgent(cfg, agent.id);
+    if (
+      sandbox.mode === "off" ||
+      !isLocalSandboxWorkspaceBackend(sandbox.backend) ||
+      !sandbox.docker.binds?.length
+    ) {
+      continue;
+    }
+    const layout = resolveSandboxWorkspaceLayoutPaths({
+      cfg: sandbox,
+      agentId: agent.id,
+      rawSessionKey: resolveAgentMainSessionKey({ cfg, agentId: agent.id }),
+      workspaceDir: resolveAgentWorkspaceDir(cfg, agent.id),
+    });
+    for (const refusal of iterateSandboxBindRefusals(
+      {
+        ...sandbox.docker,
+        allowedSourceRoots: [layout.workspaceDir, layout.agentWorkspaceDir],
+      },
+      sandbox.backend,
+    )) {
+      if (
+        refusal.kind !== "outside_allowed_roots" &&
+        refusal.kind !== "reserved_target" &&
+        refusal.kind !== "podman_init_target"
+      ) {
+        continue;
+      }
+      findings.push({
+        checkId: "sandbox.refused_bind_mount",
+        severity: "warn",
+        title: "Configured sandbox bind mount is refused",
+        detail: `Agent "${agent.id}" (configured main-session layout, no session overrides): ${refusal.message}`,
+        remediation: `Remove the bind or adjust its source or target. Run openclaw sandbox explain --agent ${agent.id} --session <key> to check a specific sandboxed session.`,
       });
     }
   }

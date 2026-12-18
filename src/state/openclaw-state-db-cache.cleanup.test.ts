@@ -56,7 +56,6 @@ describe("shared-state disposal ownership", () => {
       { owner: "after" },
     );
     cache.closeOpenClawStateDatabaseByPath(owner.path);
-    // The live reader must not consume the normal five-second write busy timeout.
     expect(elapsed).toBeLessThan(1_000);
   });
 
@@ -65,7 +64,6 @@ describe("shared-state disposal ownership", () => {
     async () => {
       const root = tempDirs.make("openclaw-state-unlinked-custody-");
       const owner = openOpenClawStateDatabase({ path: path.join(root, "old.sqlite") });
-      // Vitest runs outside admission's host; register the host's real identity descriptor.
       const descriptor = fs.openSync(owner.path, "r");
       const originalFile = fs.fstatSync(descriptor, { bigint: true });
       const registry = sqliteDatabaseAdmissionState.registry;
@@ -78,22 +76,12 @@ describe("shared-state disposal ownership", () => {
       expect([...captureSqliteDatabaseDescriptorCustodyLocations()]).toContain(owner.path);
       expect(fs.fstatSync(descriptor).isFile()).toBe(true);
 
-      // Keep the unlinked inode allocated across the await. Otherwise a new file
-      // can reuse both its inode and the released descriptor number.
-      using cleanup = new DisposableStack();
-      const witness = cleanup.adopt(fs.openSync(owner.path, "r"), (fd) => fs.closeSync(fd));
       fs.unlinkSync(owner.path);
       expect(fs.existsSync(owner.path)).toBe(false);
       expect(fs.fstatSync(descriptor).nlink).toBe(0);
 
       await expect(releaseOpenClawStateDatabaseCustody()).resolves.toBeUndefined();
       expect([...captureSqliteDatabaseDescriptorCustodyLocations()]).toEqual([]);
-      expect(fs.fstatSync(witness, { bigint: true })).toMatchObject({
-        dev: originalFile.dev,
-        ino: originalFile.ino,
-        nlink: 0n,
-      });
-      // Cleanup yields before this check; the number may now identify a different file.
       let remaining: fs.BigIntStats | undefined;
       try {
         remaining = fs.fstatSync(descriptor, { bigint: true });

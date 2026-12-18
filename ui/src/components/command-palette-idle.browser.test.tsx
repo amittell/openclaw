@@ -60,12 +60,7 @@ it("keeps interleaved catalog groups and keyboard selection in displayed order",
     "/settings/agents/shared-second",
     "/skills/installed/bravo?agent=main",
   ]);
-  // The changed query examines even nonmatching candidates. Moving or committing
-  // the highlight must not examine that hidden catalog again.
   expect(normalization.mock.contexts).toContain("nonmatching fixture");
-  await userEvent.hover(rows[0]!);
-  await userEvent.hover(input);
-  expect(palette.querySelector('[role="option"][aria-selected="true"]')).toBe(rows[0]);
   normalization.mockClear();
   for (const [key, index] of [
     ["{ArrowUp}", 3],
@@ -175,14 +170,12 @@ it("keeps an idle search settled across usage updates and still accepts command 
   });
   palette.openPalette();
   await palette.updateComplete;
-  // Browser keyboard round trips must not advance the search debounce between keys.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const input = palette.querySelector<HTMLTextAreaElement>("textarea")!;
   input.focus();
   await userEvent.keyboard("zzidlequery");
   await vi.advanceTimersByTimeAsync(200);
   await expect.poll(() => palette.textContent).not.toMatch(/Searching (commands|sessions)/);
-  // Cold-stored transcripts are not a reason to show a notice.
   expect(palette.textContent).not.toContain("Archived sessions");
   expect(palette.textContent).toContain("zzidlequery old skill");
   expect(palette.textContent).toContain("zzidlequery old model");

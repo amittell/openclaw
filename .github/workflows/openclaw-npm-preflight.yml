@@ -212,6 +212,7 @@ jobs:
             --policy .release-harness/.github/actions/git-owner/release-ancestry.py
 
       - name: Setup ripgrep for source checks
+        timeout-minutes: 10
         uses: ./.release-harness/.github/actions/setup-ripgrep
 
       - name: Check source, test types, and architecture
@@ -259,7 +260,7 @@ jobs:
                   grep -q -- '--core-stripe=' scripts/run-oxlint-shards.mts; then
                   split=(--split-core --core-stripe=1/1)
                 fi
-                GOMAXPROCS=4 GOMEMLIMIT=8GiB node --import tsx scripts/run-oxlint-shards.mts --only=core "${split[@]}" --threads=2
+                OPENCLAW_OXLINT_NPM_PREFLIGHT_CORE=1 node --import tsx scripts/run-oxlint-shards.mts --only=core "${split[@]}"
                 ;;
               lint-extensions) node --import tsx scripts/run-oxlint-shards.mts --only=extensions ;;
               lintformat)
@@ -806,6 +807,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           install-bun: "true"
 
+      - name: Check generated release files
+        run: pnpm release:generated:check
+
       - &acquire_prepared_npm
         name: Acquire exact prepared npm package
         id: prepared_bundle
@@ -855,7 +859,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
-          pnpm release:generated:check
           tooling_dir="${GITHUB_WORKSPACE}/.artifacts/plugin-sdk-release-tooling"
           if [[ "$(git -C "$tooling_dir" rev-parse HEAD)" != "$WORKFLOW_SHA" ]] || [[ -n "$(git -C "$tooling_dir" status --porcelain)" ]]; then
             echo "Trusted release-check tooling does not match the workflow SHA." >&2

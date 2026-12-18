@@ -21,8 +21,6 @@ type GatewayCloseFixtureMocks = Pick<
 };
 type GatewayCloseClient = GatewayCloseParams["clients"] extends Set<infer T> ? T : never;
 
-/** Read the captured first close-effect call without changing its mock behavior. */
-
 // Fork: a close marks the process-global shutdown state (gateway-shutdown-state.ts) and
 // may leave a restart trace open. Every close suite that imports this fixture registers
 // this reset, so its next case, and the next file in a shared worker, starts clean.

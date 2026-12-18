@@ -98,11 +98,12 @@ it.each([
         sparse || different
           ? { id: selected, name: selected, ...(different ? { baseUrl: differentUrl } : {}) }
           : saved;
-      await state.writeConfig({
-        plugins: { allow: ["omlx"] },
-        ...(existing ? { models: { providers: { omlx: { baseUrl, models: [initial] } } } } : {}),
-      });
-      const baseConfig = (await readConfigFileSnapshot()).sourceConfig;
+      if (existing) {
+        await state.writeConfig({
+          models: { providers: { omlx: { baseUrl, models: [initial] } } },
+        });
+      }
+      const baseConfig = existing ? (await readConfigFileSnapshot()).sourceConfig : {};
       const runtime = createNonExitingRuntimeEnv();
       const cfg = await applyNonInteractiveAuthChoice({
         nextConfig: baseConfig,
@@ -182,7 +183,6 @@ it.each([
           expect.soft(row?.reasoning, `${label} reasoning`).toBe(expected.reasoning);
           expect.soft(row?.maxTokens, `${label} output limit`).toBe(expected.maxTokens);
         }
-        // CLI inspect projects capabilities, not the inference model's output limit.
         expect
           .soft([inspected.input, inspected.reasoning], `inspected omlx/${id}`)
           .toEqual([expected.input, expected.reasoning]);

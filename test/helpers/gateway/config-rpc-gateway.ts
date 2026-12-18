@@ -44,14 +44,14 @@ export async function rpcReq<T extends Record<string, unknown>>(
   gatewayClient: GatewayClient,
   method: string,
   params?: unknown,
-  requestLimit: number | { signal: AbortSignal } = 10_000,
+  requestLimit: number | null | { signal: AbortSignal } = 10_000,
 ): Promise<{
   ok: boolean;
   payload?: T;
   error?: { message?: string; code?: string; details?: unknown };
 }> {
   const options =
-    typeof requestLimit === "number"
+    requestLimit === null || typeof requestLimit === "number"
       ? { timeoutMs: requestLimit }
       : { timeoutMs: null, signal: requestLimit.signal };
   try {
@@ -73,7 +73,6 @@ export async function rpcReq<T extends Record<string, unknown>>(
           message += `\nRecent Gateway reload diagnostics:\n${tail.lines.map((line) => line.message).join("\n")}`;
         }
       } catch {
-        // Diagnostic I/O must not replace the config operation's original failure.
         message += "\nRecent Gateway reload diagnostics could not be read.";
       }
     }
@@ -109,7 +108,6 @@ async function startConfigRpcGateway(
       OPENCLAW_SKIP_CRON: "1",
       OPENCLAW_SKIP_GMAIL_WATCHER: "1",
       OPENCLAW_SKIP_PROVIDERS: "1",
-      // Config RPCs use real model discovery, without an unrelated native marketplace sync.
       OPENCLAW_CODEX_APP_SERVER_ARGS: "app-server --listen stdio:// -c features.plugins=false",
       OPENCLAW_DISABLE_BUNDLED_PLUGINS: undefined,
       OPENCLAW_BUNDLED_PLUGINS_DIR: path.resolve(import.meta.dirname, "../../../dist/extensions"),
@@ -135,7 +133,6 @@ async function startConfigRpcGateway(
       if (options.path !== configPath) {
         return createConfigFileAdapter(options);
       }
-      // Managed writes and the real read cache remain active without independent notifications.
       return {
         start: async () => {},
         whenSettled: async () => {},
@@ -184,8 +181,6 @@ async function startConfigRpcGateway(
 }
 
 async function stopConfigRpcGateway(recordPhase?: (phase: string) => void) {
-  // This fixture has no run loop. Retire direct RPC restart timers before
-  // teardown and after its owners drain so they cannot reach the next case.
   await runQaGatewayFixture(
     async () => {
       recordPhase?.("restart.before");
@@ -246,7 +241,7 @@ export async function writeJsonFile(filePath: string, value: unknown) {
 }
 
 export async function getConfigHash() {
-  const current = await rpcReq(requireClient(), "config.get", {});
+  const current = await rpcReq(requireClient(), "config.get", {}, null);
   expect(current.ok).toBe(true);
   expect(typeof current.payload?.hash).toBe("string");
   return String(current.payload?.hash);
@@ -274,7 +269,7 @@ export async function getCurrentConfigObject(signal?: AbortSignal) {
     path?: string;
     config?: Record<string, unknown>;
     sourceConfig?: Record<string, unknown>;
-  }>(requireClient(), "config.get", {}, signal && { signal });
+  }>(requireClient(), "config.get", {}, signal ? { signal } : null);
   expect(current.ok).toBe(true);
   expect(typeof current.payload?.hash).toBe("string");
   expect(typeof current.payload?.path).toBe("string");
@@ -370,8 +365,6 @@ export function installSharedConfigWriteGatewayHooks({
         if (!snapshot) {
           return;
         }
-        // Reset fixture data, then join the real reload owner before the next case.
-        // config.set only acknowledges persistence; config.apply also joins application.
         await restoreConfigFileForTest(snapshot);
         invalidateConfigGetResponseCache();
         const restored = await sendConfigApply(
@@ -395,7 +388,6 @@ export function installSharedConfigWriteGatewayHooks({
 }
 
 export function installReadOnlyConfigGatewayHooks() {
-  // Authored fixtures exercise RPC reads/rejections without asynchronous file reloads.
   beforeAll(() => startConfigRpcGateway({ watchConfigFiles: false }));
   beforeEach(() => {
     resetGatewayRestartStateForInProcessRestart();

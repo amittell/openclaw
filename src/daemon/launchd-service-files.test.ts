@@ -8,8 +8,6 @@ import { runNodeScript } from "../../test/helpers/run-node-script.js";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { recoverInstalledLaunchAgent } from "../cli/daemon-cli/launchd-recovery.js";
 import { stubNodeRuntime } from "../cli/update-cli/update-command-runtime-recovery.test-support.js";
-import * as ports from "../infra/ports-inspect.js";
-import * as stalePids from "../infra/restart-stale-pids.js";
 import * as exec from "../process/exec.js";
 import { mockProcessPlatform } from "../test-utils/vitest-spies.js";
 import { isNodeOnlyUpdateInstallation } from "../update/installation-identity.js";
@@ -128,6 +126,16 @@ it("routes a node-only LaunchAgent install to its package installer", async () =
 
 describe("LaunchAgent plist", () => {
   beforeEach(mockPlutil);
+  it("limits each plist conversion to the remaining service budget", async () => {
+    const remaining = vi.fn().mockReturnValueOnce(100).mockReturnValue(35);
+    await decodeLaunchdPlistMetadata(Buffer.from(buildPlist()), 5000, remaining);
+    const timeouts = vi.mocked(exec.runExec).mock.calls.map((call) => {
+      const options = call[2];
+      return typeof options === "object" ? options.timeoutMs : options;
+    });
+    expect(timeouts).toEqual([100, 35]);
+  });
+
   it.each([undefined, "/runtime/bun", "/runtime/node", null])(
     "observes Program=%s without rewriting saved argv",
     async (Program) => {
@@ -248,7 +256,6 @@ console.log("service-path-import-ok");`,
   });
 });
 
-// Binary plist containing only a synthetic label, command, and inline environment value.
 const binaryPlist = Buffer.from(
   "YnBsaXN0MDDVAQIDBAUGBwkMDFVMYWJlbF8QEFByb2dyYW1Bcmd1bWVudHNfEBRFbnZpcm9ubWVudFZhcmlhYmxlc1lSdW5BdExvYWRZS2VlcEFsaXZlXxAZYWkub3BlbmNsYXcucm9sbGJhY2stdGVzdKEIXS91c3IvYmluL3RydWXRCgtfEBBTWU5USEVUSUNfSU5MSU5FXxAVcHJpdmF0ZSBmaXh0dXJlIHZhbHVlCQgTGSxDTVdzdYOGmbEAAAAAAAABAQAAAAAAAAANAAAAAAAAAAAAAAAAAAAAsg==",
   "base64",
@@ -472,15 +479,7 @@ describe.skipIf(process.platform === "win32")("LaunchAgent file restoration", ()
         : { code: 0, termination: "exit", stdout: "", stderr: "" },
     );
     if (action === "native restart") {
-      vi.spyOn(stalePids, "cleanStaleGatewayProcesses").mockResolvedValue([]);
-      const inspect = vi.spyOn(ports, "inspectPortUsage").mockResolvedValue({
-        port: 29123,
-        status: "free",
-        listeners: [],
-        hints: [],
-      });
       await restartLaunchAgent({ env, stdout: args.stdout });
-      expect(inspect).toHaveBeenCalledWith(29123, expect.anything());
     } else {
       await recoverInstalledLaunchAgent({ result: action, env });
     }

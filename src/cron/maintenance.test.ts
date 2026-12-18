@@ -25,16 +25,6 @@ import {
   makeCronReceiptJob,
 } from "./store/run-receipt-store.test-support.js";
 
-// Use the fixture's libuv readings, not the host's live cgroup controller.
-vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>();
-  return {
-    ...fs,
-    readFileSync: (...args: Parameters<typeof fs.readFileSync>) =>
-      args[0] === "/proc/self/cgroup" ? "" : fs.readFileSync(...args),
-  };
-});
-
 const DAY = 24 * 60 * 60_000;
 
 function insertHistory(id: string, status = "running", at = 1, runtime = "cron") {
@@ -263,7 +253,6 @@ it("rearms parked retention from a committed worker history write", async () => 
       const scheduler = createTestGatewayScheduler(clock.clock);
       const lowMemory = vi.spyOn(hostMemory, "isMemoryPressureHigh").mockReturnValue(false);
       try {
-        // Keep-warm retains its own deadlines across maintenance lifecycles.
         await state.writeConfig({ agents: { defaults: { promptCacheKeepWarm: false } } });
         await captureRuntimeConfigAsyncReader()();
         startCronMaintenance(scheduler, () => "/synthetic/cron/jobs.json");

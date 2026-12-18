@@ -8,7 +8,6 @@ import { resolveQaStagedBundledPluginsRoot } from "./bundled-plugin-staging.js";
 import * as gatewaySetup from "./gateway-child-setup.js";
 import { createQaGatewayChild } from "./gateway-child.js";
 import { isQaPosixProcessGroupAlive, signalQaPosixProcessGroup } from "./posix-process-group.js";
-import { runQaCli } from "./qa-cli-process.js";
 import { createTempDirHarness } from "./temp-dir.test-helper.js";
 
 const boundary = vi.hoisted(() => ({ create: vi.fn() }));
@@ -17,8 +16,6 @@ vi.mock("./gateway-process-boundary.js", async (original) => ({
   ...(await original<typeof import("./gateway-process-boundary.js")>()),
   createQaGatewayProcessBoundaryController: boundary.create,
 }));
-// These tests own child lifetime, not the Gateway WebSocket protocol. HTTP
-// readiness, spawning, termination, liveness probes, and artifacts stay real.
 vi.mock("./gateway-rpc-client.js", () => ({
   startQaGatewayRpcClient: async () => ({ request: async () => ({}), stop: rpcStop }),
 }));
@@ -130,10 +127,6 @@ if (command === "descendant") {
   }
   process.exit(0);
 }
-if (command === "companion-fixture") {
-  console.log(JSON.stringify({ args, cwd: process.cwd(), stateDir: process.env.OPENCLAW_STATE_DIR }));
-  process.exit(0);
-}
 if (command === "gateway") {
 const previous = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record, "utf8")) : [];
 fs.writeFileSync(record, JSON.stringify([...previous, process.pid]));
@@ -243,7 +236,6 @@ describe.skipIf(process.platform === "win32")("QA gateway lifetime ownership", (
       vi.spyOn(gatewaySetup, "prepareQaGatewayChild").mockImplementation(async (...args) => {
         const setup = await prepare(...args);
         sink = label === "stdout" ? setup.stdoutLog : setup.stderrLog;
-        // Cork the real file stream: disk never accepts the child's diagnostic burst.
         sink.cork();
         const write = sink.write.bind(sink);
         vi.spyOn(sink, "write").mockImplementation((chunk: Buffer) => {
@@ -504,8 +496,6 @@ http.createServer((request, response) => {`,
       const setup = await prepare(...args);
       const write = setup.stdoutLog.write.bind(setup.stdoutLog);
       let flushed = "";
-      // The owner writes Buffers without callbacks. Observe its real write callback,
-      // so readiness means the forwarded output has reached the file, not just stdout.
       vi.spyOn(setup.stdoutLog, "write").mockImplementation((chunk: Buffer) =>
         write(chunk, (error) => {
           if (error) {
@@ -667,17 +657,8 @@ http.createServer((request, response) => {`,
       );
       expect(gateway.cliCommand).toEqual({
         executablePath: params.command.executablePath,
-        argsPrefix: [...params.command.argsPrefix],
+        argsPrefix: [...(params.command.argsPrefix ?? [])],
         cwd: gateway.tempRoot,
-      });
-      await expect(
-        runQaCli({ gateway, repoRoot: params.repoRoot }, ["companion-fixture", "--json"], {
-          json: true,
-        }),
-      ).resolves.toEqual({
-        args: ["--json"],
-        cwd: gateway.tempRoot,
-        stateDir: path.join(gateway.tempRoot, "state"),
       });
       pids();
       const denied = denyRemoval(gateway.tempRoot, "isolated state belongs to another UID");

@@ -2,7 +2,6 @@ import { inspect } from "node:util";
 import { expectDefined } from "@openclaw/normalization-core";
 import type { AudioTranscriptionRequest } from "openclaw/plugin-sdk/media-understanding";
 import type { AuthProfileStore } from "openclaw/plugin-sdk/provider-auth";
-// Keep static: evaluates the partial auth mock and its compiled workers at collection.
 import { resolveApiKeyForProvider } from "openclaw/plugin-sdk/provider-auth-runtime";
 import { withEnvAsync } from "openclaw/plugin-sdk/test-env";
 import {
@@ -267,7 +266,6 @@ describe("provider-owned audio transcription", () => {
       expect(url).toBe("https://api.openai.com/v1/audio/transcriptions");
       expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
       expect(new Headers(init?.headers).has("ChatGPT-Account-ID")).toBe(false);
-      // gpt-transcribe takes a `languages` list; older models keep the single `language` hint.
       const languageField = model ? "language" : "languages[]";
       expectForm(init, {
         [languageField]: "de",
@@ -318,7 +316,6 @@ describe("provider-owned audio transcription", () => {
           config: cfg,
           registrationMode: "discovery",
         });
-        // Native discovery supplies auth and factories; the real scoped registry owns auth lookup.
         plugin.register({
           ...captured.api,
           registerProvider: api.registerProvider,

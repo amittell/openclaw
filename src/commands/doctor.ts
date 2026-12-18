@@ -23,8 +23,6 @@ async function resolveExplicitSessionSqliteMaintenancePaths(
     import("../config/sessions/session-sqlite-target.js"),
     import("../infra/sqlite-files.js"),
   ]);
-  // Explicit path mode intentionally bypasses runtime config. Resolve through
-  // the same selector as the migration so ownership checks cover exact targets.
   const cfg = resolveDoctorSessionSqliteConfig(sessionSqliteOptions);
   const { targets } = resolveDoctorSessionSqliteTargets({
     ...sessionSqliteOptions,
@@ -90,7 +88,6 @@ export async function doctorCommand(
       await runDoctorSessionSqlite(sessionSqliteOptions, authority);
     const reconcileHardlink = (filePath: string) =>
       reconcileDoctorSessionSqlitePublication(sessionSqliteOptions, filePath);
-    // Custom-target discovery can create a missing shared WAL before maintenance admission.
     const report = await withArtifactPreservingStateReads(async () =>
       isDestructiveDoctorSessionSqliteMode(sessionSqliteMode)
         ? await withDoctorSqliteMaintenanceLock({

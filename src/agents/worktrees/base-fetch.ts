@@ -16,8 +16,11 @@ import { escapeRegExp } from "../../shared/regexp.js";
 import type { ResolvedWorktreeBase } from "./base-ref.types.js";
 import { commandError, requireGit, runGit } from "./git.js";
 
-// `ls-remote --symref` names HEAD's branch, then the object id it advertises for that tip.
 const ADVERTISED_HEAD = /^ref: refs\/heads\/(.+)\tHEAD\r?$(?:\n([a-f0-9]{40,64})\tHEAD\r?$)?/mu;
+const remoteProcessOptions = {
+  killProcessTree: true,
+  requireProcessTreeExtinction: true,
+} as const;
 
 export async function fetchRemoteDefault(
   repoRoot: string,
@@ -40,6 +43,7 @@ export async function fetchRemoteDefault(
   const advertised = transport
     ? await runGit(transportRoot, ["ls-remote", "--symref", remote, "HEAD"], {
         ...options,
+        ...remoteProcessOptions,
         timeoutMs: 30_000,
       })
     : await runSanitizedLsRemote(transportRoot, remote, options);
@@ -70,15 +74,12 @@ export async function fetchRemoteDefault(
     );
   }
   let remoteRef = `refs/remotes/origin/${branch}`;
-  const cachedObject =
-    advertisedCommit &&
-    (await requireGit(
-      repoRoot,
-      ["-c", "core.commitGraph=false", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
-      { ...options, input: `${remoteRef}\n` },
-    ));
-  const cachedCommit = cachedObject && /^([a-f0-9]{40,64}) commit$/u.exec(cachedObject)?.[1];
-  // A matching advertised tip skips fetch; hydration still checks the captured commit.
+  const cachedObject = await requireGit(
+    repoRoot,
+    ["-c", "core.commitGraph=false", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+    { ...options, input: `${remoteRef}\n` },
+  );
+  const cachedCommit = /^([a-f0-9]{40,64}) commit$/u.exec(cachedObject)?.[1];
   let fetchSucceeded = advertisedCommit !== undefined && advertisedCommit === cachedCommit;
   if (!fetchSucceeded) {
     const args = [
@@ -145,7 +146,6 @@ export async function fetchRemoteDefault(
   };
 }
 
-/** Keep the selected transport policy, publishing through the source ref owner. */
 async function fetchDefaultWithIsolatedRefs(
   repoRoot: string,
   remoteRef: string,
@@ -159,7 +159,7 @@ async function fetchDefaultWithIsolatedRefs(
     repoRoot,
     options,
     async (transport) => {
-      const result = await runGit(repoRoot, args, transport);
+      const result = await runGit(repoRoot, args, { ...transport, ...remoteProcessOptions });
       if (result.cleanup === "uncertain") {
         throw new CommandProcessCleanupError();
       }
@@ -175,7 +175,6 @@ async function fetchDefaultWithIsolatedRefs(
   if (fetched.commit === undefined) {
     return fetched.result;
   }
-  // Fetch may observe a newer tip than ls-remote. Retain CAS when a cached tip was known.
   return await runGit(
     repoRoot,
     ["update-ref", remoteRef, fetched.commit, ...(previous ? [previous] : [])],
@@ -281,6 +280,7 @@ async function runSanitizedLsRemote(
     await fs.writeFile(configPath, serializeTransportConfig(entries), { mode: 0o600 });
     return await runGit(transportRoot, ["ls-remote", "--symref", remote, "HEAD"], {
       ...options,
+      ...remoteProcessOptions,
       timeoutMs: 30_000,
       env: appendGitConfig(
         {
@@ -312,11 +312,9 @@ export async function withIsolatedWorktreeGitTransport<T>(
     transportRoot,
     (cwd, command) => requireGit(cwd, command, options),
     async (staging, objects) => {
-      // A killed process leaves its private directory; finish its publish once that owner is gone.
       for (const name of await fs.readdir(objects)) {
         const dead = /^tmp_objdir-openclaw-fetch-(\d+)-/u.exec(name);
         if (dead && !isPidAlive(Number(dead[1]))) {
-          // Claim it under this pid first, so only one fetch moves its files.
           const claimed = path.join(
             objects,
             `tmp_objdir-openclaw-fetch-${process.pid}-${name.slice(dead[0].length)}`,
@@ -329,13 +327,11 @@ export async function withIsolatedWorktreeGitTransport<T>(
           }
         }
       }
-      // Git writes this fetch's temporary packs here, so a failed fetch removes only its own files.
       const quarantine = await fs.mkdtemp(
         path.join(objects, `tmp_objdir-openclaw-fetch-${process.pid}-`),
       );
       let retainQuarantine = false;
       try {
-        // Keep resolved transport policy in protected config scope, never proportional-size env.
         const configPath = path.join(staging, "transport.config");
         await fs.writeFile(configPath, serializeTransportConfig(entries), { mode: 0o600 });
         const transport = {
@@ -361,7 +357,6 @@ export async function withIsolatedWorktreeGitTransport<T>(
         await publishFetchedObjects(quarantine, objects);
         return result;
       } catch (error) {
-        // A Git process that may still run can still write here.
         retainQuarantine =
           hasCommandProcessCleanupError(error) ||
           readCommandProcessFailure(error)?.cleanup === "uncertain";
@@ -375,7 +370,6 @@ export async function withIsolatedWorktreeGitTransport<T>(
   );
 }
 
-/** Move finished packs and loose objects into the store; temporary files stay behind. */
 async function publishFetchedObjects(quarantine: string, objects: string) {
   for (const directory of await fs.readdir(quarantine)) {
     const pack = directory === "pack";
@@ -386,12 +380,10 @@ async function publishFetchedObjects(quarantine: string, objects: string) {
     const names = entries
       .filter((name) =>
         pack
-          ? // index-pack writes the index last, and it moves last here: a pack without one is unfinished.
-            /^pack-[0-9a-f]+\.(?!keep$)\w+$/u.test(name) &&
+          ? /^pack-[0-9a-f]+\.(?!keep$)\w+$/u.test(name) &&
             entries.includes(name.replace(/\.\w+$/u, ".idx"))
           : /^[0-9a-f]+$/u.test(name),
       )
-      // Git opens a pack through its index and reads .pack/.promisor/.keep then, so the index goes last.
       .toSorted((left, right) => Number(left.endsWith(".idx")) - Number(right.endsWith(".idx")));
     await fs.mkdir(path.join(objects, directory), { recursive: true });
     for (const name of names) {

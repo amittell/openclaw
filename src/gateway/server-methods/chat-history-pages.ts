@@ -23,8 +23,6 @@ import { prepareCompactionSpanSubagentCoordination } from "./chat-history-compac
 
 export { shouldReadAnchoredWindow } from "../chat-history-page-kernel.js";
 
-// History workers do not inherit the Gateway environment, so resolve Claude's
-// projects root (including CLAUDE_CONFIG_DIR) here.
 function prepareChatHistoryParams<Params extends ChatHistoryPageParams>(input: Params): Params {
   return getCliSessionBinding(input.entry, "claude-cli")?.sessionId
     ? { ...input, cliHistoryProjectsDir: resolveClaudeCliProjectsDir() }
@@ -207,7 +205,6 @@ export type ChatHistoryMessageProjector = {
   project: (messages: unknown[]) => Promise<unknown[]>;
 };
 
-/** Enrich only the admitted display copy, then budget the bytes actually sent. */
 export async function readChatHistoryPage(
   input: ChatHistoryPageParams,
   signal?: AbortSignal,

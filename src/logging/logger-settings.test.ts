@@ -1,4 +1,3 @@
-// Logger settings tests cover file-backed logger settings behavior.
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +9,6 @@ let applyLoggingConfig: typeof import("./logger.js").applyLoggingConfig;
 let flushLogger: typeof import("./logger.js").flushLogger;
 
 beforeAll(async () => {
-  // Bind the observer and both settings consumers to the same module generation.
   vi.resetModules();
   loggingConfig = await import("./config.js");
   ({ applyLoggingConfig, flushLogger } = await import("./logger.js"));

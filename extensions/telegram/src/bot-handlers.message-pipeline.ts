@@ -2,6 +2,7 @@ import type { Message } from "grammy/types";
 import { firstDefined, isSenderIdAllowed } from "openclaw/plugin-sdk/allow-from";
 import { resolveChannelContextVisibilityMode } from "openclaw/plugin-sdk/context-visibility-runtime";
 import { kindFromMime } from "openclaw/plugin-sdk/media-runtime";
+import { resolveChannelMediaLimit } from "openclaw/plugin-sdk/media-store";
 import type { ChannelReplayClaimHandle } from "openclaw/plugin-sdk/persistent-dedupe";
 import {
   createRuntimeConfigReader,
@@ -13,7 +14,7 @@ import { expandTelegramAllowFromWithAccessGroups } from "./access-groups.js";
 import { resolveTelegramAccount, resolveTelegramMediaRuntimeOptions } from "./accounts.js";
 import { isTelegramCloudApiRoot } from "./api-root.js";
 import { normalizeAllowFrom } from "./bot-access.js";
-import { resolveTelegramInboundMediaLimit } from "./bot-handlers.media.js";
+import { TELEGRAM_BOT_API_FILE_DOWNLOAD_LIMIT_MB } from "./bot-handlers.media.js";
 import {
   createTelegramMessageContextRuntime,
   createTelegramMessageSessionRuntime,
@@ -57,18 +58,15 @@ import {
   resolveTelegramPromptMediaPath,
 } from "./prompt-media-path.js";
 
-// The child file logger never reaches stdout, where container operators look.
 const mediaLog = createSubsystemLogger("telegram/media");
 
 const HOUR_MS = 60 * 60_000;
 const SENDER_MEDIA_MAX_AGE_MS = 2 * 60_000;
 const SENDER_MEDIA_LIMIT = 4;
-// Two batches (attachments, then reply-chain media) fit inside the 5 min adoption watchdog.
 const TELEGRAM_MEDIA_BATCH_BUDGET_MS = 2 * 60_000;
 
 function createMediaBatchBudget(): AbortSignal {
   const budget = new AbortController();
-  // Never cleared: the batch has no end hook, and an unref'd timer outliving it is harmless.
   setTimeout(
     () => budget.abort(new Error("Telegram media budget for this message ran out")),
     TELEGRAM_MEDIA_BATCH_BUDGET_MS,
@@ -86,8 +84,6 @@ function resolveRetainedTelegramMedia(params: {
   if (!media || media.size > params.maxBytes) {
     return undefined;
   }
-  // The gateway's configured retention sweep owns file expiry. Mirror that
-  // deadline here so reply hydration never polls the filesystem for freshness.
   if (params.ttlHours !== undefined && media.savedAt + params.ttlHours * HOUR_MS <= Date.now()) {
     return undefined;
   }
@@ -123,24 +119,22 @@ export function createTelegramMessagePipeline({
 }: RegisterTelegramHandlerParams) {
   const { token } = opts;
   const readConfig = createRuntimeConfigReader(cfg);
-  // Cloud Bot API getFile refuses files over 20 MB, whatever mediaMaxMb says. A local Bot API
-  // server has no download limit; it keeps the 100 MB local default.
   const cloudApi = isTelegramCloudApiRoot(telegramCfg.apiRoot);
-  const resolveInboundMediaLimit = () =>
-    resolveTelegramInboundMediaLimit(readConfig(), accountId, cloudApi);
+  const defaultInboundMb = cloudApi ? TELEGRAM_BOT_API_FILE_DOWNLOAD_LIMIT_MB : 100;
+  const resolveInboundMediaLimit = () => {
+    const limit = resolveChannelMediaLimit({ cfg: readConfig(), channel: "telegram", accountId });
+    const defaultBytes = defaultInboundMb * 1024 * 1024;
+    if (cloudApi && (limit.source === "default" || limit.maxBytes >= defaultBytes)) {
+      return { ...limit, maxBytes: defaultBytes, source: "platform" as const };
+    }
+    return limit.source === "default" ? { ...limit, maxBytes: defaultBytes } : limit;
+  };
   const mediaRuntimeOptions = resolveTelegramMediaRuntimeOptions({
     cfg,
     accountId,
     token,
     transport: telegramTransport,
   });
-  // Resolve the ALS owner at operation time; buffered callers retain ownership
-  // after that frame ends by passing their participant signals explicitly.
-  // Each runtime carries one budget shared by every fetch it serves. Inbound media is
-  // fetched before the update is adopted, and the ingress drain retries an update that
-  // has not been adopted after 5 min: that retry holds every later message in the chat.
-  // A batch (an album, a forwarded burst, one message's reply chain) therefore shares one
-  // budget, and the attachment fetch plus the reply-chain fetch stay inside the watchdog.
   const resolveMediaRuntime = (...explicitSignals: AbortSignal[]) => {
     const abortSignals = [
       opts.mediaAbortSignal,
@@ -250,7 +244,6 @@ export function createTelegramMessagePipeline({
     allMedia: TelegramMediaRef[];
     promptContextMessageSelection?: TelegramPromptContextMessageSelection;
     storeAllowFrom: string[];
-    /** Every turn carries its sender's ingress resolution; the host binds it to the context. */
     options: TelegramMessageContextOptions &
       Required<Pick<TelegramMessageContextOptions, "channelIngressResolvers">>;
     dispatchDedupeClaims?: ChannelReplayClaimHandle[];
@@ -269,8 +262,6 @@ export function createTelegramMessagePipeline({
       params.msg.chat.id,
       buildTelegramThreadParams(resolveTelegramMessageThreadSpec(params.msg)),
     );
-    // Callback-submit retries also set options.spooledReplay without durable ingress.
-    // Media aborts retry only when the update frame or a buffered participant owns replay.
     const durableMediaReplay =
       isTelegramSpooledReplayUpdate(params.ctx.update) ||
       Boolean(params.spooledReplayParticipants?.length);
@@ -328,8 +319,6 @@ export function createTelegramMessagePipeline({
         const repliedBeforeFailing =
           result.kind === "failed-retryable" && hasDeliveredVisibleReply();
         if (result.kind === "completed" || result.kind === "dropped" || repliedBeforeFailing) {
-          // Do not cache or settle a durable-adoption failure. Deferred queue
-          // ownership retries this callback with the same spool participants.
           const releaseSettlementHolds = beginSpooledReplaySettlementHolds(
             ingressSpooledReplayParticipants,
           );
@@ -363,8 +352,6 @@ export function createTelegramMessagePipeline({
       }
     };
     try {
-      // One assembled turn owns one config identity. Reloading below this point
-      // can validate a model pin against a different allowlist than dispatch uses.
       const runtimeCfg = getRuntimeConfig();
       const runtimeTelegramCfg = resolveTelegramAccount({ cfg: runtimeCfg, accountId }).config;
       const replyChainNodes = await buildReplyChainForMessage(params.msg);
@@ -418,8 +405,6 @@ export function createTelegramMessagePipeline({
       );
       const replyMedia: TelegramMediaRef[] = [];
       const replyChain: TelegramReplyChainEntry[] = [];
-      // Only downloaded current media claims its source; an unavailable attachment
-      // must still allow a replied-to copy to hydrate.
       const seenFileUniqueIds = new Set(
         params.allMedia.flatMap((media) =>
           media.fileUniqueId && !media.unavailable ? [media.fileUniqueId] : [],
@@ -474,8 +459,6 @@ export function createTelegramMessagePipeline({
             });
           }
         } catch (err) {
-          // Only durable ingress can replay a reply-media abort. Live polling must
-          // preserve the current text instead of acknowledging it without dispatch.
           if (mediaRuntime.abortSignal?.aborted && durableMediaReplay) {
             recordTelegramMessageProcessingResult({ kind: "failed-retryable", error: err });
             throw err;
@@ -513,7 +496,6 @@ export function createTelegramMessagePipeline({
         }
         replyChain.push(toReplyChainEntry(node, replyCtx, mediaRef));
       }
-      // An explicit external reply belongs to this turn, not to the current chat's cache.
       const externalReply =
         replyChainNodes.length === 0 && !replyCtx.message.reply_to_message
           ? replyCtx.message.external_reply
@@ -590,8 +572,6 @@ export function createTelegramMessagePipeline({
         const promptMediaPath = entry.mediaPath
           ? resolveTelegramPromptMediaPath(entry.mediaPath)
           : undefined;
-        // Stored kinds are typed non-unknown; MIME inference fills gaps and
-        // collapses an "unknown" inference to document for this deliverable-only surface.
         const inferredKind = kindFromMime(entry.mediaType);
         const mediaKind =
           entry.mediaKind ??
@@ -616,8 +596,6 @@ export function createTelegramMessagePipeline({
           params.promptContextMessageSelection,
         );
       const promptContext = await buildPromptContext();
-      // "Photo, then @bot in a separate message": the photo skipped download as
-      // unaddressed group media. Context calls this only after the mention gate.
       const resolveSenderMedia = async () => {
         const senderId = params.msg.from?.id;
         if (senderId == null) {

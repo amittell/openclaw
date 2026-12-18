@@ -99,17 +99,10 @@ function resolveDownloadCandidate(
     return null;
   }
 
-  // OneDrive/SharePoint shared links (delivered in 1:1 DMs when the user
-  // picks "Attach > OneDrive") cannot be fetched directly — the URL returns
-  // an HTML landing page rather than the file bytes. Rewrite them to the
-  // Graph shares endpoint so the auth fallback attaches a Graph-scoped token
-  // and the response is the real file content.
   const sharesUrl = graphReference
     ? `${graphOrigin}/v1.0/shares/${encodeGraphShareId(contentUrl)}/driveItem/content`
     : tryBuildGraphSharesUrlForSharedLink(contentUrl, graphOrigin);
   const resolvedUrl = sharesUrl ?? contentUrl;
-  // Graph shares returns raw bytes without a declared content type we can
-  // trust for routing — let the downloader infer MIME from the buffer.
   const resolvedContentTypeHint = graphReference
     ? "application/octet-stream"
     : sharesUrl
@@ -167,7 +160,6 @@ export async function downloadMSTeamsAttachments(params: {
   authAllowHosts?: string[];
   deadline?: MSTeamsRequestDeadline;
   logger?: MSTeamsAttachmentDownloadLogger;
-  /** Already-acquired Graph token for reference attachments from a Graph message. */
   graphReferenceToken?: string;
 }): Promise<MSTeamsInboundMedia[]> {
   const list = params.attachments ?? [];
@@ -249,7 +241,6 @@ export async function downloadMSTeamsAttachments(params: {
         return undefined;
       }
 
-      // Validation above guarantees whitespace-free base64 for this allocation-free size check.
       const estimatedBytes = Buffer.byteLength(canonicalPayload, "base64");
       if (
         estimatedBytes <= 0 ||
@@ -263,7 +254,6 @@ export async function downloadMSTeamsAttachments(params: {
         contentType: declaredContentType,
         estimatedBytes,
       };
-      // Accepted bytes still consume the message budget when MIME detection or saving fails.
       totalInlineBytes += decoded.estimatedBytes;
       try {
         const contentType = await resolveInlineDataImageMime(decoded);
@@ -294,8 +284,6 @@ export async function downloadMSTeamsAttachments(params: {
         maxBytes: params.maxBytes,
         contentTypeHint: candidate.contentTypeHint,
         kind: candidate.graphReference ? undefined : candidate.mediaKind,
-        // `fetchImpl` below owns Teams auth fallback and enforces the
-        // attachment fetch policy through `safeFetchWithPolicy`.
         fetchImpl: async (input, init) => {
           const url = resolveRequestUrl(input);
           const providedTokenProvider = params.tokenProvider;

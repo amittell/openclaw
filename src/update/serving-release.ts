@@ -47,13 +47,14 @@ export type ServingRelease = {
   };
 };
 
-async function readSchemas(root: string): Promise<OpenClawSchemaVersions | undefined> {
+export async function readReleaseSchemas(
+  root: string,
+): Promise<OpenClawSchemaVersions | undefined> {
   return parsePackageOpenClawSchemaVersions(
     JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")),
   );
 }
 
-/** An updater can run from another worktree of the installation it prepares. */
 export async function captureServingRelease(params: {
   runningRoot: string;
   runningVersion: string;
@@ -74,7 +75,6 @@ export async function captureServingRelease(params: {
   const rollbackRoot = selectsPrevious ? trialRoot : undefined;
   const slot = path.join(params.prefix, "openclaw");
   const selected = readPackageReleaseSlotSync(slot);
-  // A first-conversion rollback can select its original source outside releases/.
   if (!selected && !rollbackRoot) {
     if (trial !== null) {
       throw new Error(
@@ -116,7 +116,7 @@ export async function captureServingRelease(params: {
     root: capture.release.path,
     version: capture.release.version,
     sha: await readBuiltRuntimeCommit(capture.release.path),
-    schemas: await readSchemas(capture.release.path),
+    schemas: await readReleaseSchemas(capture.release.path),
     selection: { slot, capture, sourceRollback: !selected },
   };
 }
@@ -137,7 +137,6 @@ export async function assertNoLiveSlotSibling(slot: string, env: NodeJS.ProcessE
   });
 }
 
-/** Preserve the captured rollback target if another actor replaces the selected release. */
 export async function verifyServingRelease(release: ServingRelease, env?: NodeJS.ProcessEnv) {
   if (!release.selection) {
     return;
@@ -149,7 +148,7 @@ export async function verifyServingRelease(release: ServingRelease, env?: NodeJS
   if (
     !isDeepStrictEqual(actual, release.selection.capture) ||
     (await readBuiltRuntimeCommit(release.root)) !== release.sha ||
-    !isDeepStrictEqual(await readSchemas(release.root), release.schemas)
+    !isDeepStrictEqual(await readReleaseSchemas(release.root), release.schemas)
   ) {
     throw new Error(
       "The selected release changed during preparation. Its selection was left unchanged.",

@@ -6,7 +6,6 @@ import {
   resolveOpenClawStateSqlitePath,
 } from "../state/openclaw-state-db.paths.js";
 
-/** Local inventory must resolve this family without loading its credential writer. */
 export function resolveClientCredentialStorePath(env: NodeJS.ProcessEnv): string {
   return path.join(resolveStateDir(env), "client", "credentials.sqlite");
 }

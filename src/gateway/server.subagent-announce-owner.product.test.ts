@@ -60,7 +60,6 @@ it("delivers an idle requester's child completion to that requester while a peer
   async function handleRequest(request: IncomingMessage, response: ServerResponse) {
     const body = await readRequestText(request);
     requests.push(body);
-    // Hold the peer turn at the provider so requester activity overlaps deterministically.
     if (body.includes(opsPrompt)) {
       if (++opsRequests === 1) {
         opsStarted.resolve();
@@ -70,7 +69,6 @@ it("delivers an idle requester's child completion to that requester while a peer
       return;
     }
     if (body.includes(parentPrompt)) {
-      // A private completion returns to the same research transcript through a new agent turn.
       if (body.includes(childResult)) {
         reply(response, "NO_REPLY", "research_completion");
         return;
@@ -96,7 +94,6 @@ it("delivers an idle requester's child completion to that requester while a peer
       return;
     }
     if (body.includes(childTask)) {
-      // Finish the child only after the parent is idle and the peer agent is active.
       childStarted.resolve();
       await releaseChild.promise;
       reply(response, childResult, "research_child");
@@ -139,7 +136,6 @@ it("delivers an idle requester's child completion to that requester while a peer
     ).resolves.toMatchObject({ status: "ok" });
   try {
     await gateway.server.startupSettled;
-    // Establish the research requester and its private child through public Gateway ingress.
     const parentAccepted = await send("research", parentPrompt, parentRunId);
     expect(parentAccepted.runId).toBe(parentRunId);
     const child = await withinTest(childAccepted.promise, signal);
@@ -154,7 +150,6 @@ it("delivers an idle requester's child completion to that requester while a peer
       readSessionEntryReadOnlyInWorker({ agentId: "research", sessionKey: child.childSessionKey });
     expect(await readChild()).toBeDefined();
 
-    // Keep a different agent's identical bare key active while the child completes.
     const opsAccepted = await send("ops", opsPrompt, "announce-owner-ops");
     await withinTest(opsStarted.promise, signal);
 
@@ -170,7 +165,6 @@ it("delivers an idle requester's child completion to that requester while a peer
     await wait(opsAccepted.runId);
     const completedOpsRequests = requests.filter((body) => body.includes(opsPrompt));
     expect(completedOpsRequests.some((body) => body.includes(childResult))).toBe(false);
-    // History records the completion receipt, never the private child result.
     type HistoryMessage = { subagentCompletions?: unknown[] };
     const { messages } = await gateway.client.request<{ messages: HistoryMessage[] }>(
       "chat.history",

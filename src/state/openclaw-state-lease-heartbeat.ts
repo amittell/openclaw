@@ -61,7 +61,6 @@ export type { LeaseHeartbeatCleanup } from "./openclaw-state-lease-heartbeat-cle
 const MIN_WORKER_OPERATION_TIMEOUT_MS = 1_000;
 const leaseLog = createSubsystemLogger("state/lease");
 
-/** Parent-scheduled renewal; the lease owner retains each actor operation and its settlement. */
 export function startOpenClawStateLeaseTimer(params: {
   identity: { scope: string; key: string };
   observation: BigInt64Array<SharedArrayBuffer>;
@@ -118,7 +117,6 @@ export function startOpenClawStateLeaseTimer(params: {
         }
         params.onRenewError(error);
         if (!stopped && isRetryableLeaseRenewalError(error)) {
-          // Waiting for the next normal tick can leave no retry before durable expiry.
           retry = setTimeout(renew, LEASE_CONTENTION_RETRY_MS);
           retry.unref?.();
         }
@@ -132,13 +130,11 @@ export function startOpenClawStateLeaseTimer(params: {
     if (expiryClosed) {
       return;
     }
-    // Commit publication can precede the actor reply in the parent's event queue.
     const expiresAt = Number(Atomics.load(params.observation, state.expiresAt));
     if (expiresAt <= Date.now()) {
       stopped = true;
       expiryClosed = true;
       clearTimers();
-      // Durable publication can outlive its reply or supersede an earlier failure.
       const detail = renewal
         ? `renewal pending, attempt=${attempts}, pendingSince=${new Date(attemptStartedAt).toISOString()}, pendingMs=${Date.now() - attemptStartedAt}`
         : lastFailure && attemptExpiry === expiresAt
@@ -162,7 +158,6 @@ export function startOpenClawStateLeaseTimer(params: {
     stopped = true;
     clearTimers();
     if (renewal) {
-      // The lease owner handles the error; stopping must still join native settlement.
       await Promise.allSettled([renewal]);
     }
   };
@@ -211,12 +206,10 @@ export function startOpenClawStateLeaseHeartbeat(
     | "databaseEngineSelection"
   > & {
     identity: Parameters<typeof createOpenClawStateLeaseLostError>[0];
-    /** The caller retains its shared-state actor through startup and failure teardown. */
     startupContext?: OpenClawStateWorkerContext;
     retainCleanup?: (cleanup: LeaseHeartbeatCleanup) => void;
     expiresAt: number;
     onLost: (error: Error) => void;
-    /** Actor renewals publish their committed expiry before replying to the parent. */
     expiryObservation?: BigInt64Array<SharedArrayBuffer>;
     renewDuringStartup?: () => number | Promise<number | "retry">;
   },
@@ -237,7 +230,6 @@ export function startOpenClawStateLeaseHeartbeat(
   const shared = params.expiryObservation ?? createLeaseHeartbeatState();
   Atomics.store(shared, state.expiresAt, BigInt(params.expiresAt));
   const ready = createDeferredCore();
-  // Synchronous startup failures can occur before the caller receives ready.
   void ready.promise.catch(() => {});
   const pending = new Map<number, PendingHeartbeatRequest>();
   let nextRequestId = 0;
@@ -283,7 +275,6 @@ export function startOpenClawStateLeaseHeartbeat(
     })
     .unref();
   const readWorkerLoss = () => {
-    // This private port can be drained without yielding to queued parent callbacks.
     workerLoss ??= receiveMessageOnPort(lossPort)?.message;
     return workerLoss;
   };
@@ -292,7 +283,6 @@ export function startOpenClawStateLeaseHeartbeat(
     return loss ? ` (lossPath=${loss.path}, lossOutcome=${loss.outcome})` : "";
   };
   const lost = (cause: Error, loss = readWorkerLoss()?.leaseLoss) => {
-    // Bounded reports need identity first; keep the original heartbeat diagnostics too.
     const error = createOpenClawStateLeaseLostError(params.identity, cause, loss);
     error.message += `: ${cause.message}`;
     return error;
@@ -305,7 +295,6 @@ export function startOpenClawStateLeaseHeartbeat(
     const loss = readWorkerLoss()?.leaseLoss;
     const error =
       loss && !(cause instanceof OpenClawStateLeaseError && cause.loss) ? lost(cause, loss) : cause;
-    // Shared-state checks can win before worker events; decorate the first loss here.
     error.message += lossDetail();
     Atomics.store(shared, state.status, state.lost);
     clearStartupTimers();
@@ -315,7 +304,6 @@ export function startOpenClawStateLeaseHeartbeat(
     params.onLost(error);
   };
   const assertRunning = () => {
-    // Shared loss can precede carrier notification; publish it before returning to the owner.
     if (Atomics.load(shared, state.status) !== state.ready) {
       const error = lost(new Error("state lease heartbeat is not running"));
       fail(error);
@@ -327,7 +315,6 @@ export function startOpenClawStateLeaseHeartbeat(
     const requestedAt = performance.now();
     const operationDeadline =
       requestedAt + Math.max(MIN_WORKER_OPERATION_TIMEOUT_MS, params.leaseMs);
-    // Slow native storage and delayed delivery share one finite operation bound.
     const remainingMs = () => Math.min(remainingLeaseMs(), operationDeadline - performance.now());
     return {
       remainingMs,
@@ -337,7 +324,6 @@ export function startOpenClawStateLeaseHeartbeat(
         id: number,
         returnedExpiresAt?: number,
       ) {
-        // Sample before fail() overwrites status. Diagnostics never refresh the budget.
         const now = performance.now();
         const details = [
           `phase=${phase}`,
@@ -381,15 +367,12 @@ export function startOpenClawStateLeaseHeartbeat(
         Number(Atomics.load(shared, state.expiresAt)) - Date.now(),
       );
       if (remainingMs > 0) {
-        // A committed host renewal changes the lease bound, never the startup cap.
         startupTimeoutMs = Math.round(elapsedMs + remainingMs);
         startTimer = setTimeout(() => settleStartup("timeout"), remainingMs);
         return;
       }
     }
     clearStartupTimers();
-    // Readiness precedes notification delivery. A delayed parent must not
-    // overwrite ready; callback entry still checks durable ownership.
     const observedStatus = Atomics.compareExchange(
       shared,
       state.status,
@@ -406,14 +389,12 @@ export function startOpenClawStateLeaseHeartbeat(
       }
       ready.resolve();
     } else {
-      // Report the status before our transition, not the lost state it writes.
       const status =
         observedStatus === state.starting
           ? "starting"
           : observedStatus === state.lost
             ? "lost"
             : "closed";
-      // Sampled diagnostics do not grant readiness or lease authority.
       const observedPhase = Atomics.load(shared, state.startupPhase);
       const startupPhase = Object.entries(leaseHeartbeatStartupPhase).find(
         ([, value]) => value === observedPhase,
@@ -491,7 +472,6 @@ export function startOpenClawStateLeaseHeartbeat(
     startupHandoff = true;
     clearTimeout(startupRenewal);
     startupRenewal = undefined;
-    // The child has opened its handle but cannot renew or publish expiry yet.
     await lifecycle.joinStartupRenewals();
     if (Atomics.load(shared, state.status) !== state.starting) {
       return;
@@ -516,8 +496,6 @@ export function startOpenClawStateLeaseHeartbeat(
     params.retainCleanup?.(lifecycle.cleanup);
     const url = resolveRuntimeWorkerUrl(runtimeProcessEntrypoints.stateLeaseHeartbeat);
     const execArgv = resolveRuntimeWorkerThreadExecArgv(url);
-    // Source aliases belong to the parent-selected tsconfig, not an unrelated cwd.
-    // Keep the lease worker isolated from every other ambient environment setting.
     const sourceTsconfig = execArgv.length > 0 ? process.env.TSX_TSCONFIG_PATH : undefined;
     startupContext?.admission.assertCurrent();
     const databaseEngineSelection =
@@ -677,7 +655,6 @@ export function startOpenClawStateLeaseHeartbeat(
       }
       const owner = access.processOwner;
       owner?.assertCurrent();
-      // A retained heartbeat cannot adopt a successor process owner between requests.
       const assertAccess = owner ? await access.prepareAccess(startupContext) : undefined;
       if (pending.get(id) !== awaiting) {
         return;

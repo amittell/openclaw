@@ -15,10 +15,8 @@ import { writeLauncher } from "./launcher.js";
 import { PREPARE_DEADLINE_MS, runCheckRelease } from "./run.js";
 import * as store from "./store.js";
 
-// Publication writes no update ledger: a newer build must not write schema or repair rows in a store an older Gateway has open.
 export async function publishAppRelease(
   env: NodeJS.ProcessEnv = process.env,
-  /** The app's stable service executable, which replaces an older per-build one. */
   serviceRuntime?: string,
 ) {
   const root = await resolveOpenClawPackageRoot({ moduleUrl: import.meta.url });
@@ -58,7 +56,6 @@ export async function publishAppRelease(
     if (!runningRoot) {
       throw new Error("The serving Gateway release could not be found.");
     }
-    // A retry reuses the identical build it already published.
     if (!(await fs.stat(release).catch(() => null))) {
       const staging = await store.allocateStaging({ id: buildId }, prefix);
       const mode = fsConstants.COPYFILE_FICLONE;

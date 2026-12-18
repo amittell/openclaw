@@ -68,8 +68,6 @@ function resolveDiscordPolicyScope(params: ChannelGroupContext): {
     (params.accountId
       ? resolveDiscordAccountConfig(params.cfg, params.accountId)?.guilds
       : undefined) ?? params.cfg.channels?.discord?.guilds;
-  // Guild "*" is selected only after every guild candidate misses; matched guilds hide it.
-  // Within the selected guild, channel fields still cascade to guild fields.
   const guildKey = resolveDiscordGuildKey(guilds, params.groupSpace, params.accountId);
   const guild = guildKey ? guilds?.[guildKey] : undefined;
   if (!guildKey || !guild) {
@@ -111,7 +109,6 @@ export function resolveDiscordGroupToolPolicy(
   params: ChannelGroupContext,
 ): GroupToolPolicyConfig | undefined {
   const scope = resolveDiscordPolicyScope(params);
-  // No messageProvider: channel-prefixed sender keys were historically dead here.
   return resolveScopeToolsPolicy({
     ...scope,
     senderPolicyMode: params.senderPolicyMode,

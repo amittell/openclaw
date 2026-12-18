@@ -56,6 +56,31 @@ afterEach(() => {
 });
 
 describe.skipIf(!supportsSpawnBrokerCommandTransport())("exec tool broker transport", () => {
+  it.runIf(process.platform === "linux")(
+    "keeps sandbox transport OOM priority through the broker and service anchor",
+    async () => {
+      await using resources = new AsyncDisposableStack();
+      const broker = await startBroker(resources);
+      const original = await fs.readFile(`/proc/${broker.pid}/oom_score_adj`, "utf8");
+      for (const marker of ["", "openclaw"]) {
+        vi.stubEnv("OPENCLAW_SERVICE_MARKER", marker);
+        const run = await exec("read score", {
+          sandbox: {
+            containerName: "backend-launcher",
+            workspaceDir: home,
+            containerWorkdir: home,
+            buildExecSpec: async () => ({
+              argv: ["/bin/cat", "/proc/self/oom_score_adj"],
+              env: {},
+              stdinMode: "pipe-closed",
+            }),
+          },
+        });
+        expect((await run.promise).aggregated.trim()).toBe(original.trim());
+      }
+    },
+  );
+
   it("keeps detached exec callbacks on the running Gateway broker", async () => {
     await using resources = new AsyncDisposableStack();
     vi.stubEnv("OPENCLAW_SERVICE_MARKER", "");
@@ -76,7 +101,6 @@ describe.skipIf(!supportsSpawnBrokerCommandTransport())("exec tool broker transp
       exitCode: 0,
       aggregated: "scheduled-exec-ok",
     });
-    // Linux memory protection places a native process owner between the broker and shell.
     expect(brokerSpawn).toHaveReturnedTimes(1);
     const child = brokerSpawn.mock.results[0]!.value;
     expect(child.pid).toBeGreaterThan(0);
@@ -130,7 +154,6 @@ describe.skipIf(!supportsSpawnBrokerCommandTransport())("exec tool broker transp
       aggregated: `snapshot-ok:${home}:exec`,
     });
     expect(Number(await fs.readFile(path.join(home, "capture-parent"), "utf8"))).toBe(broker.pid);
-    // Capture and validation both precede the supervised command's relay.
     expect(brokerSpawn.mock.calls.filter(([command]) => command === "/bin/bash")).toHaveLength(2);
     expect(spawn).not.toHaveBeenCalled();
   });

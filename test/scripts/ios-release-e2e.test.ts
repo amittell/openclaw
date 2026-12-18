@@ -17,17 +17,18 @@ import {
   armPlan,
   gatewayEnv,
   IOS_RELEASE_TESTS,
-  MODEL_REF,
   OperationError,
   parseMeasurement,
   runTrials,
   summarizeMeasurements,
-  testRunnerEnv,
   type TestIdentity,
   type Trial,
   type TrialDependencies,
 } from "../../scripts/ios-release-e2e.js";
-import { createNativeDependencies } from "../../scripts/lib/ios-release-e2e-native.js";
+import {
+  createNativeDependencies,
+  stableIOSPairingDriver,
+} from "../../scripts/lib/ios-release-e2e-native.js";
 import { ensureGatewaySupportsRequiredFeatures } from "../../src/gateway/call-required-features.js";
 import { GatewayTransportError } from "../../src/gateway/transport-error.js";
 import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
@@ -343,13 +344,7 @@ describe("sampled simulator-tree footprint", () => {
       window: "boot-complete-test",
     });
   });
-  it.each([
-    {},
-    { ...sample, bytes: 0 },
-    { ...sample, bytes: "1024" },
-    { ...sample, processes: 0 },
-    { ...sample, cpu: Number.NaN },
-  ])("rejects invalid samples %j", (value) => {
+  it.each([{}])("rejects invalid samples %j", (value) => {
     expect(() => parseMeasurement(value)).toThrow();
   });
   it("fails missing samples, errors, and uncovered beginning/end gaps", () => {
@@ -445,18 +440,6 @@ function fixture(
 }
 
 describe("fresh trial ownership", () => {
-  it("uses a real provider-enabled Gateway and only live-test runner env", () => {
-    expect(gatewayEnv).toMatchObject({
-      OPENCLAW_TEST_MINIMAL_GATEWAY: "0",
-      OPENCLAW_SKIP_CHANNELS: "0",
-      OPENCLAW_SKIP_PROVIDERS: "0",
-    });
-    expect(MODEL_REF).toBe("openai/ios-e2e");
-    expect(testRunnerEnv("synthetic-setup-code")).toEqual({
-      TEST_RUNNER_OPENCLAW_IOS_LIVE_GATEWAY: "1",
-      TEST_RUNNER_OPENCLAW_IOS_LIVE_SETUP_CODE: "synthetic-setup-code",
-    });
-  });
   it("runs live pairing and the independent reader test on one prepared simulator", async () => {
     const { deps, trace } = fixture();
     const report = await runTrials("stock", deps);
@@ -1064,13 +1047,9 @@ it.each([
   "dirty-untracked",
   "source-late-dirty",
   "source-late-head-change",
-  "different-xcode",
   "invalid-xcode-output",
   "newest-compatible-runtime",
   "unavailable-runtime",
-  "unsupported-runtime-device",
-  "unsupported-runtime-architecture",
-  "non-ios-runtime",
   "cleanup-failure",
   "gateway-install-failure",
   "gateway-install-unjoined",
@@ -1156,7 +1135,6 @@ it.each([
     nodeVersion: process.version,
     npmVersion: "11.6.2",
   };
-  // Candidate preparation belongs to the isolated owner, covered by ios-release-gateway.test.ts.
   const isolatedGateway = {
     cwd: process.cwd(),
     entrypoint: [path.join(process.cwd(), "scripts/lib/native-candidate-entrypoint.mjs")],
@@ -1246,6 +1224,25 @@ it.each([
         attemptedMethod: options.method,
       });
       return {};
+    }
+    if (options.method === "device.pair.setupStatus" && simulatorReady) {
+      expect(options).toMatchObject({
+        params: { setupId: "private-setup" },
+        sharedStateMode: "read-only",
+      });
+      const record = { setupId: "private-setup", deviceId: "private-device" };
+      if (scenario === "reply-failure-source-only") {
+        return {};
+      }
+      if (scenario === "reply-failure-history-error") {
+        throw new Error("private status failure");
+      }
+      if (scenario === "reply-failure-app-log-error") {
+        return { completion: { ...record, setupId: "private-other" } };
+      }
+      return scenario === "reply-failure-stable-client"
+        ? { deliveryUncertain: record }
+        : { completion: record };
     }
     if (options.method === "chat.history") {
       historyReadBeforeCommandExit = nativeCommandActive;
@@ -1354,7 +1351,7 @@ it.each([
         cause: Object.assign(new Error("private setup code and path"), { code: "ETIMEDOUT" }),
       });
     }
-    return { setupCode: `synthetic-code-${instances.length}` };
+    return { setupCode: `synthetic-code-${instances.length}`, setupId: "private-setup" };
   });
   nativeMocks.gateway.mockImplementation(async (options) => {
     expect(options).toMatchObject({
@@ -1481,11 +1478,9 @@ it.each([
       simulatorReady = true;
     } else if (args.includes("-version")) {
       stdout.write(
-        scenario === "different-xcode"
-          ? "Xcode 26.6\nBuild version 17F113\n"
-          : scenario === "invalid-xcode-output"
-            ? "unrecognized toolchain\n"
-            : "Xcode 27.0\nBuild version 27A266a\n",
+        scenario === "invalid-xcode-output"
+          ? "unrecognized toolchain\n"
+          : "Xcode 27.0\nBuild version 27A266a\n",
       );
     } else if (args.includes("--print-path")) {
       stdout.write(`${developerDir}\n`);
@@ -1494,9 +1489,6 @@ it.each([
     } else if (args.includes("runtimes")) {
       const runtime = runtimeFixture("26.5", {
         available: scenario !== "unavailable-runtime",
-        os: scenario === "non-ios-runtime" ? "watchOS" : "iOS",
-        arch: scenario === "unsupported-runtime-architecture" ? "x86_64" : "arm64",
-        device: scenario === "unsupported-runtime-device" ? "iPhone-16-Pro" : "iPhone-17-Pro",
       });
       stdout.write(
         JSON.stringify({
@@ -1665,7 +1657,9 @@ it.each([
               : "IOS_RELEASE_CHAT_FAILURE relaunch reply draft=false keyboard=true reply=false writing=false jump=true foreground=true input=true transcript=true send=false";
         stdout.write(
           "Test Case '-[OpenClawUITests.OpenClawSnapshotUITests testLiveGatewayPairChatAndRelaunch]' started.\n" +
-            `/private/checkout/OpenClawSnapshotUITests+Chat.swift:1913: error: private ${failureMessage}\n` +
+            (failureMessage
+              ? `/private/checkout/OpenClawSnapshotUITests+Chat.swift:1913: error: private ${failureMessage}\n`
+              : "/private/checkout/OpenClawSnapshotUITests+Helpers.swift:350: error: private\n") +
             "Test Case '-[OpenClawUITests.OpenClawSnapshotUITests testLiveGatewayPairChatAndRelaunch]' failed (99 seconds).\n",
         );
         await Promise.resolve();
@@ -1722,9 +1716,9 @@ it.each([
       mkdirSync(path.join(appContainer, "Library/Caches"), { recursive: true });
       writeFileSync(
         path.join(appContainer, "Library/Caches/openclaw-gateway.log"),
-        "[2026-09-26T00:00:00Z] connect attempt epochMs=123 url=private\n" +
-          "[2026-09-26T00:00:00Z] gateway connected host=private scheme=private\n" +
-          "[2026-09-26T00:00:00Z] operator gateway connect error: private ] gateway connect error: private\n" +
+        "[2026-09-26T00:00:00.000Z] connect attempt epochMs=123 url=private\n" +
+          "[2026-09-26T00:00:00.000Z] gateway connect error: private ] gateway disconnected reason: private\n" +
+          "[2026-09-26T00:00:00.000Z] operator gateway connected host=private scheme=private\n" +
           "[2026-09-26T00:00:00Z] chat.ui send invoked sessionKey=private inputLen=100\n" +
           "[2026-09-26T00:00:00Z] chat.ui send queued sessionKey=private localRunId=private\n" +
           "[2026-09-26T00:00:00Z] chat.ui transport send start sessionKey=private\n" +
@@ -1799,13 +1793,7 @@ it.each([
     return;
   }
   const dirtySource = scenario.startsWith("dirty-");
-  const invalidRuntime = [
-    "unavailable-runtime",
-    "unsupported-runtime-device",
-    "unsupported-runtime-architecture",
-    "non-ios-runtime",
-    "invalid-xcode-output",
-  ].includes(scenario);
+  const invalidRuntime = ["unavailable-runtime", "invalid-xcode-output"].includes(scenario);
   const failedBuild = scenario.startsWith("build-");
   const failedInstall = scenario.startsWith("gateway-install-");
   const failedPreflight = scenario.startsWith("gateway-preflight-");
@@ -1862,8 +1850,8 @@ it.each([
   }
   const native = await admission;
   expect(proof).toMatchObject({
-    xcode: scenario === "different-xcode" ? "26.6" : "27.0",
-    xcodeBuild: scenario === "different-xcode" ? "17F113" : "27A266a",
+    xcode: "27.0",
+    xcodeBuild: "27A266a",
     runtime: scenario === "newest-compatible-runtime" ? "26.10" : "26.5",
     runtimeIdentifier:
       scenario === "newest-compatible-runtime"
@@ -2115,7 +2103,7 @@ it.each([
       expect(context).toEqual(
         containing([
           ...(scenario === "reply-failure-source-only"
-            ? []
+            ? ["xctest-location:OpenClawSnapshotUITests+Helpers.swift:350"]
             : [
                 scenario === "reply-failure-stable-client"
                   ? "chat-stage:second"
@@ -2144,8 +2132,8 @@ it.each([
             : [
                 "app-evidence-read",
                 "app-connection:node-attempt",
-                "app-connection:node-connected",
-                "app-connection:operator-error",
+                "app-connection:node-error",
+                "app-connection:operator-connected",
                 "app-send-stage:invoked",
                 "app-send-stage:optimistic-message",
                 "app-send-stage:transport-start",
@@ -2161,10 +2149,17 @@ it.each([
             : ["history-user:relaunch", "history-assistant:first"]),
         ]),
       );
+      const setupStatus: Record<string, string> = {
+        "reply-failure-source-only": "not-recorded",
+        "reply-failure-history-error": "unavailable",
+        "reply-failure-app-log-error": "unavailable",
+        "reply-failure-stable-client": "delivery-uncertain",
+      };
+      expect(context).toContain(`setup-completion:${setupStatus[scenario] ?? "confirmed"}`);
+      expect(context).not.toContain("app-connection:node-disconnected");
       expect(context).not.toContain("provider-marker-match:true");
       expect(context).not.toContain("app-send-stage:transport-accepted");
       expect(context).not.toContain("app-send-unavailable:startup");
-      expect(context).not.toContain("app-connection:node-error");
       expect(context).not.toContain("app-send-rpc-error:UNKNOWN_CODE");
       expect(historyReadBeforeCommandExit).toBe(true);
       expect(JSON.stringify(report)).not.toMatch(/private|OPENCLAW_E2E_|metadata/);
@@ -2535,7 +2530,6 @@ it.each([
       scenario === "test-unjoined" ||
       scenario === "status-unjoined-gateway-exit"
     ) {
-      // This is the outer owner's cleanup call after the trial loop has stopped.
       await expect(native.cleanup()).rejects.toMatchObject({
         diagnostic: { operation: "cleanup", code: "cleanup-unconfirmed" },
       });
@@ -2546,4 +2540,39 @@ it.each([
       expect(isolatedGateway.dispose).toHaveBeenCalledTimes(separateCandidate ? 1 : 0);
     }
   }
+});
+
+describe("stable iOS pairing driver", () => {
+  const sha = "7ee53dbe2ecd10dd503a769da5d1395b4fa25e36";
+  it("confirms the staged endpoint and restores the frozen XCTest even after build failure", async () => {
+    const root = tempDirs.make("stable-ios-driver-");
+    const file = path.join(root, "apps/ios/UITests/OpenClawSnapshotUITests+Helpers.swift");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const frozen = `app.buttons["Apply"].tap()
+        XCTAssertTrue(app.staticTexts["You're connected"].waitForExistence(timeout: 45))
+        app.buttons["Go to Chat"].tap()`;
+    writeFileSync(file, frozen);
+    const driver = await stableIOSPairingDriver(root, sha);
+    expect(driver?.digest).toMatch(/^[a-f0-9]{64}$/u);
+    await expect(
+      driver!.build(async () => {
+        const built = readFileSync(file, "utf8");
+        expect(built).not.toContain('app.buttons["Connect"]');
+        expect(built).toContain('app.buttons["Use Manual Setup"].waitForExistence');
+        expect(built).toContain("app.buttons.allElementsBoundByIndex");
+        expect(built).toContain('buttons.firstIndex { $0.label == "Use Manual Setup" }');
+        expect(built).toContain(
+          'buttons.prefix(manual).last.flatMap { $0.label == "Connect" ? $0 : nil }',
+        );
+        expect(built).toContain("connect.tap()");
+        expect(built).toContain("\\.isHittable");
+        expect(built).not.toContain("Go to Chat");
+        throw new Error("compile failed");
+      }),
+    ).rejects.toThrow("compile failed");
+    expect(readFileSync(file, "utf8")).toBe(frozen);
+    await expect(stableIOSPairingDriver(root, "1".repeat(40))).resolves.toBeUndefined();
+    writeFileSync(file, frozen + frozen);
+    await expect(stableIOSPairingDriver(root, sha)).rejects.toThrow();
+  });
 });

@@ -266,7 +266,6 @@ it("reuses listing revisions and invalidates sibling edits and reopened readers"
               "UPDATE session_nodes SET entry_json = json_set(entry_json, '$.category', 'Private') WHERE session_key = ?",
             )
             .run(sessionKey);
-          // This category-only edit preserves the writer-validated identity and lineage.
           peer
             .prepare("UPDATE session_nodes SET entry_valid = 1 WHERE session_key = ?")
             .run(sessionKey);
@@ -279,7 +278,6 @@ it("reuses listing revisions and invalidates sibling edits and reopened readers"
       });
       retained.close();
       retained.run(target, () => {
-        // A new connection can reuse the original SQLite counters, but never its revision.
         const reopened = read(originalRevision);
         expect(reopened.revision).not.toBe(originalRevision);
         expect(reopened.unchanged).toBeUndefined();

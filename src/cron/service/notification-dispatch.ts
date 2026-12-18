@@ -1,4 +1,3 @@
-/** Sends committed cron notifications through the live host and records delivery. */
 import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import { DEFAULT_AGENT_TIMEOUT_MS } from "../../agents/timeout.js";
 import { formatErrorMessage } from "../../infra/errors.js";
@@ -45,10 +44,6 @@ export async function dispatchCronNotification(
   }
 }
 
-/**
- * Sends the failure notice to the agent in the conversation that owns the job. If that turn
- * cannot start, the plain alert goes to the job's route instead.
- */
 async function requestFailureRepair(
   state: CronServiceState,
   notification: Extract<CronNotificationIntent, { kind: "failure-repair" }>,
@@ -65,7 +60,6 @@ async function requestFailureRepair(
   };
   const failed = async (err: unknown) => {
     state.deps.log.warn({ jobId, err: String(err) }, "cron: failure repair request failed");
-    // A later failure of the job already alerted the user with a newer notice.
     const current = state.store?.jobs.find((candidate) => candidate.id === jobId)?.state;
     if (current && current.lastFailureNotificationId !== cycle.notificationId) {
       return;
@@ -106,7 +100,6 @@ type FailureAlertCycle = {
 const FAILURE_ALERT_ERROR_MAX_LENGTH = 1_000;
 type FailureAlertRecordResult = "recorded" | "stale" | "persistence-failed";
 
-/** Writes one settled transport fact while the exact alert cycle still owns the row. */
 async function recordFailureAlertOutcome(
   state: CronServiceState,
   cycle: FailureAlertCycle,
@@ -143,7 +136,6 @@ async function recordFailureAlertOutcome(
             throw new Error("Cron failure-alert owner retired");
           }
         },
-        // A replacement alert may race dispatch; the worker checks its persisted cycle.
         snapshot: {},
         publish(committed) {
           ownsCycle = committed.job !== undefined;
@@ -179,7 +171,6 @@ async function transportFailureAlert(
     if (params.plainOnly) {
       return;
     }
-    // Without a transport, the intent stays unknown and the alert uses the in-app queue.
     await enqueueCronNotification(state, params, routing);
     return;
   }

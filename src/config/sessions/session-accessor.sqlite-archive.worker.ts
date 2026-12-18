@@ -1,4 +1,3 @@
-/** Worker entrypoint for SQLite transcript archive materialization off the gateway event loop. */
 import { randomUUID } from "node:crypto";
 import { on } from "node:events";
 import fs from "node:fs";
@@ -469,8 +468,6 @@ async function runArchiveSessionRequest(
     }
     response = { type: "final-read", results };
   }
-  // Each callee has closed its fresh database, streams, file descriptors and staging files.
-  // Failed publication still requires native exit in case its error came from native close.
   port.postMessage(response);
   return !(
     response.type === "published" && response.results.some((result) => result.error !== undefined)
@@ -483,7 +480,6 @@ async function runArchiveSession(
 ): Promise<void> {
   for await (const messages of on(port, "message")) {
     cancelWorkerIdleGc();
-    // Consume the event before waiting again; request payloads live only in the handler.
     if (!(await runArchiveSessionRequest(port, env, messages.pop()))) {
       break;
     }
@@ -520,14 +516,12 @@ if (process.argv[2] === SQLITE_COLD_PREPARATION_CHILD && process.send) {
   }
   const workerPort = parentPort;
   const run = async (port: MessagePort) => {
-    // Every mode returns results over IPC; lease cleanup diagnostics must preserve CLI JSON stdout.
     routeLogsToStderr();
     const operation = workerData.operation;
     if (operation === "canonical-validation-pool") {
       const { serveWorkerTasks } = await import("../../infra/worker-task-server.js");
       const { runReclamationWorkerPort } =
         await import("./session-accessor.sqlite-mutation-worker.runtime.js");
-      // Coordination actor IDs remain unique even when the previous task retained failed cleanup.
       const taskSequence = { operationId: 0 };
       serveWorkerTasks<SqliteCanonicalValidationTaskResult>(async (value, channel) => {
         // SAFETY: the matching pool owns the typed private task and its transferred port.
@@ -635,7 +629,6 @@ if (process.argv[2] === SQLITE_COLD_PREPARATION_CHILD && process.send) {
     }
   };
   const admissionPort = workerData.databaseAdmissionPort;
-  // Pooled validation serves its own diagnostics; dedicated carriers own them until exit.
   const memorySamples =
     workerData.operation === "canonical-validation-pool"
       ? undefined
@@ -659,7 +652,6 @@ if (process.argv[2] === SQLITE_COLD_PREPARATION_CHILD && process.send) {
         admissionPort.close();
       }
     } else {
-      // Task-pool dispatch installs its own existing admission exchange per task.
       await run(workerPort);
     }
   } finally {

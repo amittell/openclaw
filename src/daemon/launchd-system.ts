@@ -1,4 +1,3 @@
-/** Detects system-domain launchd ownership before mutating a user LaunchAgent. */
 import fs from "node:fs/promises";
 import path from "node:path";
 import { quoteCliArg } from "../cli/quote-cli-arg.js";
@@ -33,10 +32,6 @@ type SystemLaunchDaemonOwnership =
 
 type SystemLaunchDaemonConflict = Exclude<SystemLaunchDaemonOwnership, { status: "absent" }>;
 
-/**
- * Renders the package-independent ownership probe used by detached restart helpers.
- * The caller must refuse activation when `openclaw_system_launchd_conflict` is non-empty.
- */
 export function renderSystemLaunchDaemonOwnershipShellProbe(label: string): string {
   return `openclaw_system_launchd_label=${quoteCliArg(label)}\n${systemLaunchDaemonShellProbe}`;
 }
@@ -98,8 +93,6 @@ export async function inspectSystemLaunchDaemonOwnership(
     const plistPath = path.posix.join(SYSTEM_LAUNCH_DAEMON_DIR, entry);
     try {
       const contents = await fs.readFile(plistPath).catch((error: unknown) => {
-        // Unreadable plists are foreign: the initial query catches loaded same-label daemons;
-        // an unloaded unreadable same-label plist is an accepted edge.
         if (
           isMissingPathError(error) ||
           hasErrnoCode(error, "EACCES") ||
@@ -125,7 +118,6 @@ export async function inspectSystemLaunchDaemonOwnership(
       };
     }
   }
-  // Concurrent root installers are best effort; activation performs its own check.
   return { status: "absent", serviceTarget };
 }
 
@@ -179,8 +171,6 @@ export function isSystemLaunchDaemonOwnershipError(
 export async function assertNoSystemLaunchDaemonOwnership(label: string): Promise<void> {
   const ownership = await inspectSystemLaunchDaemonOwnership(label);
   if (ownership.status !== "absent") {
-    // System-domain ownership is host-wide. A gui-domain manager with the same
-    // label can create two independent KeepAlive loops for one gateway port.
     throw new SystemLaunchDaemonOwnershipError(ownership);
   }
 }

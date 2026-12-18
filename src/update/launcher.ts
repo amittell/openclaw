@@ -11,13 +11,9 @@ import { LINK_SOURCE } from "./link-source.js";
 import { MANIFEST_RESTORE_SOURCE } from "./rollback-source.js";
 
 const LAUNCHER_FORMAT = 4;
-// Both starts share the wall-clock ceiling; migration keeps the full allowance.
 export const TRIAL_BUDGET_MS = 20 * 60 * 1000;
-// A reported healthy host needed 496 seconds for agent preparation before ready.
 const POST_UPGRADE_BUDGET_MS = 10 * 60 * 1000;
 
-// Frozen source: the config resolver is embedded so a failed release cannot block recovery.
-// Only the best-effort Windows console binding imports from the selected release.
 const UNSIGNED_LAUNCHER = String.raw`#!/usr/bin/env node
 // OpenClaw launcher format: ${LAUNCHER_FORMAT}
 import fs from "node:fs";
@@ -343,7 +339,7 @@ const unsignedLauncherDigests = new Set([
   "d83342e437d373eb3aca49c6f36db8b8d9351983c31397d0db6632f70d65c2cd", // 2026.12.1
   "154b78d4b8f5d279b2d18d6bbd57a0e40b34cec48e6d0332ec78433d708ed6b7", // 2026.12.6-beta.2
   "20a167a5e1308dccbc32fc53f832f784059a7a4ff9f37572d2f351f529a82530", // 2026.12.9 to 12.12-beta.2
-  "af8dfa4a49f9999ff7276097c248969db10110e5f6bd1763a657a623e1df409f", // 2026.12.12 and 2026.12.13
+  "af8dfa4a49f9999ff7276097c248969db10110e5f6bd1763a657a623e1df409f", // 2026.12.12
   "125bd8313876215a5ca0d6a328cfd80b28e1d918aec912c87d59c9cbf73feb42", // 2026.12.15-beta.1
 ]);
 

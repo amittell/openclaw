@@ -12,11 +12,6 @@ export type GatewayStateOwnerHolderLock = "compatibility" | "verified-compatibil
 const GATEWAY_STATE_PROCESS_OWNER_RETIRED_MESSAGE =
   "OpenClaw state process owner is no longer current";
 
-/**
- * This process released or replaced its state owner, e.g. while an in-process
- * restart hands state from the closing iteration to the next one. A plain Error
- * keeps the message identical across worker replies and logs.
- */
 export function createGatewayStateProcessOwnerRetiredError(): Error {
   return new Error(GATEWAY_STATE_PROCESS_OWNER_RETIRED_MESSAGE);
 }
@@ -38,7 +33,6 @@ export const GatewayStateOwnerContentionError = resolveGlobalSingleton(
         public readonly databasePath: string,
         public override readonly cause?: unknown,
         public readonly holderDetail?: string,
-        /** Recorded holder identity: diagnostic evidence for waiting, never ownership authority. */
         public readonly holder?: Pick<LockPayload, "pid" | "role" | "stateOwnerKind">,
         public readonly holderLock?: GatewayStateOwnerHolderLock,
       ) {
@@ -66,7 +60,6 @@ export type GatewayStateOwnerContentionError = InstanceType<
   typeof GatewayStateOwnerContentionError
 >;
 
-/** A local holder exists, but the caller has no live lexical maintenance authority. */
 export const StateDatabaseMaintenanceScopeError = resolveGlobalSingleton(
   Symbol.for("openclaw.stateDatabaseMaintenanceScopeError"),
   () =>
@@ -89,13 +82,13 @@ export const StateDatabaseAdmissionPendingError = resolveGlobalSingleton(
         readonly databasePath: string,
         message: string,
         readonly holderPid?: number,
+        readonly localHolder?: boolean,
       ) {
         super(message);
       }
     },
 );
 
-/** A live foreign process holds offline-maintenance custody of this database. */
 export const StateDatabaseOfflineMaintenanceError = resolveGlobalSingleton(
   Symbol.for("openclaw.stateDatabaseOfflineMaintenanceError"),
   () =>

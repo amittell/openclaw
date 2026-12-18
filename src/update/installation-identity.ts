@@ -18,8 +18,13 @@ import { classifyOpenClawArgv } from "../infra/gateway-process-argv.js";
 import { servingGitReleaseSlot } from "../infra/git-release-paths.js";
 import { compareSemverStrings } from "../infra/npm-registry-spec.js";
 import { readPackageVersion } from "../infra/package-json.js";
-import { readPackageReleaseSlotSync } from "../infra/package-release-slot-path.js";
+import {
+  readPackageReleaseSlotSync,
+  resolvePackageReleaseSlotForRootSync,
+} from "../infra/package-release-slot-path.js";
 import { sameFsObject } from "../infra/path-case.js";
+import { realpathOrResolve } from "../infra/path-existence.js";
+import { readInstalledPackageTarget } from "../infra/update-check-package-target.js";
 import { resolveUpdateInstallKind } from "../infra/update-check.js";
 import { resolveUpdateSqlitePath } from "../infra/update-database-path.js";
 import { readBuiltGatewayBuildId, readServingBuildVersion } from "../infra/update-git-runtime.js";
@@ -60,7 +65,6 @@ async function resolveUpdateGitCommonDir(root: string) {
   return git?.code === 0 ? git.stdout.trim() : undefined;
 }
 
-/** Where the checkout lives: a Git install runs from a checkout or from a release worktree of one. */
 export async function detectUpdateInstall(
   runningRoot: string,
 ): Promise<{ kind: "git"; checkout: string } | { kind: "package" }> {
@@ -81,7 +85,6 @@ export class UnverifiedForegroundUpdateOwnerError extends Error {
   }
 }
 
-/** Git releases are linked worktrees; their common directory, not their root, is stable. */
 export async function resolveUpdateInstallationIdentity(
   root: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -94,7 +97,6 @@ export async function resolveUpdateInstallationIdentity(
   const prefix =
     (await fs.realpath(resolvePrefix(env)).catch(ignoreMissingPath)) ??
     path.resolve(resolvePrefix(env));
-  // Package releases and their original forwarding installation share the launcher's slot.
   const launcher = await readPackageForwardingLauncher(root);
   const release = path.relative(path.join(prefix, "releases"), canonicalRoot).split(path.sep);
   const managed =
@@ -103,7 +105,6 @@ export async function resolveUpdateInstallationIdentity(
   return { packageRoot: managed ? path.join(prefix, "openclaw") : canonicalRoot };
 }
 
-/** Refuse before creating a run or changing the one launcher slot shared by the state directory. */
 export async function updateInstallationMismatch(
   checkout: CheckoutIdentity,
   installedRoot: string,
@@ -128,7 +129,6 @@ export async function updateInstallationMismatch(
   return `This state directory uses the OpenClaw installation at ${installedRoot}, not the invoking installation. Nothing changed. To update that installation, run: ${command}`;
 }
 
-/** A node-only package stays with its installer; no Gateway can activate a release trial. */
 export async function isNodeOnlyUpdateInstallation(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
@@ -237,7 +237,6 @@ async function sameUpdateStateDirectory(left: string, right: string): Promise<bo
   if (a === b) {
     return true;
   }
-  // Bind mounts can expose the same slot under different canonical names.
   const stat = (dir: string) => fs.stat(dir, { bigint: true }).catch(ignoreMissingPath);
   const [first, second] = await Promise.all([stat(a), stat(b)]);
   return Boolean(
@@ -303,7 +302,6 @@ async function inspectInstallationOwner(root: string, env: NodeJS.ProcessEnv, fo
       .readCommand(env, { requireEffective: true })
       .catch(ignoreNonCleanupCommandError);
     const layout = await summarizeGatewayServiceLayout(command).catch(ignoreNonCleanupCommandError);
-    // A unit serving another state directory does not own this update's installation slot.
     const serviceEnv = mergeGatewayServiceEnv(env, command);
     if (
       layout?.packageRootReal &&
@@ -377,14 +375,21 @@ export async function readGitPinInstallation(root: string, env: NodeJS.ProcessEn
   return { root: installation.root, version: hello?.gatewayVersion ?? null };
 }
 
-/** Explicit local package adoption is not installation identity and never admits an RPC caller. */
-export async function resolveInstalledPackageFrontend(root: string) {
+export async function resolveInstalledPackageFrontend(
+  root: string,
+  opts: { serviceRoot?: string; tag?: string; channel?: string; sha?: string } = {},
+  action?: "start" | "restart",
+) {
   const prefix = resolvePrefix();
   const selected = await fs.realpath(path.join(prefix, "openclaw")).catch(ignoreMissingPath);
-  if (!selected) {
+  if (!selected || !(await fs.stat(root)).isDirectory()) {
     return undefined;
   }
-  if (!(await fs.stat(root)).isDirectory()) {
+  if (
+    opts.serviceRoot &&
+    (selected !== (await realpathOrResolve(opts.serviceRoot)) ||
+      !resolvePackageReleaseSlotForRootSync(selected))
+  ) {
     return undefined;
   }
   const [frontend, resident] = await Promise.all([
@@ -404,13 +409,19 @@ export async function resolveInstalledPackageFrontend(root: string) {
   if (manager !== "npm" && manager !== "bun") {
     return undefined;
   }
-  const [version, selectedVersion, buildId, selectedBuildId] = await Promise.all([
-    readPackageVersion(root),
+  const [target, selectedVersion, buildId, selectedBuildId] = await Promise.all([
+    readInstalledPackageTarget(root),
     readPackageVersion(selected),
     readBuiltGatewayBuildId(root),
     readBuiltGatewayBuildId(selected),
   ]);
-  return version && selectedVersion
-    ? { root, selected, version, selectedVersion, buildId, selectedBuildId }
-    : undefined;
+  if (!target || !selectedVersion) {
+    return undefined;
+  }
+  const order = compareSemverStrings(target.version, selectedVersion);
+  const sameBuild = order === 0 && Boolean(buildId) && buildId === selectedBuildId;
+  const explicit = opts.tag || opts.channel || opts.sha;
+  const useInstalled = order === 1 || (order === 0 && !sameBuild && !action);
+  const installedTarget = !explicit && useInstalled ? `file:${path.resolve(root)}` : undefined;
+  return { root, ...target, selectedVersion, buildId, order, sameBuild, installedTarget };
 }

@@ -28,8 +28,6 @@ const TERMINAL_ASSISTANT_ERROR_CODES = new Set([
   REASONING_DISABLED_ERROR_CODE,
   TOOL_REPEAT_LIMIT_CODE,
   REPETITIVE_OUTPUT_ERROR_CODE,
-  // Blank tool-call output is a model fault, not a transport one. Only the embedded
-  // runner can continue it after proving earlier tool results are settled.
   DEGENERATE_OUTPUT_ERROR_CODE,
   PROVIDER_FAILURE_WITH_OUTPUT_ERROR_CODE,
   PROVIDER_POST_DISPATCH_AMBIGUITY_ERROR_CODE,
@@ -37,10 +35,6 @@ const TERMINAL_ASSISTANT_ERROR_CODES = new Set([
   PROVIDER_CYBER_POLICY_ERROR_CODE,
 ]);
 
-/**
- * Preserve structured terminal outcomes before text classification.
- * Replay must not duplicate output or override refusals and permanent transport failures.
- */
 export function isTerminalAssistantError(
   message:
     | (Pick<AssistantHistoryMessage, "diagnostics" | "errorCode"> &
@@ -63,7 +57,6 @@ export function isTerminalAssistantError(
   );
 }
 
-/** Classify transient provider/transport failures for session retries. */
 export function isRetryableAssistantError(message: AssistantHistoryMessage): boolean {
   if (
     message.stopReason !== "error" ||

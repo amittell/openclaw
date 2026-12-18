@@ -575,9 +575,7 @@ describe("service fingerprint", () => {
           await expect(admission).rejects.toMatchObject({
             reason: "runtime-artifact-publication",
             message: expect.stringContaining(
-              "Gateway " +
-                JSON.stringify(profile ?? "OpenClaw Gateway") +
-                " still uses this installation",
+              `Gateway "${profile ?? "OpenClaw Gateway"}" still uses this installation`,
             ),
           });
         }
@@ -622,7 +620,6 @@ describe("service fingerprint", () => {
       const directory = path.join(home, "Library", "LaunchAgents");
       const pathname = path.join(directory, "ai.openclaw.sibling.plist");
       await fs.mkdir(directory, { recursive: true });
-      // Native normalization fails before command fields are decoded.
       await fs.writeFile(pathname, "<plist><dict/></plist>");
       const collect = serviceFiles.collectServiceFiles;
       vi.spyOn(serviceFiles, "collectServiceFiles").mockImplementation((params) =>
@@ -656,7 +653,6 @@ describe("service fingerprint", () => {
       };
       const protectedCommand = scenario.includes("protected");
       const fingerprint = sha256Hex(stableStringify(command));
-      // Stable updaters through v2026.9.4 omit metadata for known-empty systemd overrides.
       const before = selected(command, !protectedCommand, { stopped: true });
       const environment: Record<string, string> = { ...command.environment };
       const observed: Command = { ...command, environment };

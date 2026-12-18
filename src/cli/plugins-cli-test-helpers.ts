@@ -1,4 +1,3 @@
-// Shared Vitest mocks and runtime capture helpers for plugin CLI command tests.
 import { Command } from "commander";
 import type { Mock } from "vitest";
 import { expect, vi } from "vitest";
@@ -424,7 +423,6 @@ vi.mock("../plugins/manifest-registry.js", async (importOriginal) => {
     loadPluginManifestRegistryCore: (
       params: Parameters<typeof actual.loadPluginManifestRegistryCore>[0],
     ) =>
-      // Artifact reviews inspect the real staged fixture; only installed inventory is mocked.
       params?.discovery
         ? actual.loadPluginManifestRegistryCore(params)
         : invokeMock(loadPluginManifestRegistryMock, params),
@@ -918,6 +916,7 @@ export function resetPluginsCliTestState() {
     ok: true,
     config,
     pluginId,
+    runtimePluginIds: [pluginId],
     actions: createEmptyUninstallActions(),
     directoryRemoval: null,
   }));

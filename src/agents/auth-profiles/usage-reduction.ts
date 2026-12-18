@@ -21,7 +21,6 @@ import {
 
 export type WhamCooldownProbeResult = {
   available?: true;
-  /** Ordinary capacity can recover other model-scoped blocks while this model is restricted. */
   exceptModel?: string;
   cooldownMs: number;
   cooldownClassification?: AuthProfileCooldownClassification;
@@ -62,7 +61,6 @@ function applyWhamCooldownResult(params: {
     return {
       ...params.computed,
       lastProbeAt: params.now,
-      // The authenticated quota snapshot supersedes an older reset, even if earlier.
       blockedUntil: params.whamResult.blockedUntil,
       blockedReason: "subscription_limit",
       blockedSource: "wham",
@@ -83,8 +81,6 @@ function applyWhamCooldownResult(params: {
       (params.computed.blockedReason === "subscription_limit" &&
         isBlockedWindowActiveForModel(params.computed, params.now)))
   ) {
-    // A probe without an exhausted window or auth evidence adds no local delay:
-    // a rate limit keeps only its provider deadline and a block keeps its reset.
     return {
       ...params.computed,
       lastProbeAt: params.now,
@@ -146,7 +142,6 @@ export type AuthProfileFailureReduction = {
   retryAfterMs?: number;
   whamResult: WhamCooldownProbeResult | null;
   probeEligible: boolean;
-  /** Resolved by the caller: workers cannot read plugin metadata. */
   providerManagesAvailability?: boolean;
 };
 
@@ -154,7 +149,6 @@ export type PersonalAuthProfileUsageReduction =
   | { kind: "success"; expectedProfile: AuthProfileCredential; lastUsed: number; modelId?: string }
   | ({ kind: "failure" } & AuthProfileFailureReduction);
 
-/** Both writers reduce their current row using the same prepared provider observation. */
 export function reduceAuthProfileFailure(
   profile: AuthProfileCredential | undefined,
   previousStats: ProfileUsageStats | undefined,
@@ -187,16 +181,12 @@ export function reduceAuthProfileFailure(
     isSameWhamCredential(expectedProfile, profile)
       ? whamResult
       : null;
-  // Successful use also advances lastProbeAt, including inherited profiles.
   if (currentWhamResult && (previousStats?.lastProbeAt ?? 0) > input.observedAt) {
     return undefined;
   }
   if (reason === "no_error_details" && !currentWhamResult) {
     return undefined;
   }
-  // Readers never enforce a provider-managed capacity window (for example one stored
-  // before the provider opted in). Treat it as already expired, so a later failure
-  // neither inherits its deadline nor escalates from its stale failure count.
   const stored =
     previousStats && input.providerManagesAvailability
       ? withoutProviderManagedCooldowns(previousStats, now)

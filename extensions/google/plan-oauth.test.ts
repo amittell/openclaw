@@ -78,7 +78,6 @@ describe("Google AI Ultra plan refresh", () => {
     expect(first?.claims.nonce).toBeUndefined();
     expect(second?.claims.nonce).toBe("nonce-1");
     expect(second?.claims.jti).not.toBe(first?.claims.jti);
-    // ES256 as raw R||S (64 bytes), verifiable with the public key in the proof header.
     expect(second?.signature).toHaveLength(64);
     expect(Object.keys(second?.header.jwk ?? {}).toSorted()).toEqual(["crv", "kty", "x", "y"]);
     expect(
@@ -221,8 +220,6 @@ describe("Sign in with Google (AI Ultra)", () => {
 
       const result = await googlePlanAuthMethod.run(ctx);
 
-      // Before sign-in: one line. The paste step explains the page that can't load, and only a
-      // terminal on another host offers the SSH tunnel.
       const note = notes.join("\n");
       expect(note).not.toContain("Access blocked");
       expect(note).not.toContain("ssh -L");
@@ -279,7 +276,6 @@ describe("Sign in with Google (AI Ultra)", () => {
       prompter: {
         note: async () => {},
         progress: () => ({ update: () => {}, stop: () => {} }),
-        // Like the real prompt: an address its validator refuses never returns.
         text: async (params: {
           validate?: (value: string) => string | undefined;
           signal?: AbortSignal;
@@ -395,7 +391,6 @@ describe("Sign in with Google (AI Ultra)", () => {
       throw cancelled;
     });
 
-    // Before the fix the sign-in waited for the loopback listener's 10-minute timeout.
     await expect(googlePlanAuthMethod.run(ctx)).rejects.toBe(cancelled);
     const server = createServer();
     const listening = Promise.withResolvers<void>();
@@ -413,7 +408,6 @@ describe("Sign in with Google (AI Ultra)", () => {
       nonce = url.searchParams.get("nonce");
       return `${url.searchParams.get("redirect_uri")}?code=auth-code&state=${url.searchParams.get("state")}`;
     });
-    // Control UI and the phone apps run the sign-in as Gateway steps, which can open links.
     ctx.prompter.openUrl = async () => {};
     const note = vi.spyOn(ctx.prompter, "note");
     const text = vi.spyOn(ctx.prompter, "text");
@@ -426,7 +420,6 @@ describe("Sign in with Google (AI Ultra)", () => {
 
   it("names Google's Access blocked page when the browser sign-in times out", async () => {
     const ctx = signInContext(async () => await new Promise<string>(() => {}));
-    // Control UI on a loopback address: Google returns to the Gateway, or never does.
     ctx.prompter.openUrl = async () => {};
     ctx.oauth.authorize = async ({ buildAuthorizationUrl }) => {
       buildAuthorizationUrl("http://127.0.0.1:18789/auth/callback");
@@ -441,7 +434,6 @@ describe("Sign in with Google (AI Ultra)", () => {
     });
   });
 
-  // Sign-ins in a row against one token endpoint; the first returns `shortGrant`, later ones a full grant.
   function planSignIns(shortGrant: Record<string, unknown>) {
     const urls: URL[] = [];
     let sent = 0;

@@ -93,7 +93,6 @@ export function registerFreshDoctorDiagnosticTests({
         expect(onDoctorStep).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ name: `${phase} doctor`, exitCode: 0 }),
         );
-        // Terminal replay retains both diagnostic streams, including the live phase.
         expect(vi.mocked(defaultRuntime.error).mock.calls).toEqual([
           [captured.stdout.trimEnd()],
           [captured.stderr.trimEnd()],
@@ -279,10 +278,11 @@ export function registerFreshDoctorDiagnosticTests({
       { result: updateResult },
       { env: process.env, outputPath: path.join(root, "failure.json") },
     );
-    const readCurrent: typeof readReleasedTriageUpdateFailure = async (input, redaction) =>
-      (await readTriageUpdateArtifact(input, redaction)).failure;
-    for (const read of [readCurrent, readReleasedTriageUpdateFailure]) {
-      const failure = await read(outputPath, { env: process.env, stateDir });
+    const readContext = { env: process.env, stateDir };
+    for (const failure of [
+      (await readTriageUpdateArtifact(outputPath, readContext)).failure,
+      await readReleasedTriageUpdateFailure(outputPath, readContext),
+    ]) {
       expect(failure).toMatchObject({
         result: {
           reason: "post-update-plugins",

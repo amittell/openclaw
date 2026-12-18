@@ -213,7 +213,6 @@ export async function prepareGatewayClose(
   // immediately. Lock-recovery preflight uses that 503 to tell a live gateway
   // from a zombie that still holds the port.
   markGatewayShuttingDown();
-  // Fence async session-state writes before the first awaited shutdown step.
   fenceSessionSuspensionWritesForGatewayShutdown();
 
   const triggerLifecycleHook = async (action: "shutdown" | "pre-restart", timeoutMs: number) => {
@@ -240,14 +239,13 @@ export async function prepareGatewayClose(
   };
 
   const prepareRuns = async () => {
-    const admissions = await measureGatewayCloseStep("restart.close.session-abort", () =>
-      prepareGatewayRunShutdown({
-        ...params,
-        warnings,
-      }),
+    const admissions = await prepareGatewayRunShutdown({ ...params, warnings });
+    void shutdownStep(
+      "session-admissions",
+      () => admissions.released,
+      admissions.inspectPending,
+      admissions.inspectDetails,
     );
-    // Start the join immediately, alongside the remaining shutdown hooks.
-    void shutdownStep("session-admissions", () => admissions.released, admissions.inspectPending);
     return admissions.failure;
   };
 
@@ -259,12 +257,8 @@ export async function prepareGatewayClose(
     if (restart) {
       await triggerLifecycleHook("pre-restart", GATEWAY_PRE_RESTART_HOOK_TIMEOUT_MS);
     }
-    // Cancel code cells before received work joins their pending bridge calls.
     await shutdownStep("code-mode-runs", () => params.disposeAllCodeModeRuns());
-    // ACPX owns agent-process cleanup; memory retirement must not overtake its drain.
     await shutdownStep("acp-session-manager", () => disposeAcpSessionManager("gateway-shutdown"));
-    // Memory owns database borrows independent of stalled model/tool finalizers.
-    // The registry retains and later joins this same preparation before retirement.
     const memoryPreparation = cleanupWork.track(() =>
       measureGatewayCloseStep(
         "restart.close.memory-preparation",
@@ -302,7 +296,6 @@ export function completeGatewayClose(
   params: GatewayCloseParams,
   preparation: Awaited<ReturnType<typeof prepareGatewayClose>>,
 ): Promise<ShutdownResult> {
-  // Cleanup belongs to shutdown, not the initiating RPC's drained connection scope.
   return preparation.cleanupWork.run(async () => {
     const result = await closeGatewayResources(params, preparation).then(
       (value) => ({ ok: true as const, value }),
@@ -310,7 +303,6 @@ export function completeGatewayClose(
     );
     const drain = preparation.cleanupWork.drain();
     if (!result.ok) {
-      // Resource close already gave retained work its grace; sealing keeps its custody.
       throw result.error;
     }
     if (!preparation.exitAfterClose) {
@@ -403,7 +395,6 @@ async function closeGatewayResources(
           }
         }),
       );
-      // A stalled plugin must not prevent later runtime and child-process cleanup.
       await disposeRuntime("plugin-services", () => cleanup);
     }
     await measureGatewayCloseStep("restart.close.channels", async () => {
@@ -433,8 +424,6 @@ async function closeGatewayResources(
       recordShutdownWarning(warnings, "media-cleanup");
     }
     if (mediaCleanupStopResult !== "drained") {
-      // Timed-out cleanup still owns shared SQLite. Keep the process store open
-      // so late completion cannot resume against a database torn down by shutdown.
       recordShutdownWarning(warnings, "media-cleanup");
     }
     await shutdownStep("gmail-watcher", () => params.stopGmailWatcher());
@@ -487,9 +476,7 @@ async function closeGatewayResources(
             for (const client of wsClients) {
               try {
                 client.terminate();
-              } catch {
-                /* ignore */
-              }
+              } catch {}
             }
             if (!(await settlesWithin(closePromise, WEBSOCKET_CLOSE_FORCE_CONTINUE_MS))) {
               shutdownLog.warn(
@@ -501,8 +488,6 @@ async function closeGatewayResources(
         WEBSOCKET_CLOSE_GRACE_MS + WEBSOCKET_CLOSE_FORCE_CONTINUE_MS + 250,
       );
     }
-    // Node cleanup replies remain admissible until sockets close. Join their
-    // uncancellable preparation before releasing the remaining process state.
     await measureCloseStep("request-entries", () => params.finishRequestEntries?.());
     clearSessionTypingState();
     const transportServers =
@@ -536,8 +521,6 @@ async function closeGatewayResources(
         );
       }
     } finally {
-      // The foreground Tailscale session owns the route, so closing its claim
-      // releases the ephemeral backend before this lifecycle is forgotten.
       if (params.tailscaleCleanup) {
         await shutdownStep("tailscale", () => params.tailscaleCleanup!());
       }
@@ -547,8 +530,6 @@ async function closeGatewayResources(
     closeFailure = { error };
   }
   try {
-    // Grace warnings must not strand retirement after accepted finalizers settle.
-    // The process deadline bounds this join; databases stay live until it completes.
     await measureGatewayCloseStep("restart.close.cleanup-work", () =>
       cleanupWork.runWhenIdle(() => {}),
     );
@@ -583,7 +564,6 @@ async function closeGatewayResources(
       "plugin-registry",
       () =>
         params.closePluginRegistry(async (retireRegistry) => {
-          // SDK cleanup can use prepared donors; release its claims before model or registry disposal.
           await measureCloseStep("sdk-resources", () =>
             params.closeSdkResources?.().catch(recordResourceCleanupFailure),
           );
@@ -611,9 +591,6 @@ async function closeGatewayResources(
                   () => shutdownProcessSupervisor().catch((error: unknown) => ({ error })),
                   GRACEFUL_CANCEL_TIMEOUT_MS + 1_000,
                 );
-                // A settled failure has joined owned runs; failed out-of-process trees own
-                // their own connections and leases. Pending cleanup still retains our handles.
-                // Releasing agent leases still writes shared state; keep its owner alive until then.
                 await measureCloseStep("agent-databases", closeOpenClawAgentDatabasesAsync);
                 if (supervisorFailure) {
                   throw supervisorFailure.error;
@@ -635,9 +612,7 @@ async function closeGatewayResources(
                 } finally {
                   try {
                     params.clearSecretsRuntimeSnapshot?.();
-                  } catch {
-                    /* ignore */
-                  }
+                  } catch {}
                 }
               }, retireRegistry),
             REGISTRY_CLOSE_GRACE_MS,
@@ -653,7 +628,6 @@ async function closeGatewayResources(
       recordShutdownWarning(warnings, `plugin/${pluginId}`);
       const message = `Plugin ${pluginId} cleanup failed (${hookId}): ${formatErrorMessage(error)}`;
       shutdownLog.warn(message);
-      // Retirement has joined admitted work; callback faults are diagnostic, unlike lost state.
       if (hookId === "session-store") {
         resourceCleanupErrors.push(new Error(message, { cause: error }));
       }
@@ -666,7 +640,6 @@ async function closeGatewayResources(
   if (closeFailure && !resourceCleanupErrors.includes(closeFailure.error)) {
     resourceCleanupErrors.unshift(closeFailure.error);
   }
-  // Failed resume persistence remains fatal, but must not leave ingress listening.
   if (preparation.failure) {
     resourceCleanupErrors.push(preparation.failure.error);
   }
