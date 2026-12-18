@@ -8288,3 +8288,210 @@ after a progress-only send (ClawSweeper's P1). The "incident's delivery mode" ga
 - Next: the fix moves to the embedded runner, where the yield is decided (a refused `already_pending` yield after a
   confirmed non-final source send resolves as pending, not missing), proven on the runner's real result shape. A new
   carry follows only on Alex's go.
+
+## 12.15: the carry moves to the v2026.12.15 tag (2026-12-18)
+
+Upstream v2026.12.15 (`5a832c27afe8`, tag object `8afe98adcff4`, both matching `git ls-remote` of `openclaw/openclaw`;
+the commit is dated 2026-12-17 14:55Z and the tag 2026-12-18 07:27Z) is GitHub's latest release, published
+2026-12-18T08:53:34Z. It is a new release line, not a patch on 12.14: v2026.12.14 is not its ancestor. Their merge base
+is `e4687b979ed3`, with 3,788 commits on 12.15's side (no merges) and 1,177 on 12.14's, and the two tags differ in
+42,496 files (+685,224/-734,932), most of it upstream's source-comment removal sweeps (#2201xx-#2216xx). Both bots run
+the 12.14 carry `5c38a856485b`. The base is `upgrade-v2026.12.14` at `fd2e2d217171`, whose code equals `5c38a856485b`
+(it adds only the #226407 carry and revert notes above; #226407 is not carried here). The new branch is
+`upgrade-v2026.12.15`, in `/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1215`. Everything here is local
+to the M4: no push, no PR comment, no kit, nothing on mac-mini or rh-bot.
+
+**Census: 12.15 ships none of the carry.** The carry's 270 non-merge commits committed by Alex
+(`v2026.12.15..fd2e2d217171`) against the 3,788 commits in `fd2e2d217171..v2026.12.15` (read 12:00-12:05Z):
+
+- PR numbers: 176 appear in carry messages. Five also appear in 12.15's messages, and each is a carry fix citing the
+  upstream change it adapts to, not a carried PR: #216687 (`cbcc1886fd8`, the version-3 carrier), #217349
+  (`17d944d3765`, a polling-stop test seed), #217959 (`b3719a81e4f`, the system-turn capture control) and #220634
+  (below); #219081 is the 12.10 pick (`09707a01c28f`), which 12.12 already ships. Positive control: #225080 is found. None of
+  Alex's 125 upstream PRs (28 merged, 19 open including #226407, 78 closed, read 12:00Z) is named in 12.15's messages.
+- `-x` sources: 59. One became an ancestor of 12.15 without being one of 12.14: `6b414566dc11` (#219081), which 12.12
+  already shipped. `4237e403797c` (#198452's pick) is still not in this object database.
+- `git patch-id --stable`: no match (positive control: a 12.15 commit's own patch-id is found).
+- Content: of the carry's 662-path delta against 12.14, no path has 12.15's blob, and no path's delta reverse-applies
+  to a temp index of 12.15 (positive control: 12.15's `c4cf6b08d286` reverse-applies).
+- #220634 (`787d26faedae`) is now an ancestor of 12.15, so the carry's `fb5f02d86bd` hunks in `session-event-batch.ts`
+  are upstream's. The merged file is byte-identical to the carry's; against 12.15 it differs only by #223423
+  (`39396ad8397`), whose source `b7d571e55a6b` 12.15 does not have.
+
+So every carried item stays carried.
+
+**What 12.14 had that 12.15 does not.** The merge replays only the fork's delta, so 12.14's own commits that 12.15
+lacks are dropped. Of 12.14's 1,177 commits since the merge base, 636 match a 12.15 commit by patch-id, 191 by `-x`
+source and 94 by PR number; 256 match nothing. 67 of the 256 touch runtime code: 16 are present by content and 51 are
+not. Most of the 51 are release bookkeeping, tests and CI, or have a main-line counterpart in 12.15 under another
+subject (for example `4e5c1f9e01f8` -> `91ce3108dcd`, the 0.178.0 Codex pin -> `2053d539348`, SDK keepalive ->
+`182208dd3f6` #222092, compaction file paths -> `3b9ffc89a16` #222714, schema lease -> `51e1757a49f` #218289). No 12.15
+counterpart was found for: `e3ad15d7238` (Control UI: a titled failure summary carries a `presentation.title`),
+`a1562516d7b` (UI: no generic retry on curated failure guidance), `6416101a797` (UI scroll anchors), `fac61d1293e`
+(UI disclosure rows), `3b020877451` (browser screenshot media loading), `7f5193d9792` (a startup-admission trace),
+`05eeb3abfc6` (a Bedrock lint fix) and `97d2d619b39` (Gemini CLI identity). The last is a fix-up for 12.14's backport
+of `0a46f33cf07d`, which 12.15 has in its main-line form, so nothing is lost there. None of the others touches a path
+the bots' Telegram turns use.
+
+**The merge** (`3b75ec1a4f93`, first parent the 12.14 carry `fd2e2d217171`, second the tag, with the `mergetag`
+header). Same method as 12.10 and 12.12: the fork's delta (12.14 to the carry, 662 paths) was applied onto 12.15 with
+`git merge-tree --write-tree --merge-base v2026.12.14`. A plain merge has 1,371 conflicts (1,369 content, 2
+modify/delete); this one had 115 content conflicts (161 hunks). Six parallel lanes resolved them, each checked by
+comparing the merged file's delta against 12.15 with the carry's delta against 12.14; every leftover is named below.
+The merged tree differs from 12.15 in exactly the carry's 662 paths.
+
+Most conflicts are a carry hunk next to an upstream comment 12.15 deleted. Those keep the carry's code and the
+fork's own comments and drop the upstream comments 12.15 removed. The rest:
+
+| Resolution                         | Files                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Regenerated                        | `docs/.generated/config-baseline.counts.json` and `.sha256` (`config:docs:gen`: core 2,700, channel 4,034, plugin 5,669, which is 12.15's 2,694/4,022/5,667 plus the carry's +6/+12/+2); the two Codex prompt snapshots (`prompt:snapshots:gen`, 6 files written, the 4 not conflicted unchanged)                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Summed                             | `scripts/plugin-sdk-surface-report.mts`: publicExports 3,983 (12.14's 3,973 + carry 4 + 12.15 6) and publicFunctionExports 2,293 (2,285 + 3 + 5); `plugin-sdk:surface:check` passes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| #222284 vs the silent-stop nudge   | `run/session-prompt-state.ts`: 12.15's `activateInternalPrompt(prompt, afterRepetition?: true)` and the carry's `(prompt, options?: { retryToolsAllow })` become one options object, `{ afterRepetition?: true; retryToolsAllow?: string[] }`. 12.15's one caller, `continueTranscript`, passes `{ afterRepetition }`; the carry's `silent-stop-nudge.ts` call and its pinned tests are unchanged. A nudge clears `afterRepetition`, as every other internal prompt does                                                                                                                                                                                                                                    |
+| #219384 vs the answer-only pass    | `run/settled-turn-finalization.ts`: `const { answerOnly, observeSourceDelivery } = preparation`, so 12.15's #222592 unchecked-changes notice now also reaches an answer-only prompt; the carry's `answerOnlyExempt` still suppresses #219384's `createCutOffSummaryNotice()` on tool-free turns (the 11-16 ruling). The triggers do not overlap: 12.15's empty-length resume needs empty content, the answer-only pass reasoning-only content                                                                                                                                                                                                                                                               |
+| #220108 vs the config-reload hooks | `gateway/config-reload.ts`: #220108 folds three transaction blocks into one `applyReload(snapshot, epoch, candidate)`. Every fork hook is ported into it one for one (`trackSourceReloadObservation`, `observe`, `observeSnapshot`, `publishIfCurrent`, `warnHybridRestart`, `publishReloadObservation`). Dropping `!initialized` from `runReload` is safe: only `schedule()` reaches it, and `schedule()` still returns early until the initial publish                                                                                                                                                                                                                                                    |
+| The 9.9 ruling                     | `failover/assistant-request-failure-copy.ts`: 12.15's #219674 renders through `renderClassifiedAssistantRequestFailureCopy(facts)`, which re-derives "timeout plus 5xx becomes `server_error`" from `facts.status`. The merge passes `{ reason, code }` only, so the ruling (`ab86a49d625`) holds on this surface. Open question below                                                                                                                                                                                                                                                                                                                                                                      |
+| Both sides                         | `failover/request-error-facts.ts` (12.15's `routeError`/`providerDiagnostic`/`providerStatus`, then the carry's #191301 transport facts); `auto-reply/command-auth.ts` (#190472's empty candidates for event turns, with #218438's owner aliases otherwise); `gateway/tool-resolution.ts` (#219135's `loopbackDeliveryThreadId` with #190572's `currentChannelId`/`inferredRoutingChatType` and `directInvocationBaseTools`); `session-event-contract.ts` (`SessionEventRequester` and #222423's `RestartProgressTarget`); `attempt-bundle-tools.ts` (#218452's LSP allowlist, then the carry's owner-only stub filter); `commands/health.ts` and `server-connection-state.ts` (imports and caps from both) |
+| Both sides, moved code             | `whatsapp/src/inbound/media.ts`: the carry's media `scope` moves onto #224344's `saveMediaStream` call inside the new 4-minute `raceWithTimeout`. `process/spawn-broker/pipe.ts`: #221176's `OomSpawnOptions` import and the carry's #192999 `drainUntrackedPipe` (12.15 does not fix #192999)                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Health                             | `server-methods/health.ts`: the 12.12 option (a) design, with 12.15's #218090 `sessionMaintenanceWarnings` spread into what `omitRuntimeConfigHealthForClient` filters; `health-state.ts` is the carry minus the comments 12.15 removed                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Tests, both cases kept             | `telegram-ingress-drain.test.ts` (the carry's #214205 dead-letter case and 12.15's `it.each`), `dispatch-from-config.ingress-retry.test.ts` (12.15's reworked `it.each`, then the carry's block), `attempt-session-runtime-prepare.test.ts` (12.15's MCP-alias block, then the carry's hook tests), `settled-turn-finalization-result.test.ts` (import union)                                                                                                                                                                                                                                                                                                                                               |
+
+The fork had moved code out of seven files 12.15 only re-commented (`run.ts`, `plugins-cli-test-helpers.ts`,
+`lifecycle.ts`, `reply-tool-authority.ts`, `store.ts`, `bash-tools.exec-runtime.ts`, `poll-vote-echo.ts`); each keeps the
+carry's move. `telegram-ingress-coalescing.e2e.test.ts` keeps the carry's removal of an upstream case (#132409, pinned
+in `claim-hold`). The lanes read the other hazards as adjacency only: #219135 vs #190572 (the fork reads
+`currentThreadTs`, not `agentThreadId`), #222423 vs #190472's requester (separate fields and paths), and #221802's
+`requesterOrigin` (a steering origin, not #190472's sender identity).
+
+**Read after the merge.** 424 paths changed on both sides; in 249 of them 12.15's change is comment-only. Of the
+175 others, 51 conflicted (above) and 124 merged cleanly, 106 of them code. In 32 of those a carry hunk sits within 20
+base lines of a 12.15 hunk that changes code, and the fork-over-12.15 diffs of the 19 runtime files among them were
+read with context (863 lines), among them the Telegram bot-pair loop guard and media scope in
+`bot-handlers.inbound-pipeline.ts`, the compaction leaf-moved guard, the answer-only and silent-stop instructions in
+`incomplete-turn-recovery.ts`, the cron fallback attribution and the idempotent `cron.remove`. No semantic clash was
+found. 12.15's #218694 makes `consumePendingGroupHistory` return the context; the carry's `carrierText` refresh merged
+inside its `project()`, and steering still snapshots from fragments, as on 12.14.
+
+The merge commit was first `b4e53135120b`; `1e39bf63bac8` folded in the only tsgo error and `3b75ec1a4f93` the one
+merge-caused test red (both below). The repository's
+pre-commit hook could not take a 42,413-path index (its `node` and `git add` calls fail with E2BIG after 292 s), so
+its steps (staged-file filter, `oxfmt --write`, restage) ran in chunks of 1,500: oxfmt changed 0 of 40,792 eligible
+files (positive control: a misformatted line in `config-reload.ts` was rewritten, and the file restored
+byte-identical). The merge was then committed with `--no-verify`; the amend went through the hook.
+
+**Database: agent schema 47 -> 48, migrated by the first Gateway start.** `openclaw-schema-versions.ts`: agent 47 ->
+48 (`AGENT_TRAJECTORY_ARCHIVE_SCHEMA_VERSION`, `cc56c689a153`, #218329), state 42 unchanged, reader floors unchanged
+(agent strict 43, fresh 45). The v48 step creates two empty tables, `trajectory_archive_runs` (with a unique index
+`idx_agent_trajectory_archive_cursor`) and `trajectory_archive_state`. Gateway start runs it in place:
+`upgradeStateOnGatewayStart` takes the `sqlite-maintenance` Gateway lock and `upgradeStateDirectory` migrates each
+outdated agent store (`versionMigrationOnly`, a schema-only quick check), logging "Migrated <path> in place from
+schema 47". No Doctor run is needed for it. Same-version additions that 12.15's owners install on first use: agent
+`session_transcript_cold_cleanup_marks` (#222099) and the partial index `idx_agent_session_nodes_optional_references`
+(#222451, rebuilt as a required index on the first writable open); state `session_inbox` with its open-row index
+(#218362; no producer writes rows yet) and the nullable `subagent_runs.maintenance_protected` with its partial index
+(#222508).
+
+Rollback, run on an isolated state dir with each tree's own owners (`rollback-sim.mts`, from the trees' sources, not
+a Gateway process): the 12.14 carry created state 42 and agent 47 (`min_reader` 45); the merge's Gateway-start entry
+migrated the agent store to 48 (`upgraded`, `min_reader` 45) and left state at 42; the merge's writable reopen added the
+optional-references index, and every first-use object above was then installed from the merge's canonical SQL. The
+12.14 carry's Gateway-start entry then read `current`, and its writable opens of both stores (state initialize, agent
+`ensureOpenClawAgentDatabaseSchema` under the maintenance lease) and its read-only agent open with
+`assertCanonicalAgentPersistenceVersion` succeeded, on the full store and on a copy taken right after the migration.
+The merge again read `current` and reopened both. Negative control: with the copy's `min_reader` set to 48, the 12.14
+carry's read-only and writable opens refuse with `newer-schema`. So a rollback to `5c38a856485b` opens the upgraded
+stores without a restore. `check:schema-reader-floor`
+agrees: its simulation of every seed (fresh, base-recorded, pre-strict, strict, head-predecessor) passes the base
+classifier with base `5c38a856485b` and with base `v2026.12.14`. The check itself reports 2 findings, both inherited
+from upstream (identical with base `v2026.12.14`): 12.15 edits the classifier files, and 12.15's
+`getOpenClawAgentMigrationSchema` strips the cold-cleanup table, the optional-references index and the archive tables
+from its historical (<= 47) schemas, which 12.14's did not have to.
+
+- `maintenance_protected` after a rollback: rows the 12.14 carry writes leave it NULL, and 12.15's index treats NULL as
+  protected (`maintenance_protected IS NULL OR maintenance_protected != 0`), so after a re-upgrade they are kept until
+  rewritten, not pruned early.
+- `session.maintenance.trajectoryArchiveGuard` is off unless set; its docs say a build without the guard does not
+  honor the archive watermark, so do not downgrade during an export you still need to protect.
+- #219464 (`ec3bbf101cbe`): Doctor's `migrateLegacySessionRunOutcome` stops creating `pendingDeliveryNotice`, and
+  `store-entry-shape.ts` drops that field from a session row on its next write. No config key is involved.
+
+**Doctor and migration paths.** `nodoctor1215.py` (the 12.13 kit's path-set method, comment-only changes detected
+separately): the set adds 11 paths, removes 0 and modifies 1,355 (1,131 of them comment-only), between the tags and
+between the live `5c38a856485b` and the merge alike (the two lists are identical). Controls: v15 against itself reads
+0/0/0, and 12.12 (11/0/1,358) and 12.10 (20/20/1,367) against 12.15 give different lists (12.13 against 12.15 gives
+the same list, so it is no control). The added paths are the v48 schema module, `openclaw-state-schema-legacy.ts`, `state-upgrade-legacy.ts`, the
+`session_inbox` PostgreSQL fragment, the catalog history JSON, a startup session-read worker contract, two
+gateway-protocol worker schemas and three synology-chat Doctor files. The startup changes that matter here are
+#222326 and #222287 (legacy session imports no longer block Gateway readiness) and #208584 (older installs stop
+re-running the legacy migration pass on every start).
+
+**Qualification** at the merge (`1e39bf63bac8`; the test fix-up at `3b75ec1a4f93` changes one test file), on the M4 Pro
+(Node 26.15.0, pnpm 12.15.0), 2026-12-18 12:08-14:29Z, with
+`TMPDIR=/Volumes/m4-store/alex/tt1215` and `OPENCLAW_INTERNAL_WORKER_TMPDIR=/Volumes/m4-store/alex/tt1215w`. Bare
+12.15 and the 12.14 carry ran in their own worktrees, `c68acf-t1215` and `c68acf-r1214`, each with its own
+`pnpm install --frozen-lockfile` (rc 0, 13 s and 14 s).
+
+| Check                              | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install and generated outputs      | `pnpm install --frozen-lockfile` rc 0 (23 s). On the merged tree before the commit (the tree of `b4e53135120b`): `config:docs:gen`, `prompt:snapshots:gen` and `gateway:validators:gen` rc 0, then `config:docs:check`, `config:schema:check`, `prompt:snapshots:check`, `gateway:validators:check`, `format:docs:check` and `plugin-sdk:surface:check` rc 0 each                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| tsgo                               | 8 lanes at `b4e53135120b` (`tsgo:core:test` and `tsgo:test:root` with `CI=1`): 7 report 0 errors; `tsgo:core:test` reports 1, TS2559 in `sqlite-database-admission.worker.test.ts` (12.15's `readerWorker` takes an options object; the fork's async-descriptor case passed the port positionally), fixed and folded into the merge, then 0. Plants at `1e39bf63bac8`: each lane reports its planted TS2322 in its file (rc 2; `tsgo:extensions:all` counts the Telegram plant twice), and each file restores byte-identical                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `pnpm build`                       | rc 0, 173 s; `dist/build-info.json` 2026.12.15 at `1e39bf63bac8`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `check:changed --base v2026.12.15` | 40 lanes, 39 ok, 1 failed, in 650 s, 0 ENOENT. The failure is the dead-export scan: 22 entries (15 production, 7 full-tree), as at 12.14; every one is an export the live carry `5c38a856485b` has and bare 12.15 does not (`deadnames.py`, positive control `replaceWithEffectiveToolAllowlist` found in all three trees). `pnpm deadcode:exports` on the live carry's tree reports the same 22 (by section, file and name)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `check:schema-reader-floor`        | rc 1 with base `5c38a856485b` and with base `v2026.12.14`, the same 2 inherited findings (above); rc 0 with base `v2026.12.15`. The agent SQLite simulation passes every seed against both bases                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Rollback simulation                | As above: 12.14 carry -> merge -> 12.14 carry -> merge on one isolated state dir, every open succeeds; the `min_reader` 48 negative control refuses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Overlap tests                      | 576 files: every test file among the 424 both-sides paths (103), the test siblings of the 118 changed code files among them (260), the carry's own tests (226) and the tests the lanes named (340), 582 in all less 6 `.live.test.ts` files (the live tier). Run as `pnpm test <20 files> --maxWorkers=1`, 29 groups, 4,445 s, at a 1-minute load of 8-15 (12:32-13:58Z). 27 groups pass. 2 fail one file each: `agent-session-compaction.commit-guards.test.ts` (the runner stopped that group after 3 of its 20 files) and `server-model-catalog.selfpoll-boundary.test.ts`. Tests: 8,722 passed, 2 failed, 10 skipped, 1 expected failure                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Red classification                 | The 40 files of the two red groups ran alone on the merge: 38 pass, the 2 named fail again. Both are fork-only files (absent from bare 12.15), so each ran alone on the 12.14 carry `5c38a856485b`. `agent-session-compaction.commit-guards.test.ts` passes there and fails at the merge: **merge-caused**. 12.15's #214648 (`248e6377c3d`) records a refused compaction's billed summary request as an `openclaw.compaction-attempt` entry after the concurrent append, so the append is no longer the leaf. The test now asserts that entry is the only one after the append (folded into `3b75ec1a4f93`): 1 of 1 alone; with the fork's leaf re-check disabled it fails (`compact()` resolves), and the source restores byte-identical; `tsgo:core:test` 0 errors, and a plant in the file is reported. `server-model-catalog.selfpoll-boundary.test.ts` fails the same case alone at the merge and at `5c38a856485b` (`PREPARED_MODEL_RUNTIME_PUBLICATION_SUPERSEDED` from the unscoped catalog read issued right after Gateway start; the file's other case passes on both): **inherited from the 12.14 carry**, not caused by the merge, and not traced further. No red was classified as environment |
+
+**Not done:**
+
+- No full suite at the merge; the overlap set above is the test proof.
+- No live proof. No Gateway process ran with the bots' configs or a copy of their state; the rollback simulation called
+  the owners' functions on an empty store, so the first-start migration time on large agent stores is not measured.
+- The bots' configs, live `schema_meta` (`min_reader`) and database sizes were not read.
+- `server-model-catalog.selfpoll-boundary.test.ts` stays red (inherited from the 12.14 carry, above); its cause was not
+  traced past the superseded publication.
+- Of the 32 clean files with a nearby 12.15 hunk, the 13 that are not runtime code were not read hunk by hunk; the test
+  row covers them.
+- The failure-presentation question below is not decided.
+- No push, no PR comment, no kit, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy (12.15):**
+
+- **Not restart-only.** The first Gateway start of 12.15 migrates every agent database from schema 47 to 48 in place
+  (two empty tables, a schema-only quick check, no Doctor run). Back up each bot's state and agent SQLite files,
+  WAL included, with the Gateway stopped, before the cutover. By the simulation above a rollback to `5c38a856485b`
+  opens the migrated stores without that backup; it is there in case the simulation missed something real data has.
+  The bots' live `schema_meta` was not read.
+- **Config.** Against the live carry's generated baseline, the merge removes 0 config paths, changes 0 in type,
+  required or deprecated, and adds 11 optional ones (`agents.defaults.modelProfile`,
+  `agents.entries.*.modelProfile`, `agents.entries.*.subagents.delegateToolsWithoutOwnAllowlist`,
+  `session.maintenance.coldStorage.detachArchivedAfterDays`, `session.maintenance.trajectoryArchiveGuard`,
+  `session.maintenance.trajectoryMaxBytes`, and five Synology Chat account paths). The fork still adds 20 paths over
+  bare 12.15. The bots' configs were not validated under 12.15; the kit's on-host check has to.
+- **12.15 behavior the bots will see**, from the commits (each new to the bots: absent from 12.14's line by PR
+  number):
+  - #219464: a reply whose delivery stays unconfirmed no longer gets the "I couldn't confirm" notice, and session rows
+    lose `pendingDeliveryNotice` on their next write.
+  - #222237: every SQLite statement of 100 ms or more logs a `slow database statement` warning.
+  - #219384: a turn on a paired node that starts a background command delivers the model's answer, a final that is
+    only a file is delivered as that file, and an empty node turn now fails with the incomplete-turn notice instead
+    of completing silently. The fork keeps its cut-off notice off tool-free turns (the merge row above).
+  - #222592, through the merge: the unchecked-file-changes notice now also reaches the fork's answer-only prompt.
+  - #222284: recovery after a repetition stop is opt-in per model (`params.repetitionRecovery`, default `stop`).
+  - #222423: when a channel request interrupted by a Gateway restart starts again, the chat gets a brief progress
+    notice and typing.
+  - #217118: a scheduled agent job retries once after a Gateway restart.
+  - #202275: the per-parent subagent limit may be set up to 100 (the default stays 5).
+  - #216648: memory is flushed before a threshold compaction rewrites the context.
+  - Telegram: progress cards arrive silently and answers keep their notifications (#218151); long button replies no
+    longer block the chat (#221415); reply typing stays alive during local cooldowns (#222102); failed topic edits are
+    reported (#223162); tool and task names are hidden when tool progress is explicitly disabled (#216048).
+- **Open question:** 12.15's new failure presentation (#219674, `0f11419c199`: `readRequestFailureId` in
+  `src/shared/provider-run-failure-presentation.ts`) maps "timeout plus 5xx" to `server_error`. The channel reply
+  copy keeps the 9.9 ruling (above), but the Control UI's chat failure card and the stored run-failure presentation
+  (`session-run-error-presentation.ts`) read it through `readProviderRunFailurePresentation` with the observation's
+  `httpStatus`, so a 504 timeout reads as a server error there (traced in source, not run). Extending
+  the ruling to that shared file is a fork change outside this merge.
+- **Dropped with the release-line jump:** the 12.14-only commits listed above (Control UI copy and scroll fixes, a
+  startup trace, a lint fix); none is on the bots' Telegram path.
+- The 12.12 open decisions stand, as the 12.14 notes left them. #226407 stays out (being redesigned).
