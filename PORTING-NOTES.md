@@ -8270,3 +8270,21 @@ mac-mini or rh-bot.
     source followed by a successful empty final now completes quietly whatever the send said.
   - ClawSweeper's review of #226347 recommends a different shape (carry a pending outcome for the `already_pending`
     wait instead of treating progress as the answer). This carry follows the PR.
+
+### #226407 carry reverted (2026-12-18)
+
+Alex's ruling, 2026-12-18T11:47Z (room #1018): revert the carry. The upstream re-review of `60b67380c28d`
+(ClawSweeper, 2026-12-18 04:18Z) found, and the source confirms, that the fallback never fires on the embedded runner.
+`prepareEmbeddedRunTerminal` (`terminal-preparation.ts`) resolves `sourceReplyDeliveryState` through
+`resolveSourceReplyDelivery`, which defaults to `"missing"`, and `terminal-resolution.ts` publishes it on every normal
+result, so the fallback's `sourceReplyDeliveryState === undefined` guard is false and the incident still ends in the
+notice. The `direct-replies` cases above passed only because the mocked run result omits that field. Where the
+fallback does fire, on CLI-backed turns (the CLI runner sets no `sourceReplyDeliveryState`), it would hide the notice
+after a progress-only send (ClawSweeper's P1). The "incident's delivery mode" gap above was the wrong question.
+
+- Neither bot ever ran `73c6e3db33a0`; both stay on `5c38a856485b`. No kit was built.
+- This commit returns `delivery-evidence.ts`, `agent-runner-result-payloads.ts` and
+  `agent-runner.direct-replies.test.ts` to their `5c38a856485b` blobs. The section above stays as the record.
+- Next: the fix moves to the embedded runner, where the yield is decided (a refused `already_pending` yield after a
+  confirmed non-final source send resolves as pending, not missing), proven on the runner's real result shape. A new
+  carry follows only on Alex's go.

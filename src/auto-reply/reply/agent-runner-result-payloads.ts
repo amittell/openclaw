@@ -4,7 +4,6 @@ import { resolveDiagnosticModelResponse } from "../../agents/diagnostic-model-re
 import {
   hasCommittedSourceReplyDeliveryEvidence,
   hasCompletedSourceReplyDeliveryEvidence,
-  hasVisibleNonFinalSourceReplyDeliveryEvidence,
   hasVisibleOutboundDeliveryEvidence,
   resolveExplicitFinalSourceReplyDeliveryEvidence,
   resolveSourceReplyDelivery,
@@ -193,11 +192,6 @@ export async function prepareReplyAgentPayloads(state: {
   });
   const committedMessagingToolSourceReplyDelivery =
     hasCommittedSourceReplyDeliveryEvidence(runResult);
-  const deliveredNonFinalSourceReply =
-    successfulTerminal &&
-    runResult.sourceReplyDeliveryState === undefined &&
-    followupRun.run.sourceReplyDeliveryMode !== "message_tool_only" &&
-    hasVisibleNonFinalSourceReplyDeliveryEvidence(runResult);
   const completedSourceReplyDelivery = hasCompletedSourceReplyDeliveryEvidence(runResult);
   // A terminal payload can confirm an earlier progress send as its final answer.
   // Explicit delivery custody and unfinished/failed turns remain authoritative.
@@ -232,9 +226,7 @@ export async function prepareReplyAgentPayloads(state: {
             ? "silent"
             : pendingContinuation
               ? "pending"
-              : deliveredNonFinalSourceReply
-                ? "delivered"
-                : "empty",
+              : "empty",
   );
   const explicitSilence = completion.outcome === "silent";
   if (replyOperationRunState) {
