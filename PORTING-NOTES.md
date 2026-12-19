@@ -8552,3 +8552,207 @@ M4: no push, no PR comment, no deploy, nothing on mac-mini or rh-bot.
   upstream's `prepared-model-catalog.ts` for every catalog reader. One production caller can make the unscoped read
   (`resolveGatewayModelSupportsImages` in `session-utils-model.ts`, when it has no `agentId`); how it fares in that
   window was not measured.
+
+## 12.16: the carry merges the v2026.12.16 patch tag (2026-12-19)
+
+Upstream v2026.12.16 (`012a4574c4f1`, tag object `2008d4ddb440`, both matching `git ls-remote` of `openclaw/openclaw`;
+the commit is dated 2026-12-19 04:27Z and the tag 06:35Z) is GitHub's latest release, published 2026-12-19T08:42:08Z
+(read 14:21Z; `v2026.12.18-beta.2` is a prerelease). Unlike 12.15, it is a patch on the previous tag: v2026.12.15 is
+its ancestor, with 288 commits (no merges), 1,598 files, +40,122/-11,752. Both bots run `fff67d9d8ec6` (the 12.15
+carry with #226407). The base is `upgrade-v2026.12.15` at `52adb35afea7`, which adds one test-only commit to it (the
+self-poll fix proposed above). Alex's ruling (alexm/openclaw room #1038, 2026-12-19 13:50Z): fold #222904 into a 12.16
+carry and deploy once. The new branch is `upgrade-v2026.12.16`, in
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1216`. Everything here is local to the M4: no push, no PR
+comment, no kit, nothing on mac-mini or rh-bot.
+
+**Census: 12.16 ships none of the carry.** The carry's 274 non-merge commits committed by Alex
+(`v2026.12.15..52adb35afea7`) against the 288 commits of `v2026.12.15..v2026.12.16`:
+
+- PR numbers: 178 appear in carry messages and 258 in 12.16's; none in both (positive control: #227280 is found in
+  12.16's). None of Alex's 129 upstream PRs (29 merged, 19 open, 81 closed) is named in 12.16's messages.
+- `-x` sources: 59; none became an ancestor of 12.16. `4237e403797c` (#198452's pick) is still not in this object
+  database.
+- `git patch-id --stable`: no match (positive control: a 12.16 commit's own patch-id is found).
+- Content: of the carry's 665-path delta against 12.15, 12.16 touches 32 paths; none has 12.16's blob, and no path's
+  delta reverse-applies to a temp index of 12.16 (positive control: 12.16's `b0f7a22730a7` reverse-applies).
+
+So nothing is dropped. Alex's PRs, by the changed lines of each PR's GitHub diff (`gh pr diff`, 13:57Z) against the
+files of 12.15, 12.16, the base and the #222904 worktree (positive controls: #203980, which 12.16 ships as
+`b7b13cf6aaa`, reads absent on 12.15 and present on 12.16 in all 7 files; #222904 reads absent on the base and present
+at `2dae73cdb5ee`):
+
+| PR      | In 12.16 | On this branch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| #222904 | no       | carried by this port (below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| #226407 | no       | carried (`37691a6014e7`); 231 of 231 added lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| #218675 | no       | carried; 156 of 156                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| #214205 | no       | carried; 333 of 333                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| #191787 | no       | carried; 125 of 125                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| #192999 | no       | carried; 50 of 50 (12.16 does not fix #192999)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| #206998 | no       | carried; 767 of 770. The head's `616ea81eb8ae` (12-15) reverse-applies                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| #191301 | no       | carried; 139 of 141                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| #217146 | no       | carried; 43 of 48. The rest is generated output (two baseline hashes, three channel metadata lines) the branch regenerates                                                                                                                                                                                                                                                                                                                                                                                         |
+| #191857 | no       | carried, as at 12.12 (the head's refactor `00c6802a7f7f` is not applied)                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| #170110 | no       | carried, as at 12.12 (the outcome log stays at INFO)                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| #189956 | no       | carried, as at 12.12 (refactor split and QA scenario not applied)                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| #190513 | no       | carried; the QA scenario (now `14e212fb5955`) is not                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| #190572 | no       | carried up to `2e5722ff2ab6` (12-15, reverse-applies). **Not carried:** `a4a16366b22b`, `7dbeecb28cea` and `5e59b7ba2a9a` (12-16: a destination alias is judged only when it names another conversation; a turn bound to a chat may rename any topic in it) and `73ac90534d53` (12-18, the fix for ClawSweeper's two P2 findings: top-level Feishu reply anchors and operator Telegram topic changes). `73ac90534d53` forward-applies in 7 of its 9 files. 1,658 of the head's 1,835 added lines are on the branch |
+| #190472 | no       | the branch-native variant `bf164e563344`, not the PR (12.6 open decision 1); the head gained 4 commits on 12-18/19                                                                                                                                                                                                                                                                                                                                                                                                 |
+| #210920 | no       | the fix (`9822a8b45a01`); its test-support and e2e test are not carried                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| #217128 | no       | merged to upstream main as `fd93d7ab6bfd` on 2026-12-19 05:30Z, after the tag; the fix is carried (`251e43ce8035`), the e2e test is not                                                                                                                                                                                                                                                                                                                                                                            |
+| #227704 | no       | not carried (opened 2026-12-19; a 5xx typed as `invalid_request_error` retries)                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| #168611 | no       | not carried (test-only plus a dependency patch)                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| #207203 | no       | not carried (test-only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| #200282 | no       | not carried (Alex's 11.6 ruling)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+
+Of the 29 merged PRs, 27 merge commits are ancestors of 12.16; #189935 is the release/2026.11.4 backport of #186998
+(12.12 note) and #217128 is above.
+
+**The merge** (`c9bf84b592ef`, first parent the base `52adb35afea7`, second the tag, with the `mergetag` header): a
+plain `git merge --no-ff --no-commit v2026.12.16`, since the base's upstream is 12.16's ancestor. Six paths conflicted:
+
+| Resolution  | Files                                                                                                                                                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Both kept   | `process/spawn-broker/host.ts`: 12.16's #226382 (`1546397f4c7`) multi-line `./ipc.js` import with `BrokerSpawnInitiation`, and the carry's #192999 `drainUntrackedPipe` import                                                     |
+| 12.16's     | `gateway/sessions-patch.ts`: #226053/#226101's `advancePendingModelFallback` and `realignModelFallbackPreferences` imports, without `normalizeSessionToolOverrides`, which the carry moved into `sessions-patch.tool-overrides.ts` |
+| Both kept   | `telegram/src/approval-native.test.ts`: #203980's `listTelegramAccountIds` import and the carry's #191787 `vi` import                                                                                                              |
+| Regenerated | `docs/.generated/config-baseline.sha256` (`config:docs:gen`) and the two Codex prompt snapshots (`prompt:snapshots:gen`)                                                                                                           |
+
+The merged tree differs from 12.16 in exactly the carry's 665 paths, and in every one of them except the three
+regenerated files its added and removed lines equal the carry's against 12.15 (`deltacmp.py`); the regenerated files
+differ only in hashes and character counts, and the Telegram snapshot keeps the carry's +305 characters. The
+pre-commit hook ran oxfmt on 1,213 staged files and changed none (the committed tree equals the pre-hook
+`write-tree`). On the merged tree, `config:docs:check`, `config:schema:check`, `prompt:snapshots:check`,
+`format:docs:check`, `sqlite:sessions-schema:check`, the gateway, UI, Codex app-server, static and Lobster validator
+checks and `plugin-sdk:surface:check` pass. `deps:ownership-surface:check` fails ("root dependency 'pg' is missing
+from scripts/lib/dependency-ownership.json"), and fails on bare 12.16 too, for `parse5` and `pg`: inherited.
+
+**Read after the merge.** Of the 32 paths changed on both sides, 17 are code, and 12.16's change is comment-only in
+none of them. 2 conflicted (above). The fork-over-12.16 diffs of the other 15 were read with 12.16's hunks:
+`session-tool-result-guard-wrapper.ts` (#226198 destructures `contextWindowTokens` once; the fork's
+`trustedLocalMediaToolNames` reader is unchanged around it), `attempt-prompt-build.ts` (#225745 skips runtime facts
+for a cached-reply fork; the fork's `carrierText` fragment is just above), `terminal-resolution.ts` and
+`result.types.ts` (#226429's `hadPotentialSideEffects` in the run meta; the fork's #226407 and silent-stop blocks are
+elsewhere in `completeEmbeddedRun`), `session-event-contract.ts` (#226429's fields; the fork's requester type),
+`assistant-failure.ts` (#225182 passes `providerOwner` to `isFailoverAssistantError`; the fork's
+`silent-error-exhausted` stop is a later block), `tool-resolution.ts` and `agent-tools.assembly.ts` (#226141's
+`spillOwner`; the fork's hunks are 30 or more lines away), `run-attempt-dispatch.ts` (#226329, one line),
+`connect-hello.ts` (#225625's `recoveryGeneration` on the bootstrap restore; the fork's health finalize is above it),
+`media/store.ts` (#222700's per-turn input roots kept out of the sweep; the fork's media scope stamp is in
+`buildSavedMediaId` and the save calls), `directive-handling.impl.ts` and `thinking.ts` (hunks more than 90 lines
+apart), and three lists: `schema.help.runtime.ts`, `knip.config.ts` and `vitest.database-worker-core-paths.mjs`
+(entries on each side). No semantic clash was found.
+
+**Database: unchanged; restart-only.** `openclaw-schema-versions.ts` (blob `ce4a25c8733a`) and
+`openclaw-agent-db-schema-read.ts` (`461dc9ea4073`) are identical at 12.15, 12.16, the base and the head: agent 48,
+state 42, agent strict floor 43, reader floor 45. 12.16 changes no `.sql` file and adds no `CREATE`, `ALTER` or
+`ADD COLUMN` outside tests. `nodoctor1215.py` from the live `fff67d9d8ec6` to the head: 0 paths added, 0 removed, 11
+modified, the same 11 as between the tags (controls: 12.16 against itself 0/0/0; 12.14 against 12.16 11/0/1,358):
+`group-migration.ts` (#222525), `bash-tools.schemas.ts` (#226530), `cron-tool-schema.ts` (#226173),
+`update-command-schema.ts` (#226113), `doctor-session-sqlite-recovery-inventory.ts` and `-verification.ts`
+(#225540), `doctor-session-state-providers.ts` (#226581), `schema.help.runtime.ts` (#226474), the Crabbox schema JSON
+and two migrate package manifests. None is a startup migration. `check:schema-reader-floor` at the head passes with
+base `fff67d9d8ec6`, `v2026.12.15` and `v2026.12.16` (rc 0 each). The config baseline counts are 12.15's (core 2,694,
+channel 4,022, plugin 5,667 bare; 2,700/4,034/5,669 with the carry); 12.16's only config schema source change is one
+help string (#226474). So a deploy is a restart, and a rollback to `fff67d9d8ec6` is a tree swap: both read and write
+the same schemas.
+
+**12.16 in the areas the fork patches**, from the commits (each new to the bots):
+
+- Restart resume: #225536 (a command's restart resume is skipped once its reply was sent), `552ed3a72f1` (completed
+  tasks are not re-asked after a restart), #226836 (completed subagent results are recognized in cold sessions),
+  #226601 (a restart abort during dispatch preparation is rethrown, so the Telegram ingress row is kept; the carry's
+  #214205 dead-letter needs 8 attempts over 24 h or a restart-required code, so the two do not meet). None of these
+  files is a fork path.
+- Cron: #226429 and #226700. A failed scheduled run that may have made changes is no longer retried, and its alert
+  says "This run may have made changes, so it was not retried".
+- Failover: #226449 (`unsupported_service_tier` falls back) and #225182 (Google `malformed_response`). Neither is the
+  gpufarm 503 shape #227704 handles.
+- Telegram: #222525 applies per-account group settings for the bot that received the message and resolves account
+  keys canonically (`canonicalAliases: "always"`: a lookup normalizes the id, and an id that is not a valid account
+  id matches nothing); #203980 (approvals with a disabled account whose secret does not resolve).
+- Exec: #223960 keeps "allow always" approvals scoped to the approved directory after `cd`, and withholds legacy exact
+  approvals for opaque wrappers.
+- Plugin loading: #226414 moves the first post-reload discovery read off the Gateway main thread.
+- Update and Doctor: #226113, #225950, #226716, #226679, #226580, #225540, #226030 (exit 78 for a too-new state
+  schema). The fork patches none of these files, and the kits build from source and swap trees (12.11 kits, above),
+  so the updater's candidate-side changes are not on the deploy path.
+- memory-lancedb: untouched (only the release version bump); the memory-core cold-index fixes do not reach it.
+- Tool-call repair and config migrations: no 12.16 change touches a fork path there.
+- Environment: a workspace `.env` no longer sets `TMPDIR`, `TMP`, `TEMP` (#225802), `NODE_COMPILE_CACHE`,
+  `NODE_DISABLE_COMPILE_CACHE` (#225556) or `GOOGLE_CLOUD_LOCATION` (#225622); the process environment still does.
+- #226474 raises the recommended Node to 26.15.1 and 24.24.0 (CVE-2026-143945); admission floors are unchanged, so
+  older Node only warns (update, Doctor and the runtime diagnostics).
+
+**Qualification** at the head (`55a73a44ae50`, the merge plus the #222904 port), on the M4 Pro (Node 26.15.1, pnpm
+12.15.0), 2026-12-19 14:05-16:08Z, with `TMPDIR=/Volumes/m4-store/alex/t/k16` and
+`OPENCLAW_INTERNAL_WORKER_TMPDIR=/Volumes/m4-store/alex/t/k16w`. Bare 12.16 is the worktree `c68acf-t1216`. Both have
+their own `pnpm install --frozen-lockfile` (rc 0, 39 s and 17 s).
+
+| Check                              | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm build`                       | rc 0, 172 s; `dist/build-info.json` 2026.12.16 at `55a73a44ae50`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| tsgo                               | 8 lanes (`tsgo:core:test` and `tsgo:test:root` with `CI=1`), 0 errors each. Plants: each lane reports its planted TS2322 in its file (rc 2; `tsgo:extensions:all` counts the Telegram plant twice), the `tsgo:core` and `tsgo:core:test` plants in the #222904 files, and each file restores byte-identical                                                                                                                                                                                                                                                                            |
+| `check:changed --base v2026.12.16` | 40 lanes, 39 ok, 1 failed, in 865 s, 0 ENOENT. The failure is the dead-export scan: 22 entries (15 production, 7 full-tree), the same 22 as at 12.15. Each is exported at the head and at the live `fff67d9d8ec6`, and by no file of bare 12.16 (`deadcmp.py`)                                                                                                                                                                                                                                                                                                                         |
+| `check:schema-reader-floor`        | rc 0 with base `fff67d9d8ec6`, `v2026.12.15` and `v2026.12.16`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Overlap tests                      | 705 files: the 576 of the 12.15 run, the 41 #226407 and 54 #222904 files, every test among the 32 both-sides paths (6), the tests that import one of their 17 code files (110 of 264; past 15 importers per file, the same directory only) and the carry's own tests (230); 707 in all less 2 `.live.test.ts` files. Run as `pnpm test <20 files> --maxWorkers=1`, 36 groups, 14:28-16:04Z, at a 1-minute load of 6-14. All 36 groups pass: 709 file runs passed and 11 skipped (some files run in two Vitest projects), 11,180 tests passed, 0 failed, 91 skipped, 1 expected failure |
+| Red classification                 | No red, so none to compare with bare 12.16. Among the skips, `spawn-broker/host.test.ts` (the file of the `host.ts` conflict) skips its 12 native-transport cases: alone, the head and bare 12.16 each pass 4 and skip 12, so the skip is this host's. The conflict there is an import line, which the 4 passing cases load                                                                                                                                                                                                                                                            |
+
+**Not done:**
+
+- No full suite at the head; the overlap set above is the test proof.
+- No live proof. No Gateway ran with the bots' configs or a copy of their state.
+- The bots' configs, Node version, Telegram account keys and live `schema_meta` were not read.
+- The spawn-broker native transport cases skip on the M4, so the `host.ts` import merge is proven by tsgo and by module
+  load only.
+- #190572's four commits after 2026-12-15 are not carried (table above).
+- No push, no PR comment, no kit, and nothing changed on mac-mini or rh-bot.
+
+**For Alex before a deploy (12.16):**
+
+- **Restart-only.** Schemas unchanged (agent 48, state 42), no first-start migration, and a rollback to `fff67d9d8ec6`
+  is a tree swap. A backup of each bot's state and agent SQLite files (Gateway stopped, WAL included) is still the
+  usual precaution; no migration needs it.
+- **#190572.** Its head has four commits the bots do not run (above): a destination alias judged only when it names
+  another conversation, a chat-bound turn may rename any topic in it, and the Feishu and operator-Telegram fixes for
+  ClawSweeper's P2 findings. They matter only where `tools.message.crossContext` confinement is on.
+- **Node.** 12.16 recommends Node 26.15.1 (CVE-2026-143945, remote code execution through `JSON.parse`); older Node
+  only warns.
+- **Behavior the bots will see**, from the commits: a failed cron run that may have made changes is not retried and
+  says so; Telegram per-account group settings follow the receiving bot, and Telegram account lookups use canonical
+  account ids (an id that is not a valid account id matches nothing, so the kit should check the bots' account keys);
+  "allow always" exec approvals no longer apply after a `cd` out of the approved directory; a workspace `.env` no
+  longer sets `TMPDIR`, `TMP`, `TEMP` or `NODE_COMPILE_CACHE`; restart resume skips commands whose reply was sent and
+  does not re-ask completed tasks.
+- The 12.12 open decisions and the 12.15 failure-presentation question stand. #226407 stays carried; #227704 is not.
+
+### #222904 carried on 12.16 at db5a9e7f3ccf (2026-12-19)
+
+Alex's ruling (above) folds #222904, carried on 12.15 as `4597cd66fbd7` (notes `2dae73cdb5ee`, branch
+`upgrade-v2026.12.15-p222904` in `c68acf-carry222904`, never deployed), into this carry. Re-read live at 14:42Z,
+comments first: the head is still `db5a9e7f3ccf` (updated 2026-12-15T09:09Z), open, with no reviews; the comments are
+ClawSweeper's acknowledgement, "Codex review: passed", the author's proof update and a re-review acknowledgement.
+
+- 12.16 still has the defect: `readOpenClawIdProfileLinksInDatabase` in `user-profile-openclaw-id.read.ts` selects
+  `verified_email_json` unguarded (12.16 lines 136-143, and the same in the identity reader at lines 49-81). The three
+  files are byte-identical at 12.15, 12.16, the base, upstream main (`08dbbb024d3c`, fetched 13:53Z, and
+  `e8c6a88d886`, 14:34Z) and the PR's parent; no 12.16 commit mentions the column.
+- The carry: `55a73a44ae50`, "port(v2026.12.16): carry upstream #222904 at db5a9e7f3ccf", on the merge.
+  `git cherry-pick --no-commit db5a9e7f3ccf` applied without conflicts; its added and removed lines equal the PR's net
+  diff (`f697cf1026a5..db5a9e7f3ccf`), and all 3 blobs equal the PR head's and `4597cd66fbd7`'s. 3 files, +78/-5. The
+  merge's test list includes the 54 neighbor suites the 12.15 port ran.
+- Red/green on the head, 16:04-16:06Z: the PR's case "reads and writes older v42 databases whose
+  user_profile_identities lacks verified_email_json", and the 12.15 scratch test (never committed) that records the
+  owner's participant through `recordSessionParticipantBestEffort` on a v42 state store without the column.
+  - Green: the PR file passes 6 of 6; the scratch test passes with 0 `onError` calls.
+  - Red (`read.ts` and `worker.ts` at the merge `c9bf84b592ef`, then restored byte-identical): the PR case fails (5 of 6
+    pass) with `no such column: "verified_email_json"`; the scratch test fails with the bots' log text, `agent
+    participant persistence failed: Error: no such column: "verified_email_json"`, raised through the SQLite worker
+    broker's reply.
+  - The overlap run above includes the 54 neighbor files and passes them; `tsgo:core` and `tsgo:core:test` are clean
+    and report a plant in `read.ts` and in `user-profile-openclaw-id.test.ts`.
+- Deploy: restart-only (no schema version, migration, Doctor, startup, config schema or config docs file). Marker:
+  `.as("verified_email_json")` is in 2 places in the head's source and 0 in 12.16's; the head's build emits it as
+  ``.as(`verified_email_json`)`` in 7 bundles.
+- Upstream may fix this differently: root `AGENTS.md` calls per-call schema checks legacy ("never add more"), and
+  this fix adds a `tableHasColumn` read per call. Drop the carry when upstream lands any fix for #211218.
