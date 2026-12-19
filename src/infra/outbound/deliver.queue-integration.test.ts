@@ -53,6 +53,7 @@ import * as queueStorage from "./delivery-queue-storage.js";
 import {
   claimDeliveryPlatformSendAttempt,
   enqueueDeliveryOnce,
+  findDeliveryIntentOwner,
   markDeliveryPlatformOutcomeUnknown,
   markDeliveryPlatformSendAttemptStarted,
   reserveDeliveryAttempt,
@@ -413,6 +414,8 @@ describe("durable outbound queue delivery", () => {
   });
 
   it("refuses a bounded receipt its delivery intent cannot own before sending", async () => {
+    const auditEvents: TrustedMessageAuditEvent[] = [];
+    onTrustedMessageAuditEvent((event) => auditEvents.push(event));
     const sendMatrix = vi.fn().mockResolvedValue({ messageId: "unowned-receipt-message" });
     const deliveryIntentId = "restart-resume:unowned-receipt";
 
@@ -428,9 +431,8 @@ describe("durable outbound queue delivery", () => {
       }),
     ).rejects.toThrow(`Invalid bounded delivery completion retention: ${deliveryIntentId}`);
     expect(sendMatrix).not.toHaveBeenCalled();
-    expect(
-      getDeliveryQueueEntryStatus(OUTBOUND_DELIVERY_QUEUE_NAME, deliveryIntentId, tmpDir),
-    ).toBeUndefined();
+    expect(auditEvents).toMatchObject([{ outcome: "failed", failureStage: "queue" }]);
+    await expect(findDeliveryIntentOwner(deliveryIntentId, tmpDir)).resolves.toBeNull();
   });
 
   it.each(["returned", "thrown"] as const)(
