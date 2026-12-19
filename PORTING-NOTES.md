@@ -8797,4 +8797,14 @@ the 12.16 deploy, and open an upstream PR with an issue. The investigation is th
 - Marker: `main-session-restart-recovery:restart-resume:` is in the head's `session-event-handoff.ts`; the 12.16 carry
   build at `e03a3b6a98bf` has it in 0 `dist` files (and the old `restart-resume:${` key in
   `session-event-handoff-*.mjs`).
+- Follow-up carry, `e438a2eff0bd`, "port(v2026.12.16): check bounded completion retention before claiming stable
+  preparation", from `ec0b98120ac5` on the same branch (2026-12-19, for ClawSweeper's P2 on upstream PR #228333). The
+  retention check above ran inside the stable preparation claim, so a refused stable intent left a pending
+  `outbound-preparing-v1` row that outbound recovery never reads. It now runs in `runOutboundDeliveryWithIntent`, before
+  the active delivery claim and the preparation claim, with the same replay exemption and the same failed queue-stage
+  audit event. All eight bounded-retention producers here key inside their own prefix, so none reaches the refusal and
+  the bots' behavior does not change. Cherry-picked without conflicts; its added and removed lines equal the fix's (64).
+  The queue row now asserts one failed `queue` audit event and `findDeliveryIntentOwner` returning null; with
+  `deliver-queue.ts` at `5e2eb9d7bbb4` (restored byte-identical) it fails on the leftover `outbound-preparing-v1` /
+  `pending` owner. The same 121 files: 121 passed, 1,623 tests passed, 0 failed (8 Vitest shards, 426 s).
 - Drop the carry when upstream lands a fix for this.
