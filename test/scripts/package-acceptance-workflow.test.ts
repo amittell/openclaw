@@ -2726,7 +2726,7 @@ exec ${shellEscape(bash)} "$@"
       const steps = job.steps ?? [];
       const setup = workflowStep(job, "Setup admission Node.js");
       expect(setup.if).toBeUndefined();
-      expect(setup.env).toMatchObject({ REQUESTED_NODE_VERSION: "24.22.1" });
+      expect(setup.env).toMatchObject({ REQUESTED_NODE_VERSION: "24.24.0" });
       expect(setup.run).toContain(
         `source ${toolingRoot}/.github/actions/setup-pnpm-store-cache/ensure-node.sh`,
       );
@@ -8352,7 +8352,7 @@ test "$package_manager" = "pnpm@12.1.0"
     expect(hydrateNode.run).toContain(
       "source .github/actions/setup-pnpm-store-cache/ensure-node.sh",
     );
-    expect(hydrateNode.run).toContain('openclaw_ensure_node "24.22.1"');
+    expect(hydrateNode.run).toContain('openclaw_ensure_node "24.24.0"');
     const hydratePnpm = workflowStep(hydrate, "Setup pnpm and dependencies");
     expect(hydratePnpm.if).toBeUndefined();
     expect(hydratePnpm.run).toContain('corepack enable --install-directory "$PNPM_HOME"');
@@ -8819,38 +8819,34 @@ test "$package_manager" = "pnpm@12.1.0"
       runPackageAcceptanceProfile({ suiteProfile: "full" }).outputs.include_release_path_suites,
     ).toBe("true");
     expect(workflow).not.toContain("telegram_mode requires source=npm");
-    expectTextToIncludeAll(workflow, [
-      "uses: ./.github/workflows/npm-telegram-beta-e2e.yml",
-      "package_artifact_digest: ${{ needs.resolve_package.outputs.package_artifact_digest }}",
-      "package_artifact_id: ${{ needs.resolve_package.outputs.package_artifact_id }}",
-      "package_artifact_run_attempt: ${{ needs.resolve_package.outputs.package_artifact_run_attempt }}",
-      "package_artifact_run_id: ${{ needs.resolve_package.outputs.package_artifact_run_id }}",
-      "package_file_name: ${{ needs.resolve_package.outputs.package_file_name }}",
-      "package_sha256: ${{ needs.resolve_package.outputs.package_sha256 }}",
-      "package_source_sha: ${{ needs.resolve_package.outputs.package_source_sha }}",
-      "package_version: ${{ needs.resolve_package.outputs.package_version }}",
-      "telegram_scenarios:",
-    ]);
-    expect(packageTelegram.with?.scenario).toBe(
-      "${{ needs.resolve_package.outputs.telegram_scenarios }}",
+    expect(parsedWorkflow.jobs?.resolve_package?.outputs?.telegram_scenarios).toBe(
+      "${{ steps.profile.outputs.telegram_scenarios }}",
     );
+    expect(packageTelegram.uses).toBe("./.github/workflows/npm-telegram-beta-e2e.yml");
+    expect(packageTelegram.with).toMatchObject({
+      package_artifact_name: "${{ needs.resolve_package.outputs.package_artifact_name }}",
+      package_artifact_digest: "${{ needs.resolve_package.outputs.package_artifact_digest }}",
+      package_artifact_id: "${{ needs.resolve_package.outputs.package_artifact_id }}",
+      package_artifact_run_attempt:
+        "${{ needs.resolve_package.outputs.package_artifact_run_attempt }}",
+      package_artifact_run_id: "${{ needs.resolve_package.outputs.package_artifact_run_id }}",
+      package_file_name: "${{ needs.resolve_package.outputs.package_file_name }}",
+      package_sha256: "${{ needs.resolve_package.outputs.package_sha256 }}",
+      package_source_sha: "${{ needs.resolve_package.outputs.package_source_sha }}",
+      package_version: "${{ needs.resolve_package.outputs.package_version }}",
+      package_label: "openclaw@${{ needs.resolve_package.outputs.package_version }}",
+      harness_ref: "${{ needs.resolve_package.outputs.tooling_sha }}",
+      provider_mode: "${{ needs.resolve_package.outputs.telegram_mode }}",
+      scenario: "${{ needs.resolve_package.outputs.telegram_scenarios }}",
+    });
     expect(packageTelegram.with?.advisory).toBeUndefined();
     expect(packageTelegram.with).not.toHaveProperty("allow_older_binary_destructive_actions");
-    expect(workflow).toContain(
-      "package_label: openclaw@${{ needs.resolve_package.outputs.package_version }}",
-    );
     expect(npmTelegramWorkflow).toContain("package_artifact_run_id:");
     expect(npmTelegramWorkflow).toContain("Download package-under-test artifact from release run");
     expect(npmTelegramWorkflow).toContain("run-id: ${{ inputs.package_artifact_run_id }}");
     expect(npmTelegramWorkflow).toContain("github-token: ${{ github.token }}");
-    expect(workflow).toContain(
-      "package_source_sha: ${{ steps.resolve.outputs.package_source_sha }}",
-    );
-    expect(packageTelegram.with?.harness_ref).toBe(
-      "${{ needs.resolve_package.outputs.tooling_sha }}",
-    );
-    expect(packageTelegram.with?.package_source_sha).toBe(
-      "${{ needs.resolve_package.outputs.package_source_sha }}",
+    expect(parsedWorkflow.jobs?.resolve_package?.outputs?.package_source_sha).toBe(
+      "${{ steps.resolve.outputs.package_source_sha }}",
     );
     const registryInputs = {
       prepublish_plugin_registry_artifact_name:
@@ -11206,6 +11202,8 @@ describe("package artifact reuse", () => {
       "OPENCLAW_LIVE_OWNER_ASSIGNMENT",
       "OPENCLAW_LIVE_RESEARCH_ACCEPTANCE",
       "OPENCLAW_LIVE_CODEX_HARNESS_AUTH",
+      "OPENCLAW_LIVE_KNOWLEDGE_SCRIBE_MODEL",
+      "OPENCLAW_LIVE_KNOWLEDGE_RESTART_MODEL",
       "OPENCLAW_LIVE_CODEX_HARNESS_MODEL",
     ];
     const result = spawnSync("bash", ["-c", ["node() { env; };", suite.command].join("\n")], {
@@ -11228,6 +11226,8 @@ describe("package artifact reuse", () => {
       OPENCLAW_LIVE_OWNER_ASSIGNMENT: "1",
       OPENCLAW_LIVE_RESEARCH_ACCEPTANCE: "1",
       OPENCLAW_LIVE_CODEX_HARNESS_AUTH: "api-key",
+      OPENCLAW_LIVE_KNOWLEDGE_SCRIBE_MODEL: "openai/gpt-5.6-luna",
+      OPENCLAW_LIVE_KNOWLEDGE_RESTART_MODEL: "openai/gpt-5.6-luna",
       OPENCLAW_LIVE_CODEX_HARNESS_MODEL: "openai/gpt-5.6-luna",
     });
     expect(suite.profiles).toBe("stable full");
@@ -11370,7 +11370,7 @@ describe("package artifact reuse", () => {
       "command: OPENCLAW_LIVE_CODEX_HARNESS=1 OPENCLAW_LIVE_CODEX_HARNESS_AUTH=api-key node .release-harness/scripts/test-live-shard.mjs native-live-src-gateway-backends",
       "suite_id: native-live-src-infra",
       "command: OPENCLAW_LIVE_APNS_REACHABILITY=1 OPENCLAW_LIVE_SESSION_EVENT_WAKE=1 node .release-harness/scripts/test-live-shard.mjs native-live-src-infra",
-      "command: OPENCLAW_LIVE_CODEX_NODE_EXEC_TIMEOUT=1 OPENCLAW_LIVE_CODEX_GOAL_RESUME=1 OPENCLAW_LIVE_OWNER_ASSIGNMENT=1 OPENCLAW_LIVE_RESEARCH_ACCEPTANCE=1 OPENCLAW_LIVE_CODEX_HARNESS_AUTH=api-key OPENCLAW_LIVE_CODEX_HARNESS_MODEL=openai/gpt-5.6-luna node .release-harness/scripts/test-live-shard.mjs native-live-test",
+      "command: OPENCLAW_LIVE_CODEX_NODE_EXEC_TIMEOUT=1 OPENCLAW_LIVE_CODEX_GOAL_RESUME=1 OPENCLAW_LIVE_OWNER_ASSIGNMENT=1 OPENCLAW_LIVE_RESEARCH_ACCEPTANCE=1 OPENCLAW_LIVE_CODEX_HARNESS_AUTH=api-key OPENCLAW_LIVE_KNOWLEDGE_SCRIBE_MODEL=openai/gpt-5.6-luna OPENCLAW_LIVE_KNOWLEDGE_RESTART_MODEL=openai/gpt-5.6-luna OPENCLAW_LIVE_CODEX_HARNESS_MODEL=openai/gpt-5.6-luna node .release-harness/scripts/test-live-shard.mjs native-live-test",
       "suite_id: native-live-src-gateway-profiles-anthropic-smoke",
       "suite_id: native-live-src-gateway-profiles-anthropic-opus",
       "suite_id: native-live-src-gateway-profiles-anthropic-sonnet-haiku",
@@ -16315,10 +16315,10 @@ ${operation} plugin-clawhub-new.yml 123 "${expectedSha}" || status=$?
         run_live_matrix: ["authorize_actor", "validate_selected_ref"],
       },
       [PERFORMANCE_WORKFLOW]: {
-        kova: ["resolve_target"],
+        qa_lab: ["resolve_target"],
         source_performance: ["resolve_target"],
-        publish: ["resolve_target", "kova", "source_performance"],
-        artifact_only_guard: ["resolve_target", "kova", "publish"],
+        publish: ["resolve_target", "qa_lab", "source_performance"],
+        artifact_only_guard: ["resolve_target", "qa_lab", "publish"],
       },
       [FULL_RELEASE_VALIDATION_WORKFLOW]: {
         evidence_reuse: ["resolve_target"],

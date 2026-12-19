@@ -118,6 +118,11 @@ export function* assembleOpenClawCodingTools(
       ? resolveSessionAgentId({ config: options.config, sessionKey: options.runSessionKey })
       : agentId);
   const executionSessionKey = options?.runSessionKey ?? options?.sessionKey;
+  const spillOwner =
+    options?.spillOwner ??
+    (executionAgentId && options?.sessionId
+      ? { agentId: executionAgentId, sessionId: options.sessionId }
+      : undefined);
   const attachmentReadRoot = subagentAttachmentRootForRun(executionAgentId, executionSessionKey);
 
   const toolSearchConfig = options?.toolSearchConfig
@@ -235,7 +240,7 @@ export function* assembleOpenClawCodingTools(
       ? yield {
           coreTools: {
             abortSignal: options?.abortSignal,
-            spillOwner: options?.spillOwner,
+            spillOwner,
             prepareHostFileMutation: options?.prepareHostFileMutation,
             attachmentReadRoot,
             codingRoot,
@@ -252,7 +257,7 @@ export function* assembleOpenClawCodingTools(
             execDefaults: {
               ...options?.exec,
               ...effectiveExecPolicy,
-              spillOwner: options?.spillOwner,
+              spillOwner,
               config: options?.exec?.config ?? options?.config,
               preparedRunEnvironment: options?.exec?.preparedRunEnvironment,
               reviewer: options?.exec?.reviewer ?? execConfig.reviewer,
@@ -364,6 +369,7 @@ export function* assembleOpenClawCodingTools(
   let messageToolAvailable = true;
   const pluginToolOptions = {
     ...options,
+    spillOwner,
     toolBindings: bindMemoryImportWorkspace(options?.toolBindings, sandbox),
     listingClientCaps,
     retainUnavailableMessageTool: true,

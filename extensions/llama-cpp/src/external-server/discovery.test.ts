@@ -278,6 +278,8 @@ it("seeds verified router facts only in explicit replace mode and refreshes with
 
       const savedModels = provider.models;
       for (const route of [
+        { baseUrl },
+        { baseUrl: `${baseUrl}/v1?pool=other` },
         { baseUrl: `${baseUrl}/other/v1` },
         { api: "openai-responses" as const },
       ]) {
@@ -293,8 +295,56 @@ it("seeds verified router facts only in explicit replace mode and refreshes with
       );
       expect(await refreshModel()).toMatchObject(facts(24000, false, 16000));
       expect(propsRequests).toEqual(
-        ["a", "a", "b", "b", "b", "b"].map((id) => `?model=model-${id}&autoload=false`),
+        ["a", "a", "b", "b", "b", "b", "b", "b"].map((id) => `?model=model-${id}&autoload=false`),
       );
     },
   );
 });
+
+it.each([false, true])(
+  "separates compatible context fields from active slots (defaults: %s)",
+  async (useRuntimeDefaults) => {
+    const props: string[] = [];
+    await withDiscovery(
+      ({ url }) => {
+        if (url === "/models") {
+          const status = { value: "unloaded" };
+          return {
+            data: [
+              { id: "ready", context_window: 40960, status: { value: "loaded" } },
+              { id: "cold", context_size: 32768, status },
+              { id: "trained", meta: { n_ctx_train: 16384 }, context_window: 4096, status },
+              { id: "native", context_length: 65536, context_size: 8192, status },
+            ],
+          };
+        }
+        if (url?.startsWith("/props?")) {
+          props.push(url);
+          return { n_ctx: 4096 };
+        }
+        return {};
+      },
+      async (baseUrl) => {
+        for (const server of [undefined, LLAMA_APP_SERVER]) {
+          props.length = 0;
+          const listing = await discoverLlamaServer({ baseUrl, server, useRuntimeDefaults });
+          expect(
+            listing.kind === "success" &&
+              Object.fromEntries(
+                listing.models.map(({ config }) => [
+                  config.id,
+                  [config.contextWindow, config.contextTokens],
+                ]),
+              ),
+          ).toEqual({
+            ready: [40960, 4096],
+            cold: [32768, undefined],
+            trained: [16384, undefined],
+            native: [65536, undefined],
+          });
+          expect(props).toEqual(["/props?model=ready&autoload=false"]);
+        }
+      },
+    );
+  },
+);

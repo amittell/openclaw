@@ -170,6 +170,7 @@ export type CronServiceDeps = {
       contextKey?: string;
       deliver?: false;
       skipRepairAfterPost?: true;
+      plainOnly?: true;
       requireExactSessionKey?: true;
       deliveryContext?: DeliveryContext;
       expectedTarget?: SessionEventTarget;
@@ -231,6 +232,7 @@ export type CronServiceDeps = {
     abortSignal?: AbortSignal;
     onExecutionStarted?: (info?: CronAgentExecutionStarted) => void;
     onExecutionPhase?: (info: CronAgentExecutionPhaseUpdate) => void;
+    onPotentialSideEffects?: () => void;
     onLaneWait?: (info?: { waiting?: boolean }) => void;
     providerRunSlot?: import("./timer-execution-timeout.js").CronProviderRunSlot;
     executionIdentity?: CronExecutionIdentityAdmission;
@@ -253,6 +255,7 @@ export type CronServiceDeps = {
     deliveryAttemptFence: CronCompletionDeliveryFence | null;
     onExecutionStarted?: (info?: CronAgentExecutionStarted) => void;
     onExecutionPhase?: (info: CronAgentExecutionPhaseUpdate) => void;
+    onPotentialSideEffects?: () => void;
     onLaneWait?: (info?: { waiting?: boolean }) => void;
     providerRunSlot?: import("./timer-execution-timeout.js").CronProviderRunSlot;
     executionIdentity?: CronExecutionIdentityAdmission;

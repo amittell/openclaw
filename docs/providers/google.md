@@ -194,6 +194,14 @@ calling, structured outputs, and search grounding. It uses implicit context
 caching only: explicit `cachedContents` handles and the Live API are not
 supported. See [Google's model documentation](https://ai.google.dev/gemini-api/docs/models/gemini-4-argon).
 
+## Gemini Helium
+
+`google/gemini-helium` (alias `google/gemini-4-helium`) supports a 1,048,576-token
+context and 65,536 output tokens, with implicit caching only. Per million tokens,
+input costs $1.50, output $7.50, and cached input $0.075. Google now displays
+Gemini Hydrogen, Neon, and Carbon without the generation number. Their existing
+model IDs do not change.
+
 ## Gemini 4 Hydrogen
 
 `google/gemini-4-hydrogen` has a 1,048,576-token context window shared by input
@@ -315,15 +323,19 @@ Gemini web search reuses `models.providers.google.baseUrl`. See
 [Gemini search](/tools/gemini-search) for the provider-specific tool behavior.
 
 <Tip>
-Gemini 3 and Gemini 4 models use `thinkingLevel` rather than `thinkingBudget`.
+Gemini 3, Gemini 4, and Gemini Helium use `thinkingLevel` rather than `thinkingBudget`.
 OpenClaw maps these models and `gemini-*-latest` alias reasoning controls to
 `thinkingLevel` so default/low-latency runs do not send disabled
 `thinkingBudget` values.
 
 `/think adaptive` keeps Google's dynamic thinking semantics instead of choosing
-a fixed OpenClaw level. Gemini 3 and Gemini 4 omit a fixed `thinkingLevel` so
+a fixed OpenClaw level. Gemini 3, Gemini 4, and Gemini Helium omit a fixed `thinkingLevel` so
 Google can choose the level; Gemini 2.5 sends Google's dynamic sentinel
 `thinkingBudget: -1`.
+
+Gemini Helium supports `minimal`, `low`, `medium`, `high` (Google's default),
+and `xhigh`; `off` sends `minimal`. On GenerateContent and Vertex AI requests,
+`xhigh` sends `high`.
 
 Gemini 4 Argon supports `low`, `medium`, and `high`. OpenClaw maps `minimal` and
 `off` to `low`, because thinking cannot be fully disabled on this model.
@@ -378,15 +390,22 @@ See [Image Generation](/tools/image-generation) for shared tool parameters, prov
 
 ## Video generation
 
-The bundled `google` plugin also registers video generation through the shared
-`video_generate` tool.
+Select `google/gemini-omni-1.2-flash` for a single request or configure it as a primary model or fallback. A Gemini API key alone never selects Google for video.
 
-- Default video model: `google/veo-3.1-fast-generate-preview`
-- Modes: text-to-video, image-to-video, and single-video reference flows
-- Supports `aspectRatio` (`16:9`, `9:16`) and `resolution` (`720P`, `1080P`); audio output is not supported by Veo today
-- Supported durations: **4, 6, or 8 seconds** (other values snap to the nearest allowed value)
+| Setting    | Value                                                                                                                                                             |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Access     | Paid Gemini API project ([pricing](https://aistudio.google.com/docs/pricing#gemini-omni-1.2-flash))                                                               |
+| Inputs     | Text and optionally one local image. Remote image URLs and video inputs are unsupported.                                                                          |
+| Image role | `first_frame` (default) asks Omni to start with the image, without guaranteeing a match. `reference_image` guides style and subject. `last_frame` is unsupported. |
+| Options    | `aspectRatio` (`16:9`, `9:16`), `resolution` (`360P`, `720P`, `1080P`, `4K`)                                                                                      |
+| Duration   | 3 to 15 seconds, rounded to the nearest supported value. Omni defaults to 10 seconds.                                                                             |
+| Audio      | Always generated. OpenClaw reports the `audio` option as ignored.                                                                                                 |
 
-To use Google as the default video provider:
+Google stores the prompt and any reference image because URI delivery requires a stored interaction. Review [Google's retention policy](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) before sending private material.
+
+Replace retired `google/veo-*` selections with Omni. OpenClaw rejects them before sending a request. If you set `models.providers.google.baseUrl`, the endpoint must support both Interactions and Files for creation, status checks, and download. Veo-only proxies cannot serve Omni.
+
+To make Omni the primary video model, use this configuration.
 
 ```json5
 {
@@ -394,7 +413,7 @@ To use Google as the default video provider:
     defaults: {
       mediaModels: {
         video: {
-          primary: "google/veo-3.1-fast-generate-preview",
+          primary: "google/gemini-omni-1.2-flash",
         },
       },
     },
@@ -402,9 +421,7 @@ To use Google as the default video provider:
 }
 ```
 
-<Note>
-See [Video Generation](/tools/video-generation) for shared tool parameters, provider selection, and failover behavior.
-</Note>
+See [Video generation](/tools/video-generation).
 
 ## Music generation
 
@@ -720,7 +737,7 @@ roundtrip; pass `--openai-audio-cycles 3` for a short repeated lifecycle soak.
 ## Advanced configuration
 
 <AccordionGroup>
-  <Accordion title="Gemini Interactions API (stateless)">
+  <Accordion title="Gemini text interactions (stateless)">
     Gemini text models use the Interactions API by default on the API-key
     `google` provider when the effective base URL is the official Google AI Studio
     endpoint. This covers Flash, Flash-Lite, Pro, the default `google/gemini-4-argon`,

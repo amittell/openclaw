@@ -9,9 +9,11 @@ import { resolveSqliteTranscriptReadScope } from "../../config/sessions/session-
 import { loadTranscriptReadSnapshotSync } from "../../config/sessions/session-accessor.sqlite-read.js";
 import type { SessionTranscriptRuntimeTarget } from "../../config/sessions/session-accessor.types.js";
 import { assertCurrentSessionTranscriptHeader } from "../../config/sessions/session-entry-codec.js";
+import { cloneTranscriptView } from "../../config/sessions/transcript-snapshot.js";
 import { captureSessionTranscriptTargetBinding } from "../../config/sessions/transcript-target-binding.js";
 import type { SessionEntry as SessionMetadata } from "../../config/sessions/types.js";
 import { CURRENT_SESSION_VERSION } from "../../config/sessions/version.js";
+import { materializeErrorStack } from "../../infra/error-graph-internal.js";
 import {
   buildSessionTree,
   isIndexedSessionEntry,
@@ -270,6 +272,16 @@ export class SessionManagerCore extends SessionManagerNavigation {
       appendParentId: this.appendParentId,
       appendMode: this.appendMode,
       pendingDeliberateAppend: this.pendingDeliberateAppend,
+    };
+  }
+
+  protected cloneTranscriptView() {
+    const { cacheTtlProjectionPrefixes, ...view } = this.captureTranscriptView();
+    return {
+      ...cloneTranscriptView(view),
+      cacheTtlProjectionPrefixes: cacheTtlProjectionPrefixes?.map((prefix) =>
+        Object.isFrozen(prefix.entries) ? prefix : cloneTranscriptView(prefix),
+      ),
     };
   }
 
@@ -630,9 +642,9 @@ export class SessionManagerCore extends SessionManagerNavigation {
     this.boundedParentIds.clear();
     this.boundedFirstKeptById.clear();
     this.cacheTtlProjectionPrefixes = undefined;
-    this.invalidateTranscriptView(
-      new Error("Session transcript view was released when its turn ended"),
-    );
+    const error = new Error("Session transcript view was released when its turn ended");
+    this.invalidateTranscriptView(error);
+    materializeErrorStack(error);
   }
 
   override getBranch(fromId?: string): SessionEntry[] {

@@ -164,7 +164,9 @@ export async function handleEmbeddedAssistantFailure(input: {
   const authFailure = isAuthAssistantError(failedAssistant);
   const rateLimitFailure = isRateLimitAssistantError(failedAssistant);
   const billingFailure = isBillingAssistantError(failedAssistant);
-  const failoverFailure = isFailoverAssistantError(failedAssistant);
+  const failoverFailure = isFailoverAssistantError(failedAssistant, {
+    providerOwner: input.providerOwner,
+  });
   const assistantFailoverReason = classifyAssistantFailoverReason(failedAssistant, {
     providerOwner: input.providerOwner,
   });
@@ -378,6 +380,7 @@ export async function handleEmbeddedAssistantFailure(input: {
       fallbackConfigured: runInput.fallbackConfigured,
       failoverFailure,
       failoverReason: assistantFailoverReason,
+      failoverCode: failedAssistant?.errorCode,
       errorMessage: failedAssistant?.errorMessage,
       harnessOwnsTransport: runtime.pluginHarnessOwnsTransport,
       listedModelRejected: listedModelRejection,

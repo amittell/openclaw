@@ -18,7 +18,6 @@ import {
   resolveRuntimeWorkerUrl,
 } from "../../infra/runtime-worker-url.js";
 import { createDeferredCore } from "../../shared/deferred.js";
-import type { SpawnInitiation } from "../spawn-initiation.js";
 import { getSpawnBrokerAdmission } from "./admission.js";
 import { waitForBrokerChildCompletion } from "./child-completion.js";
 import {
@@ -39,7 +38,12 @@ import type {
   SpawnBrokerHost,
   SpawnBrokerHostOptions,
 } from "./host-contract.js";
-import { BrokerIpcAdmissionError, createBrokerReceiver, createBrokerSender } from "./ipc.js";
+import {
+  BrokerIpcAdmissionError,
+  createBrokerReceiver,
+  createBrokerSender,
+  type BrokerSpawnInitiation,
+} from "./ipc.js";
 import { drainUntrackedPipe } from "./pipe.js";
 import {
   childCapacityError,
@@ -84,7 +88,7 @@ class BrokerHost implements SpawnBrokerHost {
     | ((
         message: HostRequest,
         handle?: SendHandle,
-        initiateSpawn?: SpawnInitiation,
+        initiateSpawn?: BrokerSpawnInitiation,
       ) => Promise<void>)
     | undefined;
   private readiness = createDeferredCore();
@@ -246,7 +250,7 @@ class BrokerHost implements SpawnBrokerHost {
 
   private admit(
     message: Extract<BrokerRequest, { type: "spawn" | "prepare-spawn" | "spawn-execa" }>,
-    initiateSpawn?: SpawnInitiation,
+    initiateSpawn?: BrokerSpawnInitiation,
   ): Request {
     if (this.resourceAuthority?.attachmentsOnly) {
       throw new SpawnBrokerError("Attachment-only broker cannot run commands");
@@ -337,7 +341,7 @@ class BrokerHost implements SpawnBrokerHost {
   private transmit(
     message: HostRequest,
     handle?: SendHandle,
-    initiateSpawn?: SpawnInitiation,
+    initiateSpawn?: BrokerSpawnInitiation,
   ): Promise<void> {
     if (!this.available || !this.sendMessage) {
       return Promise.reject(new SpawnBrokerError("Spawn broker is unavailable"));

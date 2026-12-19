@@ -722,6 +722,7 @@ async function completeEmbeddedRun(
           ? undefined
           : input.prepared.finalAssistantRawText,
         replayInvalid,
+        ...(input.replayState.hadPotentialSideEffects ? { hadPotentialSideEffects: true } : {}),
         livenessState,
         stopReason,
         completion: {

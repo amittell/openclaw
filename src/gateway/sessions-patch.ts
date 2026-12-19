@@ -52,7 +52,11 @@ import {
   buildSessionCreationStamp,
   type SessionCreatedVia,
 } from "../config/sessions/session-entry-provenance.js";
-import { createAgentPatchedSessionModelFallback } from "../config/sessions/session-model-fallback.js";
+import {
+  advancePendingModelFallback,
+  createAgentPatchedSessionModelFallback,
+  realignModelFallbackPreferences,
+} from "../config/sessions/session-model-fallback.js";
 import { projectCanonicalSessionEntryShape } from "../config/sessions/store-entry-shape.js";
 import type { SessionAcpMeta } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -482,7 +486,7 @@ function* projectSessionPatchSteps(
     const speedModel = resolveSessionSpeedModelRef(cfg, existing, sessionAgentId);
     const agentModelFallback = isAgentSessionModelPatchOrigin()
       ? next.modelFallback?.source === "agent-patch"
-        ? { ...next.modelFallback, ts: Math.max(now, next.modelFallback.ts + 1) }
+        ? advancePendingModelFallback(next.modelFallback, existing?.fastMode, now)
         : previousModel &&
           createAgentPatchedSessionModelFallback({
             ...previousModel,
@@ -670,16 +674,8 @@ function* projectSessionPatchSteps(
     return invalid(contextWindowPatch.error);
   }
 
-  if (
-    next.modelFallback?.source === "agent-patch" &&
-    !("model" in patch) &&
-    ("thinkingLevel" in patch || "contextWindow" in patch)
-  ) {
-    next.modelFallback = {
-      ...next.modelFallback,
-      ...("thinkingLevel" in patch ? { prevThinkingLevel: next.thinkingLevel } : {}),
-      ...("contextWindow" in patch ? { prevContextWindow: next.contextWindow } : {}),
-    };
+  if (!("model" in patch)) {
+    realignModelFallbackPreferences(next, Object.keys(patch));
   }
 
   const deliveryPreferenceError =
