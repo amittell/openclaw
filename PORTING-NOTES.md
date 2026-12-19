@@ -8756,3 +8756,45 @@ ClawSweeper's acknowledgement, "Codex review: passed", the author's proof update
   ``.as(`verified_email_json`)`` in 7 bundles.
 - Upstream may fix this differently: root `AGENTS.md` calls per-call schema checks legacy ("never add more"), and
   this fix adds a `tableHasColumn` read per call. Drop the carry when upstream lands any fix for #211218.
+
+### Restart-resume notice ack fix carried on 12.16 (2026-12-19)
+
+Alex's ruling (alexm/openclaw room #1047, 2026-12-19 18:54Z): fix the restart-resume delivery ack bug, fold the fix into
+the 12.16 deploy, and open an upstream PR with an issue. The investigation is the lead's `rrack/report.md`.
+
+- The defect: the "Resumed after gateway restart." notice (#222423, `77e416a1404c`, 2026-12-14) goes through the
+  Gateway's lifecycle `sendNotice`, which attaches a bounded completion retention with prefix
+  `main-session-restart-recovery:`, but the handoff keys it `restart-resume:<run>`. The queue accepts the row and refuses
+  the ack after the send (`Invalid bounded delivery completion retention`). On Telegram the row ends `failed` /
+  `completed_permanent` and counts in `openclaw health`'s delivery history forever; on Matrix (and by source Slack and
+  ClickClack) it stays `pending` / `unknown_after_send` and is reconciled again on every recovery pass.
+- Still present at upstream main `07fefa7ea776` (fetched 18:56Z, matching `git ls-remote`), v2026.12.16 and v2026.12.15;
+  absent from v2026.12.14 (no notice). 19 `gh search` queries found no issue or PR for it; only #225580's body names
+  the warning.
+- The fix, `85c8dab18ca4` on `fix/restart-resume-notice-ack` (based on `07fefa7ea776`, worktree `c68acf-rrack`, not
+  pushed): the handoff keys the notice `main-session-restart-recovery:restart-resume:<run>`, and
+  `runOutboundDeliveryWithQueue` refuses a new delivery (no `deliveryQueueId`) whose bounded completion retention its
+  intent id cannot own, before queueing or sending, with the kernel's parser. 4 files, +139/-3, two new test rows.
+- The carry: `7443e83828c3`, "port(v2026.12.16): carry the restart-resume notice ack fix", on `e03a3b6a98bf`.
+  `git cherry-pick --no-commit 85c8dab18ca4` applied without conflicts; its added and removed lines equal the fix's
+  (142).
+- Tests on the carry, the main list less the 4 files 12.16 does not have (`server.session-restart-shell`,
+  `session-restart-resume-admission-queue`, `session-restart-resume-bounded-admission` and the restart resume perf test):
+  121 files passed, 1,623 tests passed, 0 failed (8 Vitest shards, 1,392 s, at a 1-minute load of 8 to 23 from other
+  work). The two new rows pass. With `session-event-handoff.ts` and `deliver-queue.ts` put back to `e03a3b6a98bf` (then
+  restored byte-identical), both fail and the other 31 pass: the handoff row with `"status": "pending"` where
+  `completed` is expected, the queue row with `promise resolved ... instead of rejecting`.
+- Real behavior proof (on upstream main and the fix, not on this tree; the handoff key and the sender's retention are
+  the same here): isolated Gateway children from built `dist`, a Telegram DM and a Matrix DM (Crabline stand-in)
+  interrupted by SIGTERM and resumed. Main: Telegram row `failed` / `completed_permanent`, health `retainedCount` 1;
+  Matrix row `pending` / `unknown_after_send`, `retry_count` 3, the same transaction PUT 3 times. Fix: one send, row
+  `completed` / `completed_bounded`, no ack or recovery lines, nothing sent on two more restarts.
+- Update behavior: restart-only (no schema, config, migration or Doctor change). Rows an older build wrote are left
+  alone: a failed Telegram row stays in delivery history (the count stops growing); a pending row on a reconciling
+  channel keeps its old retention and keeps failing its ack on each retry (measured on Matrix: `retry_count` 3 to 4 after
+  one start of the fix). The rrack report counted 0 `restart-resume:%` rows on both bots around 2026-12-19 17:02Z;
+  not re-measured here.
+- Marker: `main-session-restart-recovery:restart-resume:` is in the head's `session-event-handoff.ts`; the 12.16 carry
+  build at `e03a3b6a98bf` has it in 0 `dist` files (and the old `restart-resume:${` key in
+  `session-event-handoff-*.mjs`).
+- Drop the carry when upstream lands a fix for this.
