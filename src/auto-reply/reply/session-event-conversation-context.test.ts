@@ -148,7 +148,7 @@ it.for([
         user.ChatType === "group" ? /group chat[^]*Activation: always-on/u : /direct conversation/u,
       );
       if (visibleReplies) {
-        expect(userBehavior).toContain("Normal final replies are private");
+        expect(userBehavior).toContain("Your normal final answer is private");
       }
       expect(eventBehavior).toBe(userBehavior);
     }),
