@@ -5,6 +5,7 @@ import {
 import { normalizeUniqueStringEntries } from "@openclaw/normalization-core/string-normalization";
 import { resolveAgentConfig } from "../../agents/agent-scope-config.js";
 import { readToolStringParam } from "../../agents/tools/common.js";
+import type { ConversationReadInvocationOrigin } from "../../channels/plugins/conversation-read-origin.js";
 import { getChannelPlugin } from "../../channels/plugins/index.js";
 import { resolveChannelMessageActionFacts } from "../../channels/plugins/message-action-names.js";
 import { resolveChannelPluginRegistration } from "../../channels/plugins/registry.js";
@@ -110,6 +111,9 @@ const THREAD_TARGET_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
 const PARENT_CONVERSATION_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
   "topic-create",
 ]);
+// Renaming a topic changes the chat that holds it, so a turn bound to that chat may rename any of
+// its topics; a turn inside a topic may still rename only that topic.
+const CHAT_SCOPED_THREAD_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set(["topic-edit"]);
 // Where the thread is carried apart from the target, an upload also posts into the thread it
 // selects (Slack).
 const SEPARATE_THREAD_DELIVERY_ACTIONS: ReadonlySet<ChannelMessageActionName> = new Set([
@@ -172,11 +176,33 @@ function resolveBindingThreadId(
 }
 
 /**
+ * Returns the first message a content send answers, by `replyTo`, a thread-reply's `messageId` or,
+ * with `threadAnchors`, the message its thread id names, that is not one of `known`.
+ */
+function resolveOutsideReplyAnchor(
+  params: Parameters<typeof enforceCrossContextPolicy>[0],
+  known: ReadonlyArray<string | undefined>,
+  threadAnchors: boolean,
+): string | undefined {
+  if (resolveChannelMessageActionFacts(params.action)?.crossContext !== "marker") {
+    return undefined;
+  }
+  const anchors = [
+    params.args.replyTo ?? params.args.reply_to,
+    params.action === "thread-reply"
+      ? (params.args.messageId ?? params.args.message_id)
+      : undefined,
+    threadAnchors ? params.args.threadId : undefined,
+  ].map((raw) => (typeof raw === "number" ? String(raw) : normalizeOptionalString(raw)));
+  return anchors.find((anchor) => anchor && !known.includes(anchor));
+}
+
+/**
  * Judges the thread an action reaches from a source inside a thread, where the target check sees
  * one conversation for every thread in a channel: a send on a channel that keeps threads apart
  * from its targets (no `resolveCurrentChannelId`, as on Slack or Matrix), or a write to a message
- * named by id. Describes where an action outside the source's own conversation would land;
- * undefined when it stays there.
+ * named by id; from any source, a reply whose anchor picks its conversation. Describes where an
+ * action outside the source's own conversation would land; undefined when it stays there.
  */
 function resolveDeniedThreadPlacement(
   params: Parameters<typeof enforceCrossContextPolicy>[0],
@@ -186,6 +212,7 @@ function resolveDeniedThreadPlacement(
     normalizeOptionalString(params.toolContext?.currentThreadTs) ??
     resolveBindingThreadId(params.channel, params.toolContext);
   const sourceMessage = normalizeOptionalStringifiedId(params.toolContext?.currentMessageId);
+  const threading = getChannelPlugin(params.channel)?.threading;
   // A source at the channel level keeps the threads nested in its channel (#213048), including the
   // one a top-level turn opens under its own message. A source inside a thread keeps that thread.
   // A root whose thread is its own message is inside one when the channel says posting at the
@@ -194,14 +221,21 @@ function resolveDeniedThreadPlacement(
     !sourceThread ||
     (sourceThread === sourceMessage && params.toolContext?.sameChannelThreadRequired !== true)
   ) {
-    return undefined;
+    // Where a reply posts into the conversation that holds its anchor (Feishu), the anchor also
+    // picks the conversation, and the turn's own message is the only one known to be in this one.
+    const outsideAnchor = threading?.replyFollowsAnchor
+      ? resolveOutsideReplyAnchor(params, [sourceMessage], true)
+      : undefined;
+    return outsideAnchor ? `reply to message="${outsideAnchor}"` : undefined;
   }
   if (MESSAGE_WRITE_ACTIONS.has(params.action)) {
     // A bundled handler that confirms the message is in the current thread before acting owns this
     // check: Telegram's needs a provider-observed binding to the turn's account, chat and topic
-    // (#112794) and refuses a message without one.
+    // (#112794) and refuses a message without one. It confirms only delegated calls and leaves a
+    // direct operator's (`/tools/invoke` bound by its headers) unchecked, so those keep this rule.
     const registration = resolveChannelPluginRegistration(params.channel);
     if (
+      params.conversationReadOrigin !== "direct-operator" &&
       registration?.origin === "bundled" &&
       registration.plugin.actions?.providerOwnedThreadMembership?.includes(params.action)
     ) {
@@ -220,28 +254,16 @@ function resolveDeniedThreadPlacement(
     );
     return outside ? `message="${outside}"` : undefined;
   }
-  const threading = getChannelPlugin(params.channel)?.threading;
   const messageAddressed = threading?.threadAddressing === "message";
   // A content send that names a message to reply to can land where that message is (Feishu
   // replies to its anchor ahead of any thread id, and its thread-reply names the message to
   // thread under), so from a thread turn the anchor must be a message known to be in the
   // thread. Message-addressed channels judge `replyTo` with their own precedence below.
-  if (
-    !messageAddressed &&
-    resolveChannelMessageActionFacts(params.action)?.crossContext === "marker"
-  ) {
-    const anchors = [
-      params.args.replyTo ?? params.args.reply_to,
-      params.action === "thread-reply"
-        ? (params.args.messageId ?? params.args.message_id)
-        : undefined,
-    ].map((raw) => (typeof raw === "number" ? String(raw) : normalizeOptionalString(raw)));
-    const outsideAnchor = anchors.find(
-      (anchor) => anchor && anchor !== sourceThread && anchor !== sourceMessage,
-    );
-    if (outsideAnchor) {
-      return `reply to message="${outsideAnchor}"`;
-    }
+  const outsideAnchor = messageAddressed
+    ? undefined
+    : resolveOutsideReplyAnchor(params, [sourceThread, sourceMessage], false);
+  if (outsideAnchor) {
+    return `reply to message="${outsideAnchor}"`;
   }
   if (!SEPARATE_THREAD_DELIVERY_ACTIONS.has(params.action) || threading?.resolveCurrentChannelId) {
     return undefined;
@@ -485,6 +507,7 @@ export function enforceCrossContextPolicy(params: {
   toolContext?: InternalChannelThreadingToolContext;
   cfg: OpenClawConfig;
   agentId?: string | null;
+  conversationReadOrigin?: ConversationReadInvocationOrigin;
 }): void {
   if (!resolveChannelMessageActionFacts(params.action)?.crossContext) {
     return;
@@ -528,7 +551,8 @@ export function enforceCrossContextPolicy(params: {
   const sourceContext =
     params.toolContext && resolveJudgedSourceContext(params.channel, params.toolContext);
   // A plugin's native destination alias names the chat its handler acts on even next to
-  // a target (Telegram topic chatId), so it must pass the same check on its own.
+  // a target (Telegram topic chatId), so it must pass the same check on its own, unless it
+  // names the conversation that holds the target, whose thread is judged with the target.
   const { target: _target, to: _to, ...aliasArgs } = params.args;
   const aliasSpec = getChannelPlugin(params.channel)?.actions?.messageActionTargetAliases?.[
     params.action
@@ -539,14 +563,28 @@ export function enforceCrossContextPolicy(params: {
         aliasSpec,
       })
     : undefined;
-  const deniedTarget = [...resolveJudgedTargets(params, target, currentTarget), aliasTarget].find(
+  const isOutsideTurn = (candidate: string) =>
+    isCrossContextTarget({
+      channel: params.channel,
+      target: candidate,
+      toolContext: sourceContext,
+    });
+  const judgedAliasTarget =
+    aliasTarget &&
+    target &&
+    normalizeTarget(params.channel, aliasTarget) ===
+      normalizeTarget(params.channel, resolveBaseConversation(params.channel, target))
+      ? undefined
+      : aliasTarget;
+  const deniedTarget = [
+    ...resolveJudgedTargets(params, target, currentTarget),
+    judgedAliasTarget,
+  ].find(
     (candidate): candidate is string =>
       candidate !== undefined &&
-      isCrossContextTarget({
-        channel: params.channel,
-        target: candidate,
-        toolContext: sourceContext,
-      }),
+      isOutsideTurn(candidate) &&
+      (!CHAT_SCOPED_THREAD_ACTIONS.has(params.action) ||
+        isOutsideTurn(resolveBaseConversation(params.channel, candidate))),
   );
   const deniedPlacement = deniedTarget
     ? undefined
