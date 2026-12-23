@@ -92,10 +92,15 @@ export function bindQueuedGroupHistory(
 }
 
 export type QueuedSteeringContext = SteeringInboundContext & {
-  refreshQueuedMessage?: (
-    prompt: string,
-  ) => Promise<
-    { prompt: string; transcriptPrompt: string; message: PersistedUserTurnMessage } | undefined
+  refreshQueuedMessage?: (prompt: string) => Promise<
+    | {
+        prompt: string;
+        transcriptPrompt: string;
+        /** Fork: the version-3 carrier's current-message block before and after the edit. */
+        carrierEdit?: { from: string; to: string };
+        message: PersistedUserTurnMessage;
+      }
+    | undefined
   >;
 };
 

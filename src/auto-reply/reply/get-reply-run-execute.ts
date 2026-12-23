@@ -732,7 +732,12 @@ export async function executePreparedReplyRun(
       recorder.replaceTextBeforePersistence?.(edit.text);
       const message = await recorder.resolveMessage();
       return message?.content === edit.text
-        ? { prompt: edit.prompt, transcriptPrompt: edit.transcriptPrompt, message }
+        ? {
+            prompt: edit.prompt,
+            transcriptPrompt: edit.transcriptPrompt,
+            carrierEdit: edit.carrierEdit,
+            message,
+          }
         : undefined;
     };
   }

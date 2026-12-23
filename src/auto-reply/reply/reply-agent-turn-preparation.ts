@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { renderAgentHarnessPreflightUserMessage } from "../../agents/embedded-agent-helpers/user-facing-text.js";
+import { editCurrentInboundCarrier } from "../../agents/embedded-agent-runner/run/runtime-context-prompt.js";
 import { sessionModelFallbackSelection } from "../../agents/model-selection-config.js";
 import { readAgentRunAbortCause } from "../../agents/run-termination.js";
 import { normalizeChatType } from "../../channels/chat-type.js";
@@ -442,6 +443,16 @@ export async function prepareReplyAgentTurn<TConfigured>(
         if (edit) {
           turn.queued.prompt = edit.prompt;
           turn.queued.transcriptPrompt = edit.transcriptPrompt;
+          // The fragments update in place; carrierText is a rendered copy. Later refreshes
+          // rebuild the turn's context from params.queued, so both take the edit.
+          params.queued.currentInboundContext = editCurrentInboundCarrier(
+            params.queued.currentInboundContext,
+            edit.carrierEdit,
+          );
+          turn.queued.currentInboundContext = editCurrentInboundCarrier(
+            turn.queued.currentInboundContext,
+            edit.carrierEdit,
+          );
         }
       }
       const releaseInput = await prepareReplySourceAdmission({

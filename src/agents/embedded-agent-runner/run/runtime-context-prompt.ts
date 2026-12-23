@@ -80,6 +80,25 @@ export function appendCurrentInboundContext(
   };
 }
 
+/** Fork: applies a queued message edit to the version-3 carrier, which holds the message body. */
+export function editCurrentInboundCarrier(
+  context: CurrentInboundPromptContext | undefined,
+  edit: { from: string; to: string } | undefined,
+): CurrentInboundPromptContext | undefined {
+  if (!context || !edit || edit.from === edit.to) {
+    return context;
+  }
+  const replace = (text: string) => text.replace(edit.from, () => edit.to);
+  const assessed = context.participationAssessed;
+  return {
+    ...context,
+    ...(context.carrierText !== undefined ? { carrierText: replace(context.carrierText) } : {}),
+    ...(assessed?.carrierText !== undefined
+      ? { participationAssessed: { ...assessed, carrierText: replace(assessed.carrierText) } }
+      : {}),
+  };
+}
+
 export function buildCurrentInboundPrompt(params: {
   context: CurrentInboundPromptContext | undefined;
   prompt: string;

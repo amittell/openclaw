@@ -776,7 +776,9 @@ export async function prepareReplyRunContext(params: RunPreparedReplyParams) {
             if (agentText === undefined || transcriptText === undefined) {
               return undefined;
             }
+            let carrierEdit: { from: string; to: string } | undefined;
             if (base.conversationData && inboundUserContextPromptJoiner === " ") {
+              const from = base.conversationData.text;
               base.conversationData.text = projectTelegramCurrentMessageCarrier(
                 inboundUserContext.trim(),
                 {
@@ -786,8 +788,10 @@ export async function prepareReplyRunContext(params: RunPreparedReplyParams) {
                   Body: agentText,
                 },
               );
+              carrierEdit = { from, to: base.conversationData.text };
             }
             return {
+              carrierEdit,
               prompt: annotateBody(agentText || MEDIA_ONLY_USER_TEXT),
               transcriptPrompt: prependMediaNote(transcriptText || MEDIA_ONLY_USER_TEXT),
               text: transcriptText,

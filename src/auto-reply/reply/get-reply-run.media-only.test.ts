@@ -1161,6 +1161,59 @@ describe("runPreparedReply media-only handling", () => {
     },
   );
 
+  it("applies a queued edit to a version-3 session's quoted-message carrier", async () => {
+    resetFollowupTurnTestState();
+    const key = "agent:default:telegram:direct:124";
+    let latest = "ship it";
+    vi.mocked(buildInboundUserContext).mockReturnValue({
+      text: 'Current message:\n[Replying to: "the release plan"]\n#19452:',
+      hasHistory: false,
+    });
+    vi.mocked(resolveInboundUserContextPromptJoiner).mockReturnValue(" ");
+    const input = turn("ship it", {
+      ...createProviderSurface("telegram"),
+      ChatType: "direct",
+      RawBody: "ship it",
+      MessageSid: "19452",
+      ReplyToBody: "the release plan",
+      ChannelContext: { chat: { commandSource: { text: "ship it", ranges: [] } } },
+    });
+    await runPrepared({
+      ...input,
+      sessionKey: key,
+      opts: {
+        turnAdoptionLifecycle: {
+          admission: "exclusive",
+          readQueuedEdit: async () => latest,
+          onAdopted: () => {},
+        },
+      },
+    });
+    const { followupRun } = requireRunReplyAgentCall();
+    expect(followupRun.currentInboundContext?.carrierText).toContain("#19452: ship it");
+    await replaceSessionEntry(
+      { agentId: "default", sessionKey: key, storePath: resolveSessionStorePathCore() },
+      { sessionId: followupRun.run.sessionId, updatedAt: 1 },
+    );
+    expect(enqueueFollowupRun(key, followupRun, { mode: "followup", debounceMs: 0 })).toBe(true);
+    latest = "hold it";
+    let failure: unknown;
+    scheduleFollowupDrain(key, async (queued) => {
+      try {
+        await executeQueuedFollowupTurnForTest(queued, { runId: "edit", admit: true });
+      } catch (error) {
+        failure = error;
+      }
+    });
+    await expectDefined(followupRun.controllerInput, "queued edit").settlement.promise;
+    expect(failure).toBeUndefined();
+    const [executed] = getFollowupTurnTestState().execute.mock.calls[0] ?? [];
+    const context = executed?.followupRun.currentInboundContext;
+    expect(executed?.commandBody).toContain("hold it");
+    expect(context?.carrierText).toContain("#19452: hold it");
+    expect(context?.carrierText).not.toContain("ship it");
+  });
+
   it("uses the thread starter when history is absent", async () => {
     const params = baseParams({ isNewSession: false });
     for (const context of [params.ctx, params.sessionCtx]) {
