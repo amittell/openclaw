@@ -323,6 +323,7 @@ type CreateTelegramIngressMonitorParams = {
   getConfig: () => OpenClawConfig;
   accountId: string;
   botInfo?: TelegramBotInfo;
+  nativeCommandNames?: ReadonlyMap<string, string>;
   adoptionStallTimeoutMs?: number;
   pollIntervalMs?: number;
   dispatch: TelegramIngressDrainDispatch;
@@ -535,6 +536,7 @@ export function createTelegramIngressMonitor(params: CreateTelegramIngressMonito
         : {}),
       shouldSupersedePending: createShouldSupersedeTelegramSpooledPending({
         getConfig: params.getConfig,
+        nativeCommandNames: params.nativeCommandNames,
         accountId: params.accountId,
         ...(params.botInfo?.username ? { botUsername: params.botInfo.username } : {}),
       }),

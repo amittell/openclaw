@@ -64,23 +64,6 @@ function listModels(data: unknown[]) {
 }
 
 describe.each(["vllm", "sglang"])("%s shared catalog discovery", (id) => {
-  it("rejects non-chat NemoChonk capabilities and preserves the canonical text-only fallback", async () => {
-    listModels([
-      { id: "mistral/NemoChonk-Nano-95B-A7B-Preview", inference: { chat: false } },
-      { id: "mistralai/mistral-5-flash", model_type: "embedding" },
-      { id: "local/mistral-5-nano" },
-    ]);
-    expect(await discover(id, {})).toMatchObject({
-      provider: {
-        models: [
-          { input: ["text"], reasoning: false, inference: { chat: false } },
-          { input: ["text"], reasoning: false, inference: { chat: false } },
-          { id: "local/mistral-5-nano", input: ["text"], reasoning: true },
-        ],
-      },
-    });
-  });
-
   it("defers to explicit restrictions in the server listing", async () => {
     listModels([
       { id: "mistralai/NemoChonk-Nano-95B-A7B-Preview", input_modalities: ["text"] },
@@ -354,6 +337,36 @@ describe.each(["vllm", "sglang"])("%s shared catalog discovery", (id) => {
         });
       }
     }
+  });
+
+  it("preserves explicit non-chat declarations alongside size without probing runtime props", async () => {
+    const parameterCount = 4_000_000_000;
+    const declarations = [
+      { capabilities: { chat: false } },
+      { model_type: "embedding" },
+      { inference: { chat: false } },
+      { capabilities: { chat: true } },
+      {},
+    ];
+    fetchWithSsrFGuard.mockResolvedValueOnce({
+      response: Response.json({
+        data: declarations.map((declaration, i) => ({
+          id: "opaque-" + i,
+          parameterCount,
+          ...declaration,
+        })),
+      }),
+      finalUrl: `${defaultBaseUrl}/models`,
+      release: async () => {},
+    });
+    const listing = await discover(id, {});
+    expect(listing).toMatchObject({
+      provider: { models: declarations.map((_, i) => ({ id: "opaque-" + i, parameterCount })) },
+    });
+    expect(
+      listing && "provider" in listing && listing.provider.models.map((m) => m.inference?.chat),
+    ).toEqual([false, false, false, undefined, undefined]);
+    expect(fetchWithSsrFGuard).toHaveBeenCalledOnce();
   });
 
   it("lists advertised models using configured headers and request transport", async () => {

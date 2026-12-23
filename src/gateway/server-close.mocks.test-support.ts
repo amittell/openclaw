@@ -4,8 +4,6 @@ import type { InternalHookEvent } from "../hooks/internal-hooks.js";
 type TriggerInternalHookMock = (event: InternalHookEvent) => Promise<void>;
 
 const mocks = vi.hoisted(() => ({
-  logInfo: vi.fn(),
-  logWarn: vi.fn(),
   listChannelPlugins: vi.fn((): Array<{ id: "telegram" | "discord" }> => []),
   disposeAllCodeModeRuns: vi.fn(),
   disposeAgentHarnesses: vi.fn<() => Promise<void>>(async () => undefined),
@@ -89,11 +87,8 @@ vi.mock("../acp/control-plane/manager.js", () => ({
 }));
 
 // Fork: the post-shutdown exit-watchdog suite (server-close.exit-watchdog.test.ts) resets
-// the shared mocks through this helper; it mocks the subsystem logger itself, as
-// server-close.test.ts does.
+// the shared mocks through this helper; it mocks the subsystem logger itself.
 export function resetServerCloseMocks(): void {
-  mocks.logInfo.mockClear();
-  mocks.logWarn.mockClear();
   mocks.listChannelPlugins.mockReset();
   mocks.listChannelPlugins.mockReturnValue([]);
   mocks.disposeAllCodeModeRuns.mockReset();

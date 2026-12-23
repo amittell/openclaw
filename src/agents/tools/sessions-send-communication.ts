@@ -13,11 +13,13 @@ import {
 import { requestSessionCommunicationApproval } from "../../gateway/session-communication-approval.js";
 import { withSessionSendDelivery } from "../../gateway/session-send-delivery.js";
 import { resolveSessionChildController } from "../../gateway/session-utils-core.js";
+import { validateAgentRunDelegatedAuthority } from "../../infra/agent-run-registry.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { parseAgentSessionKey } from "../../routing/session-key.js";
 import {
   communicationEndpointBinding,
   communicationEntryBinding,
+  isSessionCommunicationExempt,
   planSessionCommunication,
   type CommunicationEndpoint,
   type CommunicationApproval,
@@ -289,12 +291,28 @@ export async function prepareSessionsSendCommunication(params: {
   params.signal?.addEventListener("abort", close, { once: true });
   try {
     assertSource();
-    let source = await readSessionCommunicationLineage(params.source, read, assertSource);
-    let target = await readSessionCommunicationLineage(params.target, read, assertSource);
-    if (params.addressedJob) {
-      target.push(
-        ...(await readSessionCommunicationLineage(params.addressedJob, read, assertSource)),
-      );
+    const includeScheduled = !isSessionCommunicationExempt({
+      source: params.source,
+      target: params.target,
+      ownedTask,
+    });
+    const readLineage = (endpoint: CommunicationEndpoint) =>
+      readSessionCommunicationLineage(endpoint, read, assertSource, {
+        config: currentConfig,
+        includeScheduled,
+        cron: context?.cron,
+      });
+    let source = await readLineage(params.source);
+    let target = await readLineage(params.target);
+    if (
+      params.addressedJob &&
+      !target.some(
+        (endpoint) =>
+          endpoint.agentId === params.addressedJob!.agentId &&
+          endpoint.sessionKey === params.addressedJob!.sessionKey,
+      )
+    ) {
+      target.push(...(await readLineage(params.addressedJob)));
     }
     endpoints = [...source, ...target];
     let bindings = endpoints.map(communicationEndpointBinding);
@@ -417,6 +435,12 @@ export async function prepareSessionsSendCommunication(params: {
         assertCurrent: () => {
           assertSource();
           assertTask();
+          if (
+            caller?.approvalAuthority &&
+            !validateAgentRunDelegatedAuthority(caller.approvalAuthority)
+          ) {
+            throw new Error("Session communication requires valid delegated approval authority.");
+          }
           if (dirty || changedBindings.size > 0) {
             throw new Error("Session communication state changed before approval.");
           }
@@ -457,7 +481,7 @@ export async function prepareSessionsSendCommunication(params: {
       ) {
         throw new Error("Created target differs from the approved communication operation.");
       }
-      target = await readSessionCommunicationLineage(created, read, assertSource);
+      target = await readLineage(created);
       if (
         !source[0]!.entry &&
         source[0]!.agentId === created.agentId &&

@@ -20,13 +20,6 @@ import { captureEnv } from "../test-utils/env.js";
 const requireHost = createRequire(import.meta.url);
 requireHost("../agents/prepared-model-runtime.ts");
 requireHost("./server-start.ts");
-// Load the native host's lazy RPC and reply modules before the first timed recovery run.
-requireHost("./server-methods/chat-send-external-entry.ts");
-requireHost("./server-methods/agent.ts");
-const { prewarmConfigDrivenReplyRuntime } = requireHost(
-  "../auto-reply/reply/get-reply-from-config.runtime.ts",
-) as typeof import("../auto-reply/reply/get-reply-from-config.runtime.js");
-await prewarmConfigDrivenReplyRuntime();
 const { createPluginStateKeyedStore } = requireHost(
   "../plugin-state/plugin-state-store.ts",
 ) as typeof import("../plugin-state/plugin-state-store.js");
@@ -59,6 +52,9 @@ const { getRpcSource } = requireHost(
 const { captureSessionControllerSourceSettlement, sessionControllerMailboxes } = requireHost(
   "../sessions/session-controller.mailbox.ts",
 ) as typeof import("../sessions/session-controller.mailbox.js");
+const { getSpawnBroker } = requireHost(
+  "../process/spawn-broker/context.ts",
+) as typeof import("../process/spawn-broker/context.js");
 const { onGatewayWorkMetricsChanged } = requireHost(
   "../infra/gateway-work-metrics-events.ts",
 ) as typeof import("../infra/gateway-work-metrics-events.js");
@@ -174,6 +170,15 @@ module.exports = {
     );
 
     const nativeProcesses = new Map<NativeProcess, { output: string }>();
+    const holdThread = <T>(arg: T) =>
+      arg === "thread_unload_delay_secs=0" ? "thread_unload_delay_secs=1800" : arg;
+    const capture = (child: NativeProcess) => {
+      const captured = { output: "" };
+      nativeProcesses.set(child, captured);
+      child.stdout?.on("data", (chunk: Buffer) => {
+        captured.output += chunk.toString();
+      });
+    };
     if (shutdown) {
       const workerInputs = new Set<Worker["stdin"]>();
       const onWorker = (worker: Worker) => workerInputs.add(worker.stdin);
@@ -186,11 +191,7 @@ module.exports = {
       ) {
         const child = this as NativeProcess;
         if (event === "spawn" && child.stdin && workerInputs.has(child.stdin)) {
-          const captured = { output: "" };
-          nativeProcesses.set(child, captured);
-          child.stdout?.on("data", (chunk: Buffer) => {
-            captured.output += chunk.toString();
-          });
+          capture(child);
         }
         return emit.call(this, event, ...args);
       });
@@ -201,9 +202,7 @@ module.exports = {
         transferList,
       ) {
         if (isRecord(message) && message.type === "launch" && Array.isArray(message.args)) {
-          message.args = message.args.map((arg: unknown) =>
-            arg === "thread_unload_delay_secs=0" ? "thread_unload_delay_secs=1800" : arg,
-          );
+          message.args = message.args.map(holdThread);
         }
         postMessage.call(this, message, transferList);
       });
@@ -220,7 +219,6 @@ module.exports = {
     const wakeCompleted = createDeferred<string>();
     let mainWakeArmed = false;
     const finalRuns = new Set<string>();
-    const firstPrimaryReceived = createDeferred();
     const siblingReceived = createDeferred<ProviderRequest>();
     const releaseSibling = createDeferred();
     const server = http.createServer((req, res) => {
@@ -256,7 +254,6 @@ module.exports = {
           return;
         }
         primaryRequests.push(request);
-        firstPrimaryReceived.resolve();
         if (failFirst && primaryRequests.length === 1) {
           res.writeHead(400, { "content-type": "application/json" }).end(
             JSON.stringify({
@@ -419,6 +416,22 @@ module.exports = {
       await disconnectGatewayClient(gateway.client);
       await gateway.server.close();
     });
+    // Linux can launch Codex through the gateway broker instead of the stdio worker.
+    const broker = shutdown && getSpawnBroker();
+    if (broker) {
+      const spawn = broker.spawn.bind(broker);
+      const launch = vi.spyOn(broker, "spawn").mockImplementation((command, args, ...rest) => {
+        if (!args.includes("thread_unload_delay_secs=0")) {
+          return spawn(command, args, ...rest);
+        }
+        const child = spawn(command, args.map(holdThread), ...rest);
+        child.once("spawn", () => capture(child));
+        return child;
+      });
+      onTestFinished(() => {
+        launch.mockRestore();
+      });
+    }
     const runPrefix = randomUUID();
     const sessionKey = `agent:main:recovery-proof-${runPrefix}`;
     let siblingSessionKey = `agent:main:recovery-sibling-${runPrefix}`;
@@ -477,8 +490,6 @@ module.exports = {
       idleThread = await ready(idle.runId);
     }
     const first = await start("Remember HISTORY_ALPHA.", "first");
-    // Start the settlement budget after cold native startup reaches the controlled provider.
-    await withinTest(firstPrimaryReceived.promise, signal);
     const settled = await wait(first.runId);
     expect(settled).toMatchObject({ status: failFirst ? "error" : "ok" });
     if (failFirst) {

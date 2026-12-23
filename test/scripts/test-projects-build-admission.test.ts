@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VitestBatchRunParams } from "../../scripts/lib/vitest-batch-runner.mts";
 import {
   listVitestRuntimeConsumerFiles,
+  prepareVitestControlUi,
   resolveVitestCliEntry,
 } from "../../scripts/lib/vitest-build-prerequisites.mts";
 import { createFixtureLifetime } from "../helpers/fixture-lifetime.js";
@@ -17,6 +18,7 @@ import { createDeferred, withTestTimeout } from "../helpers/promise.js";
 import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 import { createInfraVitestConfig } from "../vitest/vitest.infra.config.ts";
 import { createToolingVitestConfig } from "../vitest/vitest.tooling.config.ts";
+import * as uiPathInventory from "../vitest/vitest.ui-paths.mjs";
 import { testRunnerFixtureEnv } from "./prepared-script-wrapper.test-support.js";
 import { createControlledWorkerCompiler } from "./vitest-worker-artifacts.test-support.js";
 
@@ -1240,6 +1242,27 @@ describe("test-projects build admission", () => {
   const avatarTarget = "ui/src/e2e/chat-agent-avatar.real-gateway.e2e.test.ts";
   const mockUiTarget = "ui/src/e2e/chat-code-block-fences.e2e.test.ts";
 
+  it("builds missing Control UI assets without rebuilding the prebuilt QA Gateway", async () => {
+    vi.stubEnv("OPENCLAW_E2E_USE_PREBUILT_DIST", "1");
+    commands.uiAssets.mockReturnValueOnce({ kind: "missing-index", indexPath: null });
+    await start(["ui/src/e2e/chat-reconnect-continuity.real-gateway.e2e.test.ts"]);
+    await expectPassed();
+    expect(preparationArgs()).toEqual([uiBuildArgs]);
+    expect(commands.uiAssets).toHaveBeenCalledTimes(2);
+  });
+
+  it("prepares Doctor UI assets without resolving the real-Gateway catalog", async () => {
+    const inventory = vi.spyOn(uiPathInventory, "getUiE2eRealGatewayTestFiles");
+    expect(
+      await prepareVitestControlUi(
+        [{ includePatterns: ["test/doctor-guest-session-upgrade.e2e.test.ts"] }],
+        {},
+      ),
+    ).toBe(0);
+    expect(commands.uiAssets).toHaveBeenCalledOnce();
+    expect(inventory).not.toHaveBeenCalled();
+  });
+
   it.each([
     "test/e2e/line-doctor-group-allowlist.built-cli.e2e.test.ts",
     "test/doctor-guest-session-upgrade.e2e.test.ts",
@@ -1445,7 +1468,9 @@ describe("test-projects build admission", () => {
         env: expect.objectContaining({ OPENCLAW_BUILD_PRIVATE_QA: "1" }),
       });
     }
-    expect(commands.uiAssets).toHaveBeenCalledTimes(build ? 1 : 0);
+    expect(commands.uiAssets).toHaveBeenCalledTimes(
+      build || flag === "OPENCLAW_E2E_USE_PREBUILT_DIST" ? 1 : 0,
+    );
     expect(
       commands.prepare.mock.calls.some(([command]) => command.args[0] === "scripts/ui.js"),
     ).toBe(false);

@@ -50,7 +50,7 @@ export const THINKING_COMPAT_FIELDS = [
   "reasoningEffortMap",
 ] as const;
 
-function projectCatalogThinkingFields(
+export function projectCatalogThinkingFields(
   compat: ModelCompatConfig | undefined,
   scope: "profile" | "request",
 ): ModelCompatConfig | undefined {
@@ -103,24 +103,14 @@ export function resolveCatalogOwnedModelCompat(params: {
     return params.configuredCompat;
   }
   const configured = params.configuredCompat;
-  const thinkingOverrides = Object.fromEntries(
-    (
-      [
-        "defaultThinkingLevel",
-        "thinkingLevels",
-        "adaptiveThinking",
-        "thinkingRequired",
-        "thinkingLevelLabels",
-      ] as const
-    ).flatMap((key) => (configured?.[key] === undefined ? [] : [[key, configured[key]]])),
-  );
+  const thinkingOverrides = projectCatalogThinkingFields(configured, "profile");
   const efforts = configured?.supportedReasoningEfforts;
   if (
     efforts === undefined &&
     configured?.supportsReasoningEffort === undefined &&
     configured?.reasoningEffortMap === undefined
   ) {
-    return Object.keys(thinkingOverrides).length > 0
+    return thinkingOverrides
       ? mergeProfileDefaultOrigin(
           { ...params.catalogCompat, ...thinkingOverrides },
           params.catalogCompat,

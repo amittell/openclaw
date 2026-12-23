@@ -74,6 +74,7 @@ export type CreateChannelIngressDrainOptions<
   ) => Promise<ChannelIngressDrainDispatchResult | void> | ChannelIngressDrainDispatchResult | void;
   resolveNonRetryableFailure?: (err: unknown) => IngressNonRetryableFailure | null;
   onDeadLetter?: IngressDeadLetterNotice<TPayload, TMetadata>;
+  omitMetadataKeysOnFailure?: readonly string[];
   shouldSupersedePending?: (
     newEvent:
       | ChannelIngressQueueRecord<TPayload, TMetadata>
@@ -100,6 +101,7 @@ export type CreateChannelIngressDrainOptions<
   onLog?: (message: string) => void;
   abortSignal?: AbortSignal;
   orderBy?: "received" | "id";
+  receiveOrder?: (payload: TPayload) => number;
   scanLimit?: number;
   startLimit?: number;
   prioritizePending?: (record: ChannelIngressQueueRecord<TPayload, TMetadata>) => boolean;
@@ -323,10 +325,13 @@ export function createChannelIngressDrainOwner<
       );
     return {
       abortSignal: state.abortController.signal,
-      readLaneBacklog: async () => {
+      readLaneBacklog: async (readOptions) => {
         const { pending, claims } = await readUnsettled(state.laneKey);
         const waiting = [
-          ...pending.filter((row) => retry.delay(row, options.retryPolicy, now()) <= 0),
+          ...pending.filter(
+            (row) =>
+              readOptions?.includeRetryBackoff || retry.delay(row, options.retryPolicy, now()) <= 0,
+          ),
           ...claims.filter((claim) => {
             const active = activeByClaim.get(activeClaimKey(claim));
             return (
@@ -352,7 +357,10 @@ export function createChannelIngressDrainOwner<
           await stallSettlements.finishDeferredAfterOwnershipLoss(state);
           throw new IngressAdoptionLostError("superseded");
         }
-        if (state.phase === "adopted" || state.phase === "failed" || state.phase === "settled") {
+        if (state.phase === "adopted") {
+          return state.settlement;
+        }
+        if (state.phase === "failed" || state.phase === "settled") {
           return;
         }
         state.quiescence.markDeferredSettled();
@@ -531,6 +539,7 @@ export function createChannelIngressDrainOwner<
     return await queue.recoverStaleClaims({
       staleMs: 0,
       now: now(),
+      omitMetadataKeysOnFailure: options.omitMetadataKeysOnFailure,
       shouldRecover: (claim) => {
         if (activeByClaim.has(activeClaimKey(claim))) {
           return false;
@@ -572,7 +581,15 @@ export function createChannelIngressDrainOwner<
       await recoverStaleClaims();
     }
 
-    const { pending, claims } = await readUnsettled();
+    const { pending: listed, claims } = await readUnsettled();
+    const receiveOrder = options.receiveOrder;
+    const pending =
+      receiveOrder && orderBy === "received" && listed.length > 1
+        ? listed.toSorted(
+            (a, b) =>
+              a.receivedAt - b.receivedAt || receiveOrder(a.payload) - receiveOrder(b.payload),
+          )
+        : listed;
     const activeLaneKeys = new Set(laneOwnerByKey.keys());
     const claimedLaneKeys = new Set(
       claims

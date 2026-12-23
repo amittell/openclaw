@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { AgentHarnessPreflightError } from "openclaw/plugin-sdk/agent-harness-registration";
 import {
+  awaitAgentEndSideEffects,
   buildAgentRuntimePlan,
   type AgentHarnessAttemptParamsV2,
 } from "openclaw/plugin-sdk/agent-harness-runtime";
@@ -91,9 +92,11 @@ vi.mock("openclaw/plugin-sdk/agent-sessions", async (importOriginal) => ({
   },
 }));
 
-vi.mock("./agentsapi-tools.js", () => ({
+vi.mock("./agentsapi-tools.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./agentsapi-tools.js")>()),
   buildAgentsApiToolSurface: (): AgentsApiToolSurface => ({
     declarations: promptFixture.declarations,
+    callableToolNames: promptFixture.declarations.map((tool) => tool.name),
     execute: vi.fn<AgentsApiToolSurface["execute"]>(),
     delivery: {
       didSendViaMessagingTool: false,
@@ -227,6 +230,7 @@ it.each([
           ? { type: "openai_hosted", files: [] }
           : { type: "self_hosted", workspace_directory: fixture.executionWorkspace },
     });
+    expect(fixture.requests[0]?.agent.reasoning).toEqual({ effort: "low" });
     expect(fixture.requests[0]?.agent.instructions).toContain(instructions);
     expect(fixture.requests[0]?.agent.instructions).toContain("Plugin system guidance one.");
     expect(promptFixture.turnInputs[0]).toContain(
@@ -504,6 +508,11 @@ it("routes workspace memory through callable Gateway memory tools and plugin gui
   expect(instructions).toContain("memory_search");
   expect(instructions).toContain("Fixture memory plugin guidance");
   expect(instructions).not.toContain("Private fixture memory remains tool-routed.");
+  expect(awaitAgentEndSideEffects).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      ctx: expect.objectContaining({ toolNames: ["memory_search", "memory_get"] }),
+    }),
+  );
 });
 
 it("refreshes temporal, delivery, and watched-session context on resumed turns", async () => {
@@ -709,6 +718,63 @@ describe("Agents API attempt environment selection", () => {
     fileMocks.prepareInputs.mockResolvedValue({ files: [], mappingText: "" });
     fileMocks.uploadInputs.mockResolvedValue({ status: "uploaded" });
   });
+  it.each([
+    { reasoningLevel: "off", reasoning: true, expected: { effort: "high" } },
+    { reasoningLevel: "on", reasoning: true, expected: { effort: "high", summary: "auto" } },
+    { reasoningLevel: "stream", reasoning: false, expected: { summary: "auto" } },
+    { reasoningLevel: "off", reasoning: false, expected: {} },
+  ] as const)(
+    "separates summary display $reasoningLevel from model reasoning support $reasoning",
+    async ({ reasoningLevel, reasoning, expected }) => {
+      const created = await attempt({
+        model: createModel({ reasoning }),
+        thinkLevel: "high",
+        reasoningLevel,
+      });
+      expect(created.result.terminal).toEqual({ kind: "ok" });
+      expect(await requestBody(0)).toHaveProperty("agent.reasoning", expected);
+    },
+  );
+
+  it("keeps the requested summary when the catalog disables effort", async () => {
+    const { result } = await attempt({
+      model: createModel({ reasoning: true, compat: { supportedReasoningEfforts: [] } }),
+      thinkLevel: "high",
+      reasoningLevel: "on",
+    });
+    expect(result.terminal).toEqual({ kind: "ok" });
+    expect(await requestBody(0)).toHaveProperty("agent.reasoning", { summary: "auto" });
+  });
+
+  it("leaves adaptive effort unset and updates only effort on resume", async () => {
+    const model = createModel({ reasoning: true });
+    const created = await attempt({ model, thinkLevel: "adaptive", reasoningLevel: "stream" });
+    expect(created.result.terminal).toEqual({ kind: "ok" });
+    expect(await requestBody(0)).toHaveProperty("agent.reasoning", { summary: "auto" });
+    const binding = created.bind.mock.calls[0]?.[0];
+    assert(binding);
+    fetchWithSsrFGuardMock.mockClear();
+    const resumed = await attempt({ binding, model, thinkLevel: "low", reasoningLevel: "on" });
+    expect(resumed.result.terminal).toEqual({ kind: "ok" });
+    expect(await requestBody(0)).toEqual({ agent: { reasoning: { effort: "low" } } });
+  });
+
+  it("rejects unsupported persistent reasoning before creating a session", async () => {
+    const { result, bind } = await attempt({
+      model: createModel({ reasoning: true }),
+      thinkLevel: "persistent",
+      reasoningLevel: "on",
+    });
+    expect(result.terminal).toMatchObject({
+      kind: "failed",
+      error: expect.objectContaining({
+        message: "Agents API does not support persistent reasoning",
+      }),
+    });
+    expect(fetchWithSsrFGuardMock).not.toHaveBeenCalled();
+    expect(bind).not.toHaveBeenCalled();
+  });
+
   it.each<Partial<AgentHarnessAttemptParamsV2>>([
     { config: { tools: { web: { search: { enabled: false } } } } },
     { toolOverrides: { webSearch: false } },

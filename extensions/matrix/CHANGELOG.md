@@ -1,11 +1,21 @@
 # Changelog
 
-## 2026.12.16
+## 2026.12.18
 
 ### Changes
 - Version alignment with core OpenClaw release numbers.
 
-## 2026.12.15
+## 2026.12.13
+
+### Changes
+- Version alignment with core OpenClaw release numbers.
+
+## 2026.12.12
+
+### Changes
+- Version alignment with core OpenClaw release numbers.
+
+## 2026.12.11
 
 ### Changes
 - Version alignment with core OpenClaw release numbers.

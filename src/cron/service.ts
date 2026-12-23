@@ -279,11 +279,20 @@ export class CronService implements CronServiceContract {
     );
   }
 
+  /** Records an automation review; an offer survives only while the job keeps that definition. */
+  async recordReview(id: string, review: NonNullable<CronJob["state"]["review"]>): Promise<void> {
+    await streamOps.recordReview(this.state, id, review);
+  }
+
   async updateExternalCounters(
     id: string,
     counters: Pick<CronJob["state"], "streamDroppedBatches" | "streamCoalescedBatches">,
   ): Promise<void> {
     await streamOps.updateExternalCounters(this.state, id, counters);
+  }
+
+  resolveLastDeliveryChannel(job: CronStoredJob, patch: CronJobPatch) {
+    return mutationOps.resolveLastCronChannel(this.state, job, patch);
   }
 
   getDefaultAgentId(): string | undefined {

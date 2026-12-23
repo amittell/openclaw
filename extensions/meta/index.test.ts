@@ -181,6 +181,8 @@ describe("meta provider", () => {
   it.each([
     [CATALOG_CAP_MODEL_ID, undefined, undefined, undefined, undefined],
     [CATALOG_CAP_MODEL_ID, 0, 131072, undefined, undefined],
+    [CATALOG_CAP_MODEL_ID, 4096, 4096, "off", "minimal"],
+    [CATALOG_CAP_MODEL_ID, 4096, 4096, "max", "max"],
     ["muse-wonder-1.0", 4096, 4096, "off", "minimal"],
     ["muse-wonder-1.0", 4096, 4096, "max", "max"],
     ["muse-spark-1.2", 4096, 4096, "high", "high"],
@@ -193,13 +195,25 @@ describe("meta provider", () => {
       const sourceApi = cap === 0 ? "openai-responses" : undefined;
       const source: StreamFn = (wireModel, context, options) =>
         streamSimple({ ...wireModel, api: "openai-responses" }, context, options);
+      const accepted =
+        level &&
+        captureThinkingResolver()({
+          provider: model.provider,
+          modelId,
+          agentRuntime: "openclaw",
+          api: "openai-responses",
+          modelProfileDefaultThinkingLevel: level,
+        })?.requestedDefaultLevel;
+      if (accepted !== level) {
+        throw new Error("Meta did not accept the requested profile level");
+      }
       const stream = await wrapCompletion(model, source, sourceApi)(
         model,
         { messages: [] },
         {
           apiKey: "unit-test-token",
           maxTokens: cap,
-          reasoning: level,
+          reasoning: accepted,
         },
       );
       const result = await stream.result();
@@ -273,6 +287,33 @@ describe("meta provider", () => {
     }
   });
 
+  it.each(["muse", "openclaw"])(
+    "accepts available Wonder profile efforts on %s",
+    (agentRuntime) => {
+      const resolveProfile = captureThinkingResolver();
+      const route = { provider: "meta", modelId: "muse-wonder-1.0", agentRuntime };
+      const fallback = resolveProfile(route);
+      const requested = { ...route, modelProfileDefaultThinkingLevel: "medium" } as const;
+      expect(fallback?.defaultLevel).toBe("high");
+      expect(fallback).not.toHaveProperty("requestedDefaultLevel");
+      expect(resolveProfile(requested)).toEqual({ ...fallback, requestedDefaultLevel: "medium" });
+      expect(resolveProfile({ ...requested, thinkingLevelMap: { medium: null } })).toEqual(
+        fallback,
+      );
+      expect(
+        resolveProfile({ ...requested, compat: { supportedReasoningEfforts: ["high", "max"] } }),
+      ).toEqual(fallback);
+      expect(resolveProfile({ ...requested, reasoning: false })).toBeUndefined();
+
+      const off = { ...route, modelProfileDefaultThinkingLevel: "off" } as const;
+      expect(resolveProfile({ ...off, thinkingLevelMap: { off: null } })).toEqual(fallback);
+      expect(
+        resolveProfile({ ...off, compat: { supportedReasoningEfforts: ["high", "max"] } }),
+      ).toEqual(fallback);
+      expect(resolveProfile(off)).toEqual({ ...fallback, requestedDefaultLevel: "off" });
+    },
+  );
+
   it("respects an authored max-effort restriction", () => {
     const resolveProfile = captureThinkingResolver();
     for (const overrides of [
@@ -294,50 +335,4 @@ describe("meta provider", () => {
       resolveProfile({ provider: "meta", modelId: "muse-spark-1.2", reasoning: false }),
     ).toBeUndefined();
   });
-});
-
-it("honors mapped profile defaults only for exact embedded Spark Responses routes", () => {
-  const resolve = captureThinkingResolver();
-  const ctx = {
-    provider: "meta",
-    modelId: "muse-spark-1.2",
-    agentRuntime: "openclaw",
-    api: "openai-responses",
-    modelProfileDefaultThinkingLevel: "off",
-  } as const;
-  for (const modelId of [
-    "muse-spark-1.3-contributor",
-    "muse-spark-1.2",
-    "muse-spark-1.2-contributor",
-    "muse-spark-1.1",
-  ]) {
-    expect(resolve({ ...ctx, modelId })).toMatchObject({
-      defaultLevel: "high",
-      requestedDefaultLevel: "off",
-    });
-  }
-  expect(
-    resolve({
-      ...ctx,
-      modelProfileDefaultThinkingLevel: "low",
-      compat: { supportedReasoningEfforts: ["high"], reasoningEffortMap: { low: "high" } },
-    })?.requestedDefaultLevel,
-  ).toBe("low");
-  for (const overrides of [
-    { provider: "other" },
-    { modelId: "muse-spark-1.3" },
-    { modelId: "account-only", reasoning: true },
-    { api: "openai-completions" },
-    { agentRuntime: "other" },
-    { params: { canonicalModelId: "other" } },
-    { compat: { supportsReasoningEffort: false } },
-    { thinkingLevelMap: { off: null } },
-    { compat: { reasoningEffortMap: { off: "unsupported" } } },
-  ]) {
-    expect(resolve({ ...ctx, ...overrides })?.requestedDefaultLevel).toBeUndefined();
-  }
-  expect(
-    resolve({ ...ctx, agentRuntime: "muse", modelProfileDefaultThinkingLevel: "low" })
-      ?.requestedDefaultLevel,
-  ).toBe("low");
 });

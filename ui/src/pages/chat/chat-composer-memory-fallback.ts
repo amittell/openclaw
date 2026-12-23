@@ -19,7 +19,7 @@ import { isIncognitoComposerScope } from "./composer-persistence-state.ts";
 
 let lastChatComposerMemoryFallbackSequence = 0;
 
-export type ChatComposerMemoryFallbackOwnership = {
+type ChatComposerMemoryFallbackOwnership = {
   sequence: number;
 };
 
@@ -181,15 +181,6 @@ export function captureChatComposerMemoryFallbackOwnership(
   return existing && fallbackMatches(existing, composer)
     ? { sequence: existing.sequence }
     : undefined;
-}
-
-export function ownsChatComposerMemoryFallback(
-  state: Pick<ChatPageHost, "chatComposerFallbackByScope">,
-  ownership: ChatComposerMemoryFallbackOwnership,
-): boolean {
-  return Object.values(state.chatComposerFallbackByScope).some(
-    (fallback) => fallback.sequence === ownership.sequence,
-  );
 }
 
 export function clearChatComposerMemoryFallback(

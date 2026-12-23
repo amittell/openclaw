@@ -14,6 +14,44 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("records a fence for a CLI update restart without an explicit run ID", async () => {
+  fixture.consumeGatewayRestartIntentPayload.mockResolvedValueOnce({
+    force: true,
+    reason: "update.run",
+  });
+  await fixture.withRunningGateway(async ({ captureSignal, start, exited }) => {
+    captureSignal("SIGUSR2")();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    captureSignal("SIGINT")();
+    await expect(exited).resolves.toBe(0);
+  });
+  expect(fixture.recordUpdateRestartFence).toHaveBeenCalledExactlyOnceWith(
+    undefined,
+    expect.any(Number),
+  );
+});
+
+it("records the update restart fence on the wall clock the update ledger uses", async () => {
+  const wallClock = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => wallClock() + 10_000);
+  fixture.consumeGatewayRestartIntentPayload.mockResolvedValueOnce({
+    force: true,
+    reason: "update.run",
+    updateRunId: "clock-step-run",
+  });
+  let signalledAtMs = 0;
+  await fixture.withRunningGateway(async ({ captureSignal, start, exited }) => {
+    signalledAtMs = Date.now();
+    captureSignal("SIGUSR2")();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    captureSignal("SIGINT")();
+    await expect(exited).resolves.toBe(0);
+  });
+  const [runId, fenceAtMs] = fixture.recordUpdateRestartFence.mock.calls[0] ?? [];
+  expect(runId).toBe("clock-step-run");
+  expect(Math.abs((fenceAtMs ?? 0) - signalledAtMs)).toBeLessThan(1_000);
+});
+
 it.each(["drained", "retained", "failed"])(
   "closes the accounting lifetime only after late cleanup (%s)",
   async (outcome) => {

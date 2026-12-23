@@ -52,10 +52,8 @@ export async function buildManualLitellmModel(id: string): Promise<ModelDefiniti
 
 export function applyLitellmModelConfig(
   cfg: OpenClawConfig,
-  model: ModelDefinitionConfig,
+  defaultModel: ModelDefinitionConfig,
 ): OpenClawConfig {
-  // Parameter counts are discovery facts, not authored configuration.
-  const { parameterCount: _parameterCount, ...defaultModel } = model;
   const modelRef = `litellm/${defaultModel.id}`;
   return applyProviderConfigWithDefaultModelPreset(cfg, {
     providerId: "litellm",

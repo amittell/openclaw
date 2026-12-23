@@ -215,6 +215,7 @@ export const sessionsGitHubHandlers: GatewayRequestHandlers = {
         return;
       }
       const caller = getGatewayToolCallerIdentity();
+      caller?.assertToolAllowed?.("github_publish");
       const sessionKey = caller?.sessionKey ?? params.sessionKey;
       if (
         !sessionKey ||
@@ -417,6 +418,8 @@ export const sessionsGitHubHandlers: GatewayRequestHandlers = {
         respond(true, result);
         return;
       }
+      selectedSession.readCurrent();
+      selectedSession.release();
       const result = await coordinator.requestForSessionV2({
         ...params,
         ...session,
@@ -426,7 +429,6 @@ export const sessionsGitHubHandlers: GatewayRequestHandlers = {
           : {}),
       });
       admitted.requester.assertCurrent();
-      selectedSession.readCurrent();
       respond(true, result);
     },
   ),

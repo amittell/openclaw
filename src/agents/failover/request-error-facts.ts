@@ -6,15 +6,16 @@ import {
   formatTransportErrorCopy,
 } from "../../shared/assistant-error-format.js";
 import { modelKey } from "../../shared/model-key.js";
+import { classifyProviderRuntimeFailureKind } from "../embedded-agent-helpers/provider-runtime-failure.js";
 import { describeFailoverError, isFailoverError } from "../failover-error.js";
 import { AgentHarnessModelRequestPolicyError } from "../harness/errors.js";
 import { MODEL_FALLBACK_SKIPPED_CODE } from "../model-fallback.types.js";
 import {
-  classifySpecificProviderAccessFailure,
   renderAssistantRequestFailureCopy,
   renderAssistantFormatFailureCopy,
 } from "./assistant-request-failure-copy.js";
 import { classifyFailoverReason } from "./classify.js";
+import { classifySpecificProviderAccessFailure } from "./provider-access-failure.js";
 import { classifyProviderRequestFacets } from "./request-error-facets.js";
 import { resolveRetryAfterMs } from "./retry-evidence.js";
 import type { FailoverReason } from "./signal.js";
@@ -76,7 +77,19 @@ export function resolveReplyFailoverFacts(
     : route.errorIsProviderDiagnostic
       ? routeError
       : undefined;
-  const providerStatus = described.status ?? extractErrorHttpStatus(providerDiagnostic ?? "")?.code;
+  const diagnosticStatus = extractErrorHttpStatus(providerDiagnostic ?? "")?.code;
+  const providerStatus = described.status ?? diagnosticStatus;
+  const providerRuntimeFailureKind =
+    route &&
+    classifyProviderRuntimeFailureKind(
+      {
+        provider: route.provider,
+        message: providerDiagnostic,
+        code: route.code,
+        status: providerStatus === 408 ? diagnosticStatus : providerStatus,
+      },
+      { providerPlugin: null },
+    );
   const { status, reason, transportCopy } = resolveTransportFacts(rawError, described);
   const failedModels = transportCopy ? resolveConnectionFailureModels(error, described) : "";
   const classification = reason ? ({ kind: "reason", reason } as const) : null;
@@ -107,6 +120,9 @@ export function resolveReplyFailoverFacts(
       provider: route.provider,
       model: route.model,
       failoverReason: route.reason,
+      ...((providerRuntimeFailureKind === "connection" || providerRuntimeFailureKind === "dns") && {
+        providerRuntimeFailureKind,
+      }),
       httpStatus: providerStatus,
       rateLimitResetAt,
       providerErrorCode:

@@ -126,6 +126,7 @@ describe("cron outcome receipt finalization", () => {
           errorClassification: classified ? { kind: "aborted" } : undefined,
           interruptedByRestart: true,
           sessionId: "synthetic-restart-session",
+          remainingTimeoutMs: 8_000,
           hadPotentialSideEffects: effects,
         }),
       ]);
@@ -136,7 +137,10 @@ describe("cron outcome receipt finalization", () => {
       if (effects) {
         expect(stored.state.nextRunAtMs).toBeUndefined();
         expect(stored.state.oneShotEnded).toBe(true);
+        expect(stored.state.restartResume).toBeUndefined();
         expect(stored.state.restartRetryConsumed).toBeUndefined();
+      } else if (target === "isolated") {
+        expect(stored.state.restartResume?.phase).toBe("pending");
       } else {
         expect(stored.state.nextRunAtMs).toBeGreaterThan(startedAt);
       }

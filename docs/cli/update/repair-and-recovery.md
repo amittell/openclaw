@@ -176,7 +176,7 @@ Gateway, retry the update, or bypass safety checks. See
 ### Original state captures
 
 At a fresh direct CLI update's first state change, the installed updater attempts to
-retain the original config, its includes, local databases, and declared plugin
+retain the original config, its includes, local databases, their agent trajectory directories, and declared plugin
 migration resources. For a real update that point is activation, or a handoff of the
 update to the running Gateway. An already-current core copies only when it repairs
 something: before a legacy config repair, before writing a changed update channel,
@@ -199,7 +199,7 @@ behavior. Standalone `doctor --fix` preserves a separate pre-repair copy; that
 copy does not replace an earlier update's originals. Before allocating another
 standalone copy, Doctor can reuse its newest sealed standalone capture after
 verifying every retained file and comparing the complete current config/includes,
-database ownership and discovery, declared plugin resources, directory contents,
+database ownership and discovery, file-backed trajectories, declared plugin resources, directory contents,
 links, missing paths, permissions, and file digests. It first compares the recorded
 kinds, permissions and sizes with the current files, then every SQLite page after the
 first with the retained image (except FULL auto-vacuum databases, whose image may differ
@@ -327,10 +327,12 @@ automatic migration acceptance is a separate integration.
 ### Interrupted during an update
 
 A signal such as Ctrl-C or `SIGTERM` during `activating`, `restarting` or
-`verifying` stops the updater's forward work right away, including its readiness
-wait. The updater then recovers and reports the interruption before it exits. An
+`verifying` stops the updater's forward work, including its readiness wait. The
+updater then recovers and reports the interruption. An
 update that has not finished activating rolls back and restarts the previous
 Gateway; a Gateway that already came up on the new version stays running.
+
+If a running Gateway owns the update, a signal stops only the progress display.
 
 If the updater itself is killed, `openclaw update repair` restarts the Gateway the
 update stopped. It may first report that state is undergoing offline maintenance

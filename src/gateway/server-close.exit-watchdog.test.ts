@@ -5,12 +5,13 @@ import {
   createGatewayCloseTestHandlerFactory,
 } from "./server-close.test-support.js";
 
+const logSpies = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn() }));
 const { mocks, resetServerCloseMocks } = await vi.hoisted(
   () => import("./server-close.mocks.test-support.js"),
 );
 
-// The shared mocks module no longer mocks the logger (server-close.test.ts mocks it itself),
-// so this suite routes the watchdog's zombie report into the shared spies the same way.
+// The shared mocks module does not mock the logger, so this suite routes the watchdog's
+// zombie report into its own spies.
 vi.mock("../logging/subsystem.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../logging/subsystem.js")>();
   const { createMockSubsystemLogger } = await import("../../test/helpers/mock-subsystem-logger.js");
@@ -18,8 +19,8 @@ vi.mock("../logging/subsystem.js", async (importOriginal) => {
     ...actual,
     createSubsystemLogger: (subsystem: string) =>
       createMockSubsystemLogger(subsystem, {
-        info: (...args) => mocks.logInfo(...args),
-        warn: (...args) => mocks.logWarn(...args),
+        info: (...args) => logSpies.info(...args),
+        warn: (...args) => logSpies.warn(...args),
       }),
   };
 });
@@ -40,6 +41,8 @@ describe("createGatewayCloseHandler", () => {
     resetPluginRuntimeStateForTest();
     vi.useRealTimers();
     resetServerCloseMocks();
+    logSpies.info.mockClear();
+    logSpies.warn.mockClear();
   });
 
   afterEach(() => {
@@ -223,7 +226,7 @@ describe("armGatewayPostShutdownExitWatchdog", () => {
   it("emits a zombie_detected warn log with handle summary when fired", async () => {
     vi.useFakeTimers();
     const exitProcess = vi.fn();
-    mocks.logWarn.mockClear();
+    logSpies.warn.mockClear();
     armGatewayPostShutdownExitWatchdog({
       timeoutMs: 10,
       exitProcess,
@@ -231,7 +234,7 @@ describe("armGatewayPostShutdownExitWatchdog", () => {
       shutdownDurationMs: 7,
     });
     await vi.advanceTimersByTimeAsync(15);
-    const warnMessages = mocks.logWarn.mock.calls.map(([message]) => String(message));
+    const warnMessages = logSpies.warn.mock.calls.map(([message]) => String(message));
     expect(warnMessages.some((message) => message.includes("still alive after 10ms"))).toBe(true);
     expect(warnMessages.some((message) => message.includes("forcing process.exit(0)"))).toBe(true);
     vi.useRealTimers();

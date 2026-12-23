@@ -3,6 +3,7 @@ import { deliverGoalCommandResult } from "../../../auto-reply/reply/goal-continu
 import { getRuntimeConfig } from "../../../config/config.js";
 import { isOperatorAuthorityUnavailable } from "../../../infra/operator-authority-error.js";
 import { getSharedGatewayContextResolver } from "../../../plugins/runtime/gateway-request-scope.js";
+import { isGatewayRestartDraining } from "../../../process/gateway-work-admission.js";
 import { markNetworkChildResult } from "../../../sessions/session-controller.child-result.js";
 import {
   retireSessionControllerInput,
@@ -461,11 +462,11 @@ async function maybeWakeRequesterAfterAllChildrenSettledBound(
     if (preparedFindings.turnTainted && wakeMessage === liveMessage) {
       markNetworkChildResult(reservedInput);
     }
-    controllerInput = reservedInput;
-    params.onControllerInput(reservedInput);
     if (reservedInput.custody.rpcAdopted) {
       return false;
     }
+    controllerInput = reservedInput;
+    params.onControllerInput(reservedInput);
     const retireUnadoptedInput = () => {
       if (!reservedInput.custody.rpcAdopted) {
         retireSessionControllerInput(reservedInput);
@@ -638,7 +639,10 @@ async function maybeWakeRequesterAfterAllChildrenSettledBound(
     const settledDelivery = resolveRequesterDeliveryOutcome(currentBatch, delivery);
     if (
       !settledDelivery.delivered &&
+      // In-flight admission can reject without a restart reason once shutdown starts.
+      // Leave the dispatch owed rather than appending history that recovery will replay.
       (delivery.reason === "gateway_restarting" ||
+        isGatewayRestartDraining() ||
         (await settleRevokedBatch()) ||
         delivery.path === "queued")
     ) {
@@ -653,7 +657,7 @@ async function maybeWakeRequesterAfterAllChildrenSettledBound(
     );
     return settledDelivery.delivered;
   } finally {
-    if (controllerInput) {
+    if (controllerInput?.custody.rpcAdopted) {
       void controllerInput.settlement.promise.then(
         requesterCurrent.release,
         requesterCurrent.release,

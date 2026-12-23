@@ -73,7 +73,10 @@ const projectionMustNotRun = async () => {
   throw new Error("projection must not execute");
 };
 
-it.each([["zai", "zai", "glm-5.2", "openclaw/zai-glm-5-3", "off", "max"]] as const)(
+it.each([
+  ["qwen", "qwen-token-plan", "glm-5", "openclaw/qwen-token-plan-qwen-3-8-max", "high", "xhigh"],
+  ["zai", "zai", "glm-5.2", "openclaw/zai-glm-5-3", "off", "max"],
+] as const)(
   "projects the named reasoning default for %s without overriding explicit levels",
   async (id, provider, model, modelProfile, automatic, named) => {
     const plugin = await loadBundledProviderPlugin(id);
@@ -97,7 +100,7 @@ it.each([["zai", "zai", "glm-5.2", "openclaw/zai-glm-5-3", "off", "max"]] as con
       modelId: model,
       wireModelId: model,
       runtime: "openclaw",
-      modelParams: row.params,
+      selectedModel: row,
       policy: owner,
     });
     expect(

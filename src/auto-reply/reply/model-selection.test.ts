@@ -4,6 +4,7 @@ import type { AuthProfileStore } from "../../agents/auth-profiles/types.js";
 import { getContextWindowCaches } from "../../agents/context-cache.js";
 import { loadProviderScopedThinkingCatalog } from "../../agents/model-catalog.runtime.js";
 import type { ModelCatalogSnapshot } from "../../agents/model-catalog.types.js";
+import { prepareCandidateModelProfile } from "../../agents/model-profile-selection.js";
 import {
   prepareProfileOwnedThinkingRow,
   prepareThinkingProfileFixture,
@@ -21,10 +22,7 @@ import {
   type PreparedThinkingPolicy,
 } from "../../plugins/provider-thinking-catalog.js";
 import { isThinkingLevelSupported } from "../thinking.js";
-import {
-  findSelectedCatalogEntry,
-  prepareModelSelectionRuntime,
-} from "./model-runtime-normalization.js";
+import { prepareModelSelectionRuntime } from "./model-runtime-normalization.js";
 import { createInitialState, makeEntry } from "./model-selection.inputs.test-support.js";
 import { createModelSelectionState } from "./model-selection.js";
 
@@ -32,22 +30,6 @@ type PersistReplySessionEntry =
   (typeof import("./session-entry-persistence.js"))["persistReplySessionEntry"];
 
 const { persist } = vi.hoisted(() => ({ persist: vi.fn<PersistReplySessionEntry>() }));
-
-vi.mock("../../plugins/provider-manifest-defaults.generated.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../../plugins/provider-manifest-defaults.generated.js")
-  >()),
-  PROVIDER_MANIFEST_MODEL_DEFAULTS: [
-    {
-      profileId: "fixture/catalog-default",
-      pluginId: "fixture",
-      providerCatalogEntry: "catalog.ts",
-      provider: "fixture",
-      model: "model",
-      defaultThinkingLevel: "medium",
-    },
-  ],
-}));
 
 const catalogMocks = vi.hoisted(() => ({
   loadModelCatalogSnapshot: vi.fn(async () => ({
@@ -294,11 +276,13 @@ describe("catalog and thinking selection", () => {
         provider,
         id: nested ? "lab/vision" : "vision",
         name: "Selected",
+        parameterCount: 1_000_000_000,
       };
       const sibling = {
         provider,
         id: nested ? "vision" : "lab/vision",
         name: "Other",
+        parameterCount: 70_000_000_000,
       };
       const model = selected.id;
       const catalog = [selected, sibling];
@@ -311,10 +295,25 @@ describe("catalog and thinking selection", () => {
         catalog,
       });
       expect(runtime).toMatchObject({ status: "ready", catalog });
-      expect(findSelectedCatalogEntry({ provider, model, catalog: [sibling] })).toBeUndefined();
-      expect(
-        findSelectedCatalogEntry({ provider: "LAB", model, catalog: [sibling, selected] }),
-      ).toBe(selected);
+      const state = await createInitialState({}, provider, model, {
+        hasModelDirective: true,
+        preparedModelCatalog: preparedCatalog(catalog),
+      });
+      const previous = prepareCandidateModelProfile({
+        provider,
+        modelId: model,
+        wireModelId: model,
+        runtime: "openclaw",
+        selectedModel: selected,
+      });
+      const admission = await state.resolvePreparedThinkingDefault(
+        { provider, model, agentRuntime: "openclaw" },
+        previous,
+      );
+      expect(admission.preparedModelProfile?.modelProfile.resolved.context).toMatchObject({
+        wireModelId: model,
+        modelSizeClass: "tiny",
+      });
     },
   );
 
@@ -536,6 +535,37 @@ describe("catalog and thinking selection", () => {
       expect(resolveModelProfileClasses).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    [20_000_000_001, "medium"],
+    [undefined, undefined],
+  ] as const)("refreshes the selected profile with the hydrated total %s", async (total, size) => {
+    const provider = "fixture-provider";
+    const model = "fixture-model";
+    const row = { provider, id: model, name: "Fixture", reasoning: false };
+    const allowed = { ...row, parameterCount: 1_000_000_000 };
+    vi.mocked(loadProviderScopedThinkingCatalog).mockResolvedValue([
+      { ...row, parameterCount: total },
+    ]);
+    const state = await createInitialState({}, provider, model, {
+      hasModelDirective: true,
+      preparedModelCatalog: preparedCatalog([allowed]),
+    });
+    const early = prepareCandidateModelProfile({
+      provider,
+      modelId: model,
+      wireModelId: model,
+      runtime: "openclaw",
+      selectedModel: allowed,
+    });
+    const admission = await state.resolvePreparedThinkingDefault(
+      { provider, model, agentRuntime: "openclaw" },
+      early,
+    );
+    expect(admission.preparedModelProfile).toBeDefined();
+    expect(admission.preparedModelProfile?.modelProfile.resolved.context.modelSizeClass).toBe(size);
+    expect(early.modelProfile.resolved.context.modelSizeClass).toBe("tiny");
+  });
 
   it.each(["high", undefined] as const)(
     "keeps the hydrated scope when its profile default is %s",

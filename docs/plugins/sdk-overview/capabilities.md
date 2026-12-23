@@ -292,7 +292,12 @@ authority. The existing V1 `api.runtime.decisions.evaluate` contract remains
 available. V2 execution uses `api.runtime.decisions.evaluateV2` and a versioned
 provider registration; importing data types alone does not authorize execution.
 
-`DecisionContentV2` distinguishes text, JSON, image data, and stable-ID lists.
+`DecisionContentV2` accepts text, JSON, stable-ID lists, or one inline attachment.
+For `image`, `audio`, `video`, or `document`, send a base64 `dataUri` and optional
+`text`. PDFs use `type: "document"` with MIME type `application/pdf`. The host
+accepts up to 4 MiB of decoded media, subject to any stricter provider limit.
+Declare text and image in `inference.decision.input`. For other attachments, set
+the `audio`, `video`, or `document` flag in `inference.decision.mediaInput`.
 Answers preserve explicit Boolean decisions separately from P(true), nullable
 choices, fractional scores, sort/tag results, per-question errors, and reported
 usage. Missing estimates and costs stay missing. Independent estimates are not
@@ -300,7 +305,7 @@ normalized; categorical distributions retain their declared constraints. Data
 and validation results are never permission to execute an action.
 
 `validateDecisionBatchV2` and `validateDecisionResultV2` enforce the bounded data
-contract. Result validation optionally accepts the route's declared decision
+contract. Use `validateDecisionBatchV2(batch, { capabilities })` to check route inputs. Result validation optionally accepts the route's declared decision
 capabilities. Structural validation alone cannot prove that a provider supports
 an operation, an input modality, or a reasoning mode.
 
@@ -572,7 +577,13 @@ failures return to the caller without opening the shared provider circuit: anoth
 agent or a later evaluation may use a different credential. There are no host retries
 or health checks.
 
-Caller cancellation and closed consumer authority reject: do not start fallback.
+Input and route checks can return `unavailable` before profile evaluation. For
+example, a V2 route can reject an explicit `reasoning: "on"` as `unsupported-input`.
+Once preparation reaches the profile check, both SDK versions reject the promise
+if the profile is unknown, excludes decisions, or requires unsupported behavior.
+The host preserves the profile error, skips provider dispatch and leaves the
+configured model unchanged. This also applies to calls with optional priority.
+Caller cancellation and closed consumer authority reject. Do not start fallback.
 Provider retirement returns unavailable while a live consumer can fall back.
 Providers must honor the composed abort signal and physically settle transport
 and body cleanup; an uncooperative provider stays owned and fenced by normal

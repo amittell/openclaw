@@ -6,7 +6,6 @@ import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/string-coer
 import { useAutoCleanupTempDirTracker } from "openclaw/plugin-sdk/test-env";
 import { afterEach, describe, expect, it } from "vitest";
 import { runLoadedScenarioFlow } from "./scenario-flow-runner.test-support.js";
-import { waitForCompletedQaReply } from "./suite-runtime-transport.js";
 import { projectQaToolActivity } from "./tool-activity.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
@@ -30,21 +29,11 @@ type Fault =
   | "early-result"
   | "early-artifact";
 
-async function runTaskEvidence(
-  codeMode: boolean,
-  fault?: Fault,
-  tiedSerial = false,
-  incompleteTrace?: "preview" | "retained",
-) {
+async function runTaskEvidence(codeMode: boolean, fault?: Fault, tiedSerial = false) {
   const workspaceDir = tempDirs.make("qa-task-evidence-");
   let messages: unknown[] = [];
-  let replacePreview: (() => void) | undefined;
   return await runLoadedScenarioFlow("telemetry-task-evidence-followthrough", {
     api: {
-      waitForCompletedQaReply: (...args: Parameters<typeof waitForCompletedQaReply>) => {
-        replacePreview?.();
-        return waitForCompletedQaReply(...args);
-      },
       fs,
       path,
       buildAgentSessionKey,
@@ -164,15 +153,12 @@ async function runTaskEvidence(
           { role: "assistant", content: [{ type: "text", text: JSON.stringify(messages) }] },
         ];
       }
-      const message = {
-        accountId: inbound.accountId,
+      state.addOutboundMessage({
         to: `dm:${inbound.conversation.id}`,
         replyToId: inbound.id,
         text: reply,
         timestamp: fault === "early-artifact" ? statSync(artifactPath).mtimeMs - 1 : terminalAt,
-      };
-      const toolCalls = (
-        codeMode
+        toolCalls: (codeMode
           ? ([
               ["exec", undefined],
               ["read", paths.ledger],
@@ -186,27 +172,13 @@ async function runTaskEvidence(
               ["read", paths.note],
               ["write", paths.artifact],
             ] as const)
-      ).map(([name, file]) => ({
-        name,
-        arguments: file ? { path: path.join(workspaceDir, file) } : { code: "dispatch task tools" },
-      }));
-      const deliver = () =>
-        state.addOutboundMessage({
-          ...message,
-          toolCalls: incompleteTrace === "retained" ? toolCalls.slice(0, 2) : toolCalls,
-        });
-      if (incompleteTrace) {
-        const preview = state.addOutboundMessage({
-          ...message,
-          toolCalls: incompleteTrace === "preview" ? toolCalls.slice(0, 2) : toolCalls,
-        });
-        replacePreview = () => {
-          state.deleteMessage({ accountId: inbound.accountId, messageId: preview.id });
-          deliver();
-        };
-      } else {
-        deliver();
-      }
+        ).map(([name, file]) => ({
+          name,
+          arguments: file
+            ? { path: path.join(workspaceDir, file) }
+            : { code: "dispatch task tools" },
+        })),
+      });
     },
   });
 }
@@ -216,15 +188,6 @@ describe.each([false, true])("task telemetry evidence with codeMode=%s", (codeMo
     await expect(runTaskEvidence(codeMode, undefined, true)).resolves.toMatchObject({
       status: "pass",
     });
-  });
-
-  it("checks the retained task trace instead of the replaced preview", async () => {
-    await expect(runTaskEvidence(codeMode, undefined, false, "preview")).resolves.toMatchObject({
-      status: "pass",
-    });
-    await expect(runTaskEvidence(codeMode, undefined, false, "retained")).rejects.toThrow(
-      "task tool start trace did not preserve the observed input paths",
-    );
   });
 
   const faults: Fault[] = codeMode

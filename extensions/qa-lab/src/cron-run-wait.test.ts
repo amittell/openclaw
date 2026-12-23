@@ -34,7 +34,6 @@ describe("waitForCronRunCompletion", () => {
     const callGateway = gateway()
       .mockResolvedValueOnce(olderRun)
       .mockResolvedValueOnce({ entries: [newRun] });
-    // Advance by completed requests, not by scheduler delays between polls.
     const clock = vi
       .spyOn(Date, "now")
       .mockImplementation(() => 1_000 + callGateway.mock.calls.length * 10);

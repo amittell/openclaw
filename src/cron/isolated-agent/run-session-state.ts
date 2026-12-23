@@ -361,6 +361,7 @@ export function createCronRunContinuationSession(params: {
       throw new CronSessionLifecycleClaimError(params.runSessionKey);
     }
     const source = structuredClone(params.cronSession.sessionEntry);
+    delete source.communication;
     delete source.createdVia;
     delete source.createdActor;
     delete source.createdAt;
@@ -402,7 +403,7 @@ export function createCronRunContinuationSession(params: {
           },
         },
         {
-          fallbackEntry: source,
+          fallbackEntry: params.cronSession.store[params.runSessionKey] ? undefined : source,
           replaceEntry: true,
           skipMaintenance: true,
           workerGuard: { assertCurrent: assertCommitAllowed },

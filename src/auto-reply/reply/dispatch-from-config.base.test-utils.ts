@@ -79,6 +79,7 @@ beforeAll(dispatchHarness.globalBeforeAll0);
 
 describe("dispatchReplyFromConfig", () => {
   beforeEach(dispatchHarness.describe0BeforeEach0);
+  beforeEach(setNoAbort);
   registerOriginRoutingCases();
 
   it.each([false, true, "restart"] as const)(
@@ -167,7 +168,6 @@ describe("dispatchReplyFromConfig", () => {
   }
 
   it("falls back to a live registry handle when the Gateway dispatch runtime is inactive", async () => {
-    setNoAbort();
     const cfg = emptyConfig;
     const dispatcher = createDispatcher();
     const ctx = buildTestCtx({
@@ -215,7 +215,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("returns session metadata changes marked during reply resolution", async () => {
-    setNoAbort();
     const sessionKey = "agent:main:main";
     const dispatcher = createDispatcher();
     const result = await dispatchReplyFromConfig({
@@ -237,7 +236,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("notifies session metadata changes before later dispatch errors", async () => {
-    setNoAbort();
     const sessionKey = "agent:main:main";
     const dispatcher = createDispatcher();
     dispatcher.sendFinalReply = vi.fn(() => {
@@ -271,7 +269,6 @@ describe("dispatchReplyFromConfig", () => {
     ["user stop", createAgentRunDirectAbortError("user-stop")],
     ["supersession", createAgentRunSupersededAbortError()],
   ] as const)("skips pre-dispatch admission on %s", async (_name, reason) => {
-    setNoAbort();
     const sessionKey = "agent:main:telegram:group:-1003774691294:topic:3731";
     const activeOperation = createReplyOperation({
       sessionKey,
@@ -327,7 +324,6 @@ describe("dispatchReplyFromConfig", () => {
   ])(
     "audits %s shared steering finalization with the Gateway terminal",
     async (_name, aborted, status, outcome, reasonCode) => {
-      setNoAbort();
       const dispatcher = createDispatcher();
       const replyResolver = vi.fn(async (_ctx: MsgContext, opts?: GetReplyOptions) => {
         const runState = resolveReplyOperationRunState(opts);
@@ -357,8 +353,6 @@ describe("dispatchReplyFromConfig", () => {
   );
 
   it("does not route when Provider matches OriginatingChannel (even if Surface is missing)", async () => {
-    setNoAbort();
-    mocks.routeReply.mockClear();
     installThreadingTestPlugin({ id: "slack", defaultAccountId: "work" });
     const cfg = automaticDirectReplyConfig;
     const dispatcher = createDispatcher();
@@ -383,8 +377,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("mirrors ownerless same-channel Slack finals after successful delivery", async () => {
-    setNoAbort();
-    mocks.routeReply.mockClear();
     installThreadingTestPlugin({ id: "slack" });
     const dispatcher = createReplyDispatcher({ deliver: vi.fn() });
     const ctx = createSlackChannelCtx({
@@ -432,7 +424,6 @@ describe("dispatchReplyFromConfig", () => {
   ] as const)(
     "records a delivered %s command exchange for account %s and conversation %s",
     async (channel, accountId, conversationId) => {
-      setNoAbort();
       const dispatcher = createReplyDispatcher({ deliver: vi.fn() });
       dispatcher.appendBeforeDeliver?.((payload) => ({
         ...payload,
@@ -505,7 +496,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("mirrors reset acknowledgements into the canonically prepared Slack session", async () => {
-    setNoAbort();
     hookMocks.runner.hasHooks.mockReturnValue(false);
     const dispatcher = createReplyDispatcher({ deliver: vi.fn() });
     const sessionKey = "Agent:Main:Slack:Channel:C123";
@@ -573,7 +563,6 @@ describe("dispatchReplyFromConfig", () => {
     ],
     ["missing-answer notice", createMissingReplyNotice],
   ])("does not mirror %s finals with a runtime transcript owner", async (_name, payload) => {
-    setNoAbort();
     const dispatcher = createDispatcher();
     transcriptMocks.appendAssistantMessageToSessionTranscript.mockClear();
 
@@ -590,7 +579,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("disables routed delivery mirrors for CLI-owned finals", async () => {
-    setNoAbort();
     const dispatcher = createDispatcher();
     mocks.routeReply.mockClear();
     hookMocks.runner.hasHooks.mockReturnValue(false);
@@ -624,7 +612,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("uses accepted steered inbound audio for final TTS", async () => {
-    setNoAbort();
     ttsMocks.state.synthesizeFinalAudio = true;
     const dispatcher = createDispatcher();
     const ctx = buildTestCtx({
@@ -659,8 +646,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("passes reply policy to routed block delivery", async () => {
-    setNoAbort();
-    mocks.routeReply.mockClear();
     const slackPlugin = createChannelTestPluginBase({ id: "slack" });
     setActivePluginRegistry(
       createTestRegistry([
@@ -724,7 +709,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("mirrors the delivered ownerless Slack text after dispatcher hook rewrites", async () => {
-    setNoAbort();
     const dispatcher = createReplyDispatcher({ deliver: vi.fn() });
     dispatcher.appendBeforeDeliver?.((payload, info) =>
       info.kind === "final" ? { ...payload, text: "Redacted Slack reply" } : payload,
@@ -751,7 +735,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("does not mirror ownerless Slack finals removed by dispatcher hooks", async () => {
-    setNoAbort();
     const dispatcher = createDispatcher();
     dispatcher.appendBeforeDeliver?.((payload, info) =>
       info.kind === "final"
@@ -772,7 +755,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("records routed Slack thread id on dispatch-owned reply operations", async () => {
-    setNoAbort();
     const cfg = emptyConfig;
     const dispatcher = createDispatcher();
     const ctx = buildTestCtx({
@@ -996,7 +978,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("lets low-level channel turns reach queue resolution while a reply operation is active", async () => {
-    setNoAbort();
     const { createRuntimeChannel } = await import("../../plugins/runtime/runtime-channel.js");
     const lowLevelDispatch = createRuntimeChannel().reply.dispatchReplyFromConfig;
     const sessionKey = "agent:main:dingtalk-connector:direct:1";
@@ -1037,7 +1018,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("lets Gateway-owned turns reach queue resolution while a reply operation is active", async () => {
-    setNoAbort();
     const sessionKey = "agent:main:main";
     const activeOperation = createReplyOperation({
       sessionKey,
@@ -1087,7 +1067,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("lets Gateway-owned turns reach queue resolution while only an embedded run is active", async () => {
-    setNoAbort();
     const sessionKey = "agent:main:main";
     const sessionId = "active-embedded-session";
     const activeHandle = {
@@ -1150,7 +1129,6 @@ describe("dispatchReplyFromConfig", () => {
   });
 
   it("keeps non-Gateway turns on normal admission after the embedded predecessor settles", async () => {
-    setNoAbort();
     const sessionKey = "agent:main:telegram:direct:embedded-only";
     const sessionId = "active-non-gateway-embedded-session";
     const activeHandle = {
@@ -1211,7 +1189,6 @@ describe("dispatchReplyFromConfig", () => {
       secondMessageSid: "visible-no-stale-second",
     },
   ])("$name", async ({ sessionKey, sessionId, firstMessageSid, secondMessageSid }) => {
-    setNoAbort();
     sessionStoreMocks.currentEntry = {
       sessionId,
       updatedAt: Date.now(),

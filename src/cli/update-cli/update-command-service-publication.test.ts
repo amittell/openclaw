@@ -260,8 +260,6 @@ export function prepareBundledPluginRuntime() {
       };
       try {
         await expect(
-          // Give the real worker scheduling headroom on busy hosts. Block the parent past
-          // each persisted deadline so a main-thread timer still cannot satisfy the test.
           withPluginLifecycleLease({ env, waitMs: 0, leaseMs: 3_000 }, async (lease) => {
             const assertRenewedWhileBlocked = () => {
               const expiry = readExpiry();

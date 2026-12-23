@@ -20,7 +20,6 @@ const WORKSPACE_COMMANDS = [
   "workspace.skills",
 ];
 
-/** Compose existing File Transfer configuration; never replace an operator's grants. */
 export function prepareOpenShellAgentWorkspace(
   config: OpenClawConfig,
   workspace: AgentWorkspace,

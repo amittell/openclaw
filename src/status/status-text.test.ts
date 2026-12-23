@@ -14,6 +14,7 @@ import * as builtInProfiles from "../agents/model-profiles/built-in.js";
 import { createModelRuntimeChoiceOwnerFixture } from "../agents/model-runtime-choice.test-support.js";
 import * as modelsConfig from "../agents/models-config-state.js";
 import * as preparedCatalog from "../agents/prepared-model-catalog.js";
+import { bindPreparedModelRuntimeAuth } from "../agents/prepared-model-runtime-auth.js";
 import {
   seedSubagentRunForReadTest,
   resetSubagentRegistryForTests,
@@ -26,6 +27,7 @@ import {
 import { contextBudgetStatusFixture } from "../config/sessions/context-budget.test-support.js";
 import { resolveSessionStorePathCore } from "../config/sessions/paths.js";
 import {
+  appendTranscriptEvent,
   appendTranscriptMessageSync,
   loadSessionEntryReadOnly,
   replaceSessionEntrySync,
@@ -62,19 +64,6 @@ import { normalizeSessionDeliveryState } from "../utils/delivery-context.shared.
 import { buildStatusText, buildStatusReplyParts } from "./status-text.js";
 
 const mocks = vi.hoisted(() => ({ cost: vi.fn(), usage: vi.fn() }));
-vi.mock("../plugins/provider-manifest-defaults.generated.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../plugins/provider-manifest-defaults.generated.js")>()),
-  PROVIDER_MANIFEST_MODEL_DEFAULTS: [
-    {
-      profileId: "fixture/catalog-default",
-      pluginId: "fixture",
-      providerCatalogEntry: "catalog.ts",
-      provider: "fixture",
-      model: "model",
-      defaultThinkingLevel: "medium",
-    },
-  ],
-}));
 vi.mock(import("../infra/session-cost-usage.js"), async (original) => ({
   ...(await original()),
   loadSessionCostSummariesFromCache: mocks.cost,
@@ -184,6 +173,27 @@ describe("prepared status", () => {
     await state.cleanup();
   });
 
+  it("renders session status without a configured model", async () => {
+    const cfg = {};
+    const owner = createModelRuntimeChoiceOwnerFixture(cfg, undefined, {
+      modelCatalog: { entries: [], routeVariants: [] },
+    });
+    bindPreparedModelRuntimeAuth(owner, { store: { version: 1, profiles: {} } });
+    vi.spyOn(preparedCatalog, "getPreparedModelCatalogOwnerSnapshot").mockReturnValue(owner);
+
+    await expectText(
+      render({
+        cfg,
+        provider: "",
+        model: "",
+        modelAuthOverride: undefined,
+        activeModelAuthOverride: undefined,
+      }),
+      ["Session: agent:main:main"],
+      ["🔑 Auth:"],
+    );
+  });
+
   it.each([undefined, "auto"])(
     "honors named profile config and per-agent auto in status (%s)",
     async (agentProfile) => {
@@ -221,6 +231,26 @@ describe("prepared status", () => {
           expect.stringContaining("think low"),
         );
       }
+    },
+  );
+
+  it.each([undefined, "low"] as const)(
+    "preserves a counted model's named profile default and explicit thinking (%s)",
+    async (resolvedThinkLevel) => {
+      await expectText(
+        render({
+          cfg: { agents: { defaults: { modelProfile: "openclaw/zai-glm-5-3" } } },
+          provider: "zai",
+          model: "glm-5.2",
+          thinkingCatalog: [
+            { provider: "zai", id: "glm-5.2", reasoning: true, parameterCount: 25_000_000_000 },
+          ],
+          resolvedThinkLevel,
+          thinkingExplicit: resolvedThinkLevel !== undefined,
+        }),
+        [`think ${resolvedThinkLevel ?? "max"}`],
+        ["think off"],
+      );
     },
   );
 
@@ -289,6 +319,8 @@ describe("prepared status", () => {
     ["google", "gemini-3.5-flash", "openclaw", "medium", 1],
     ["google", "gemini-3.5-flash", "google-gemini-cli", "low", 0],
     ["meta", "muse-spark-1.3", "muse", "high", 1],
+    ["meta", "muse-spark-1.2", "openclaw", "high", 1],
+    ["meta", "muse-spark-1.2-preview", "openclaw", "low", 1],
   ] as const)(
     "prepares automatic reasoning only for applicable %s/%s profiles on %s",
     async (provider, model, runtime, expected, preparations) => {
@@ -1216,6 +1248,49 @@ describe("prepared status", () => {
     expect(readUsage).not.toHaveBeenCalled();
   });
 
+  it("does not restore a compacted cache sample from visible transcript history", async () => {
+    const target = {
+      agentId: "main",
+      sessionId: "status-usage-after-compaction",
+      sessionKey: "agent:main:status-usage-after-compaction",
+      storePath: state.statePath("status.sqlite"),
+    };
+    const sessionEntry = entry({ sessionId: target.sessionId, ...modelEntry(selected) });
+    await replaceSessionEntry(target, sessionEntry);
+    const read = async () => {
+      await waitForSessionTranscriptProjection(target);
+      return (
+        await prepared({
+          sessionEntry,
+          sessionKey: target.sessionKey,
+          storePath: target.storePath,
+          includeTranscriptUsage: true,
+        })
+      ).text;
+    };
+    const append = async (usage: { input: number; output: number; cacheRead?: number }) =>
+      await appendTranscriptMessage(target, {
+        message: { role: "assistant", content: "reply", usage },
+      });
+    setRuntimeConfigSnapshot({});
+    const old = await append({ input: 10, output: 2, cacheRead: 90 });
+    expect(await read()).toContain("90% hit");
+    expect(
+      await appendTranscriptEvent(target, {
+        type: "compaction",
+        id: "compact-usage",
+        parentId: old.messageId,
+        firstKeptEntryId: old.messageId,
+        timestamp: "2026-10-11T00:00:00.000Z",
+        summary: "Earlier context",
+        tokensBefore: 102,
+      }),
+    ).toBe(true);
+    expect(await read()).not.toContain("% hit");
+    await append({ input: 40, output: 6, cacheRead: 10 });
+    expect(await read()).toContain("20% hit");
+  });
+
   it.each([
     ["current discovered limits", 262_144, "45k/262k", undefined, undefined],
     ["unknown limits", undefined, "45k/?", undefined, undefined],
@@ -1322,7 +1397,7 @@ describe("prepared status", () => {
         thinkingCatalog: [...catalog, modelLimits(provider, model, 128_000)],
       },
     });
-    await expectText(parts.text, [`Model: ${label}`, `Fallback: ${fallback}`], ["45k/1.0m"]);
+    await expectText(parts.text, [`Model: ${label}`, `Last reply: ${fallback}`], ["45k/1.0m"]);
     expect(parts.text).toContain("Context: 45k/128k");
   });
 
@@ -1338,7 +1413,7 @@ describe("prepared status", () => {
     ["unmatched active notice", { entry: notice({ activeModel: "fallback/other-model" }) }],
     ["stale selected notice", { entry: notice({ selectedModel: "deepseek/older-model" }) }],
   ])("does not project terminal fallback for %s", async (_name, patch) => {
-    await expectText(terminal(patch), ["Context: 45k/1.0m"], [`Fallback: ${fallback}`]);
+    await expectText(terminal(patch), ["Context: 45k/1.0m"], [`Last reply: ${fallback}`]);
   });
 
   it.each([false, true])("caps the terminal window (choice=%s)", async (choice) => {
@@ -1353,7 +1428,7 @@ describe("prepared status", () => {
         entry: { providerOverride: selected.provider, modelOverride: selected.model },
         status: { ...active, thinkingCatalog: [catalog[0]!, activeLimits] },
       }),
-      [`Fallback: ${fallback}`, `Context: 45k/${choice ? "50k" : "96k"}`],
+      [`Last reply: ${fallback}`, `Context: 45k/${choice ? "50k" : "96k"}`],
     );
   });
 
@@ -1374,7 +1449,7 @@ describe("prepared status", () => {
           },
           status: { includeTranscriptUsage: true },
         }),
-        [`Fallback: ${activeModel}`],
+        [`Last reply: ${activeModel}`],
       );
     },
   );
@@ -1387,7 +1462,7 @@ describe("prepared status", () => {
       sessionId: "terminal-fallback",
     });
     const parts = await terminal({ entry: { totalTokens: undefined, contextBudgetStatus } });
-    await expectText(parts.text, [`Fallback: ${fallback}`, "128k"]);
+    await expectText(parts.text, [`Last reply: ${fallback}`, "128k"]);
     expect(parts.text.includes("64k")).toBe(matching);
   });
 
@@ -1409,7 +1484,7 @@ describe("prepared status", () => {
       }),
     });
     if (unavailable) {
-      expect((await result).text).not.toContain("Fallback:");
+      expect((await result).text).not.toContain("Last reply:");
     } else {
       await expect(result).rejects.toBe(error);
     }

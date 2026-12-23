@@ -34,6 +34,7 @@ export const voyageMemoryEmbeddingProviderAdapter: MemoryEmbeddingProviderAdapte
   autoSelectPriority: 40,
   resolveIndexModel: normalizeVoyageIndexModel,
   create: async (options) => {
+    const { dimensions } = options;
     const preparedOptions: MemoryEmbeddingProviderCreateOptions = {
       ...options,
       provider: "voyage",
@@ -49,8 +50,11 @@ export const voyageMemoryEmbeddingProviderAdapter: MemoryEmbeddingProviderAdapte
       id: "voyage",
       client,
       errorPrefix: "voyage embeddings failed",
-      buildRequestFields: (kind) => voyageEmbeddingRequestFields(kind),
+      buildRequestFields: (kind) => voyageEmbeddingRequestFields(kind, dimensions),
     });
+    if (dimensions !== undefined) {
+      provider.dimensions = dimensions;
+    }
     provider.maxInputTokens = VOYAGE_MAX_INPUT_TOKENS[client.model];
     return {
       provider,
@@ -60,12 +64,14 @@ export const voyageMemoryEmbeddingProviderAdapter: MemoryEmbeddingProviderAdapte
           provider: "voyage",
           baseUrl: client.baseUrl,
           model: client.model,
+          ...(dimensions === undefined ? {} : { outputDimensionality: dimensions }),
           headers: sanitizeEmbeddingCacheHeaders(client.headers, ["authorization"]),
         },
         batchEmbed: async (batch) => {
           const byCustomId = await runVoyageEmbeddingBatches({
             ...batch,
             client,
+            dimensions,
             requests: batch.chunks.map((chunk, index) => ({
               custom_id: String(index),
               body: { input: chunk.text },

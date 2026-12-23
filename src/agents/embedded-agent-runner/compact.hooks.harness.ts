@@ -811,6 +811,13 @@ export async function loadCompactHooksHarness(options: { durableSession?: boolea
     };
   });
 
+  vi.doMock("../defaults.js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../defaults.js")>()),
+    DEFAULT_MODEL: "fake-model",
+    DEFAULT_PROVIDER: "openai",
+    DEFAULT_CONTEXT_TOKENS: 128_000,
+  }));
+
   vi.doMock("../utils.js", () => ({
     resolveUserPath: vi.fn((p: string) => p),
   }));
@@ -852,7 +859,8 @@ export async function loadCompactHooksHarness(options: { durableSession?: boolea
   }));
 
   // mock-isolation: Compaction fixtures capture prepared prompt inputs without loading ambient prompt owners.
-  vi.doMock("../system-prompt-config.js", () => ({
+  vi.doMock("../system-prompt-config.js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../system-prompt-config.js")>()),
     buildConfiguredAgentSystemPrompt: buildConfiguredAgentSystemPromptMock,
   }));
 

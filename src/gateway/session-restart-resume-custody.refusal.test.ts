@@ -26,9 +26,9 @@ beforeEach(() => {
 
 const DAY_MS = 24 * 60 * 60_000;
 const NOTICE =
-  "I did not deliver a background task's result. The access of the person who started it has ended. Ask them or a Gateway admin to restore that access, then start the task again.";
+  "OpenClaw did not deliver a background task's result. The access of the person who started it has ended. Ask them or a Gateway admin to restore that access, then start the task again.";
 const MISSING_SOURCE_NOTICE =
-  "I did not deliver a background task's result. The original requester's sign-in was not saved, so its permissions cannot be checked. Send a new message to start the task with your current permissions.";
+  "OpenClaw did not deliver a background task's result. The original requester's sign-in was not saved, so its permissions cannot be checked. Send a new message to start the task with your current permissions.";
 const target = () => ({
   agentId: "main",
   physicalAgentId: "main",
@@ -210,12 +210,9 @@ it.each([
         requesterDelivery: { state: consumed ? "consumed" : "waiting", runId },
       };
       if (evidence === "linked correction") {
-        // Preserve opaque correction metadata from newer registry records during recovery.
-        Object.assign(child, {
-          watchdogStopped: true,
-          lateExecCompletion: { runId: "late-command" },
-        });
+        child.watchdogStopped = true;
         child.execution.outcome = { status: "error", error: "run stalled" };
+        child.lateExecCompletion = { runId: "late-command" };
       }
       if (
         evidence === "committed input" ||
@@ -255,11 +252,7 @@ it.each([
       if (delivered) {
         expect(settled?.delivery?.requesterDelivery).toMatchObject({ state: "consumed", runId });
       }
-      const correction =
-        settled && "lateExecCompletion" in settled ? settled.lateExecCompletion : undefined;
-      expect(correction).toEqual(
-        evidence === "linked correction" ? { runId: "late-command" } : undefined,
-      );
+      expect(settled?.lateExecCompletion).toEqual(child.lateExecCompletion);
       expect(settled?.requesterSettleWake).toBeUndefined();
     }),
 );
@@ -390,6 +383,7 @@ it("notifies for an old row whose result was captured recently", () =>
   }));
 
 it.for([
+  ["role change", () => new OperatorRefusalError("role-denies")],
   ["thrown policy error", () => refusal("policy-check-failed")],
   ["refusal without an ended-access cause", () => new OperatorRefusalError("sign-in-ended")],
   ["unavailable owner", () => new GatewayOperatorAccessUnavailableError()],

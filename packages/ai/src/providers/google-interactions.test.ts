@@ -296,6 +296,39 @@ describe("google-interactions provider", () => {
     );
   });
 
+  it.each([
+    { stream: true, tools: "auto", enabled: true },
+    { stream: false, tools: "auto", enabled: false },
+    { stream: true, tools: "absent", enabled: false },
+    { stream: true, tools: "none", enabled: false },
+  ] as const)(
+    "sets argument streaming to $enabled when requested=$stream with tools=$tools",
+    async ({ stream, tools, enabled }) => {
+      mockSse(completedSse());
+      const context: Context = {
+        ...basicContext,
+        tools:
+          tools === "absent"
+            ? []
+            : [{ name: "write", description: "Write a file", parameters: { type: "object" } }],
+      };
+      const options = {
+        apiKey: "test-token",
+        perUserQuota: true,
+        streamFunctionCallArguments: stream,
+        ...(tools === "none" ? { toolChoice: "none" } : {}),
+      };
+      await streamSimpleGoogleInteractions(makeInteractionsModel(), context, options).result();
+      const body = requestJson(vi.mocked(globalThis.fetch).mock.calls[0]?.[1]?.body);
+      const flag = "generation_config.stream_function_call_arguments";
+      if (enabled) {
+        expect(body).toHaveProperty(flag, true);
+      } else {
+        expect(body).not.toHaveProperty(flag);
+      }
+    },
+  );
+
   it("sends plan requests without API billing or device headers and reports zero billed cost", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => sseResponse(completedSse()));
     vi.stubGlobal("fetch", fetchMock);
@@ -1298,6 +1331,50 @@ describe("google-interactions provider", () => {
     },
   );
 
+  it.each([
+    [40, undefined, 40, "available"],
+    [40, 0, 0, "available"],
+    [40, 25, 25, "available"],
+    [0, undefined, 0, "available"],
+    [undefined, undefined, 0, "unavailable"],
+    [undefined, -1, 0, "unavailable"],
+    [undefined, 1.5, 0, "unavailable"],
+  ] as const)(
+    "keeps cumulative cache usage %s when completion reports %s",
+    async (first, final, read, state) => {
+      const step = (usage: Record<string, number>) =>
+        `data: ${JSON.stringify({ event_type: "step.stop", usage })}\n\n`;
+      mockSse(
+        step({
+          total_input_tokens: 100,
+          total_output_tokens: 3,
+          total_tokens: 103,
+          ...(first !== undefined && { total_cached_tokens: first }),
+        }) +
+          step({ total_output_tokens: 10 }) +
+          completedSse({
+            usage: {
+              total_output_tokens: 20,
+              ...(final !== undefined && { total_cached_tokens: final }),
+            },
+          }) +
+          "data: [DONE]\n\n",
+      );
+      const result = await streamGoogleInteractions(makeInteractionsModel(), basicContext, {
+        apiKey: "test-api-key",
+      }).result();
+      expect(result.usage).toMatchObject({
+        input: 100 - read,
+        output: 20,
+        cacheRead: read,
+        totalTokens: 120,
+        cacheTelemetry: { state },
+        usageReport: { state: "available" },
+        contextUsage: { state: "unavailable" },
+      });
+    },
+  );
+
   it.each(["completion", "step.stop"])("maps cumulative %s usage and costs", async (source) => {
     const cumulativeUsage = {
       total_input_tokens: 100,
@@ -1397,6 +1474,16 @@ describe("google-interactions provider", () => {
     },
     {
       modelId: "gemini-3-flash-preview",
+      reasoning: "adaptive" as never,
+      expected: { thinking_level: "medium", thinking_summaries: "auto" },
+    },
+    {
+      modelId: "gemini-4-carbon",
+      reasoning: "adaptive" as never,
+      expected: { thinking_level: "medium", thinking_summaries: "auto" },
+    },
+    {
+      modelId: "gemini-2.5-flash",
       reasoning: "adaptive" as never,
       expected: { thinking_summaries: "auto" },
     },

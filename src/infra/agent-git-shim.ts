@@ -31,7 +31,9 @@ if [ ! -x "$git" ]; then
   fi
 fi
 is_probe() {
+  command=
   prepare_history=
+  custom_exec_path=
   no_lazy_fetch=
   filter_fetch=
   projection_fetch=
@@ -49,6 +51,7 @@ is_probe() {
       -C|-c|--git-dir|--work-tree|--namespace|--config-env) [ "$#" -ge 2 ] || return 1; shift 2 ;;
       -C*|-c*) shift ;;
       --no-lazy-fetch) no_lazy_fetch=1; shift ;;
+      --exec-path=*) custom_exec_path=1; shift ;;
       --*) shift ;;
       -p|-P) shift ;;
       fetch|pull)
@@ -125,11 +128,16 @@ is_probe() {
         for arg do case $arg in --is-ancestor) return 0 ;; esac; done
         return 1 ;;
       show|diff|log|grep|rev-list|restore|checkout|switch|reset|merge|rebase|cherry-pick|revert|blame|show-branch|archive|ls-tree|format-patch|diff-tree|diff-index|read-tree)
-        prepare_history=1; return 1 ;;
+        command=$1; prepare_history=1; return 1 ;;
       *) return 1 ;;
     esac
   done
   return 1
+}
+read_fetch_url() {
+  # Keep trailing path newlines. Remove just Git's line ending and our sentinel.
+  url=$("$git" "$@" && printf .) || return 1
+  url=\${url%??}
 }
 resolve_fetch_path() {
   local_path=
@@ -169,7 +177,7 @@ query_repository() {
       done
       return 1 ;;
     blobless)
-      remote_settings=$("$git" "$@" config --get-regexp '^(remote\\..*\\.(url|promisor|partialclonefilter)|core[.]sparsecheckout|extensions[.]partialclone|log[.]follow)$' 2>/dev/null) || return 1
+      remote_settings=$("$git" "$@" config --get-regexp '^(remote\\..*\\.(url|promisor|partialclonefilter)|core[.](sparsecheckout|packedgitwindowsize|packedgitlimit)|extensions[.]partialclone|log[.]follow)$' 2>/dev/null) || return 1
       remote_settings="
 $remote_settings
 "
@@ -223,21 +231,23 @@ EOF
           ! "$git" "$@" config --get-all "remotes.$fetch_remote" >/dev/null 2>&1; then
         single_remote=1
       fi
-      if [ "$command" = fetch ] && [ "$single_remote" = 1 ]; then
-        remotes=$fetch_remote
-      else
-        remotes=$("$git" "$@" remote) || return 1
-        if [ "$single_remote" = 1 ]; then
-          case "
+      # A source path may contain newlines. Keep it out of the remote name list.
+      direct_remote=
+      case $single_remote:$command:$fetch_remote in
+        1:fetch:*|1:pull:/*) direct_remote=$fetch_remote; remotes= ;;
+        *)
+          remotes=$("$git" "$@" remote) || return 1
+          if [ "$single_remote" = 1 ]; then
+            case "
 $remotes
 " in *"
 $fetch_remote
 "*) ;;
-            *) remotes="$remotes
+              *) remotes="$remotes
 $fetch_remote" ;;
-          esac
-        fi
-      fi
+            esac
+          fi ;;
+      esac
       if [ "$command" = fetch ] && [ "$explicit_filter" = 1 ]; then
         if [ "$all_fetch" = 1 ]; then
           [ -z "$fetch_remote" ] || return 0
@@ -260,7 +270,7 @@ $remotes
 EOF
           remotes=$bundle_remote
         elif [ -z "$fetch_remote" ]; then
-          url=$("$git" "$@" ls-remote --get-url) || return 1
+          read_fetch_url "$@" ls-remote --get-url || return 1
           resolve_fetch_path "$@" || return 1
           if is_fetch_bundle "$@"; then
             bundle_fetch=1
@@ -270,26 +280,42 @@ EOF
           bundle_remote=$fetch_remote
         fi
       fi
-      while IFS= read -r remote; do
+      while [ -n "$direct_remote" ] || IFS= read -r remote; do
+        if [ -n "$direct_remote" ]; then
+          remote=$direct_remote
+          direct_remote=
+        fi
         [ -n "$remote" ] || continue
-        url=$("$git" "$@" ls-remote --get-url -- "$remote") || return 1
+        read_fetch_url "$@" ls-remote --get-url -- "$remote" || return 1
         resolve_fetch_path "$@" || return 1
         if is_fetch_bundle "$@"; then
           [ "$remote" != "$bundle_remote" ] || bundle_fetch=1
           continue
         fi
-        case $remote in -*)
-          echo 'OpenClaw: prefix a repository path that starts with a dash with ./ so Git can fetch missing objects from it.' >&2
-          return 1 ;;
+        case $remote in
+          /*)
+            # Git rejects promisor names starting with /, leaving filtered blobs unreachable.
+            [ "$single_remote" = 1 ] && [ "$remote" = "$fetch_remote" ] || continue
+            if [ "$explicit_filter" = 1 ]; then
+              echo 'OpenClaw: Git cannot use an absolute path as a promisor. Use a named remote with --filter.' >&2
+              return 1
+            fi
+            continue ;;
+          -*)
+            echo 'OpenClaw: prefix a repository path that starts with a dash with ./ so Git can fetch missing objects from it.' >&2
+            return 1 ;;
         esac
         if [ -n "$local_path" ] && [ "$local_path" != "$url" ]; then
           raw_url=$url
           case $remote_settings in *"
 remote.$remote.url "*)
-            raw_url=\${remote_settings#*"
-remote.$remote.url "}
-            raw_url=\${raw_url%%"
-"*} ;;
+            # Git uses the first URL, before any insteadOf substitution. Swap NUL
+            # and LF so head selects a complete value even across embedded lines.
+            raw_url=$("$git" "$@" config --null --get-all "remote.$remote.url" |
+              LC_ALL=C command -p tr '\\n\\000' '\\000\\n' |
+              command -p head -n 1 | LC_ALL=C command -p tr '\\000' '\\n' && printf .) || return 1
+            [ "$raw_url" != . ] || return 1
+            raw_url=\${raw_url%??} ;;
           esac
           "$git" "$@" config --local --fixed-value --replace-all "remote.$remote.url" "$local_path" "$raw_url" || return 1
         fi
@@ -386,7 +412,8 @@ EOF
         set -- "$git" "$@"
         if [ "$blob_verb" = blame ]; then
           # Sparse history can consume the budget before Git emits a raw record.
-          remaining=$((blame_deadline - $(command -p date +%s)))
+          read_blame_clock || exit 1
+          remaining=$((blame_deadline - blame_now))
           [ "$remaining" -gt 0 ] || exit 1
           if [ -n "$blame_timeout" ]; then
             set -- "$blame_timeout" -k 1 "$remaining" "$@"
@@ -398,12 +425,14 @@ EOF
           fi
         fi
         GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= "$@" 2>/dev/null && echo complete
-      ) | LC_ALL=C awk -v query="$query" '
+      ) | LC_ALL=C awk -v query="$query" -v stream="$stream_history" -v recover="$recover_history" '
         function add(oid, mode) {
-          if (mode == "160000" || oid ~ /^0+$/ || seen[oid]++) return
-          if (++count > 2048 || (bytes += length(oid) + 1) > 131072) exit
+          if (mode == "160000" || oid ~ /^0+$/) return
+          if (stream) { print oid; return }
+          if (seen[oid]++) return
+          if (++count > 2048 || (bytes += length(oid) + 1) > 131072) { overflow=1; exit }
         }
-        { if ((scanned += length($0) + 1) > 8388608) exit }
+        !stream { if ((scanned += length($0) + 1) > 8388608) { overflow=1; exit } }
         /^\\?/ { add(substr($1, 2), "100644") }
         /^:+[0-7]+ / {
           if (query == "history_paths") {
@@ -418,7 +447,10 @@ EOF
           }
         }
         /^complete$/ { complete=1 }
-        END { if (!complete) print "skip"; else for (oid in seen) print oid }
+        END {
+          if (!complete) print (overflow && recover ? "overflow" : "skip")
+          else if (!stream) for (oid in seen) print oid
+        }
       '
       ;;
   esac
@@ -522,7 +554,18 @@ $1
   [ "$blob_verb" != grep ] || [ -n "$blob_args" ] || return 1
   return 0
 }
+shared_blobless_repository() {
+  case $log_repository in shared) return 0 ;; other) return 1 ;; esac
+  query_repository blobless "$@" && query_repository shared "$@"
+}
+fetch_missing_blobs() {
+  missing=$(query_repository missing_blobs "$@") || return 1
+  [ -n "$missing" ] || return 0
+  query_repository fetch_blobs "$@" 2>/dev/null
+}
 prepare_blobs() {
+  stream_history=
+  recover_history=
   [ "$no_lazy_fetch" != 1 ] || return 0
   case \${GIT_NO_LAZY_FETCH:-} in 1|true|yes|on) return 0 ;; esac
   # Log arguments that are implicit paths retain their native handling.
@@ -538,8 +581,7 @@ EOF
     )
     case $object in *' missing'|'') ;; *) return 0 ;; esac
   fi
-  query_repository blobless "$@" || return 0
-  query_repository shared "$@" || return 0
+  shared_blobless_repository "$@" || return 0
   if [ "$blob_verb" = log ] && [ -n "$blob_paths" ]; then
     case $remote_settings in *'
 log.follow'*)
@@ -552,7 +594,13 @@ log.follow'*)
   [ "$blob_verb" = show ] || prepared_blobs=1
   (
     if [ "$blob_verb" = blame ]; then
-      blame_deadline=$(($(command -p date +%s) + 5))
+      if [ -r /proc/uptime ]; then
+        read_blame_clock() { IFS=. read -r blame_now fraction < /proc/uptime; }
+      else
+        read_blame_clock() { blame_now=$(command -p date +%s); }
+      fi
+      read_blame_clock || return 0
+      blame_deadline=$((blame_now + 5))
       blame_timeout=$(command -p -v timeout)
       # Rename detection needs content. Follow deleted-path candidates in the
       # same commits offline first, including earlier names across rename chains.
@@ -571,6 +619,9 @@ log.follow'*)
         blob_paths=$paths
       done
     fi
+    if [ "$blob_verb" = log ] && [ "$blob_pickaxe" = 1 ] && [ -n "$blob_paths" ] && [ -z "$custom_exec_path" ]; then
+      recover_history=1
+    fi
     candidates=$(query_repository history_blobs "$@")
     if [ -z "$candidates" ] && [ "$blob_verb" = blame ]; then
       # An unchanged range still needs its endpoint content. Let Git expand the
@@ -583,37 +634,123 @@ log.follow'*)
 1"
       candidates=$(query_repository history_blobs "$@")
     fi
-    case $candidates in ''|skip) return 0 ;; esac
+    case $candidates in ''|skip) return 0 ;; overflow) return 42 ;; esac
     missing=$candidates
     missing=$(query_repository missing_blobs "$@")
     [ -n "$missing" ] || return 0
-    # Serialize across linked worktrees, then inspect the objects under the lock:
-    # overlapping callers fetch only the part not already supplied by the leader.
-    lock=$common/openclaw-history-blobs.lock
-    attempts=0
-    until mkdir "$lock" 2>/dev/null; do
-      attempts=$((attempts + 1))
-      [ "$attempts" -lt 300 ] || return 0
-      # A large live batch may exceed thirty seconds; do not start lazy fetches
-      # beside it. An ownerless lock stops waiting after thirty seconds.
-      if read -r owner 2>/dev/null < "$lock/pid"; then
-        if kill -0 "$owner" 2>/dev/null; then
-          attempts=0
-        else
-          rm -f "$lock/pid"
-          rmdir "$lock" 2>/dev/null && continue
-        fi
-      fi
-      sleep 0.1
-    done
-    trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null' 0
-    trap 'exit 1' HUP INT TERM
-    echo $$ > "$lock/pid"
-    missing=$(query_repository missing_blobs "$@")
-    [ -n "$missing" ] || return 0
-    query_repository fetch_blobs "$@" 2>/dev/null || :
+    lock_history_blobs || return 0
+    fetch_missing_blobs "$@" || :
   )
 }
+lock_history_blobs() {
+  # Serialize across linked worktrees, then inspect the objects under the lock:
+  # overlapping callers fetch only the part not already supplied by the leader.
+  lock=$common/openclaw-history-blobs.lock
+  attempts=0
+  until mkdir "$lock" 2>/dev/null; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 300 ] || return 1
+    # A large live batch may exceed thirty seconds; do not start lazy fetches
+    # beside it. An ownerless lock stops waiting after thirty seconds.
+    if read -r owner 2>/dev/null < "$lock/pid"; then
+      if kill -0 "$owner" 2>/dev/null; then
+        attempts=0
+      else
+        rm -f "$lock/pid"
+        rmdir "$lock" 2>/dev/null && continue
+      fi
+    fi
+    sleep 0.1
+  done
+  trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null' 0
+  trap 'exit 1' HUP INT TERM
+  echo $$ > "$lock/pid"
+}
+prepare_history_on_miss() (
+  read_history_value cwd && cd "$value" || return 1
+  for key in GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_CONFIG_PARAMETERS GIT_ALLOW_PROTOCOL; do
+    if [ -f "$history_scratch/$key" ]; then
+      read_history_value "$key" || return 1
+      export "$key=$value"
+    else
+      unset "$key"
+    fi
+  done
+  {
+    IFS= read -r global_count || return 1
+    while IFS= read -r arg; do set -- "$@" "$arg"; done
+  } < "$history_scratch/arguments"
+  blob_arguments "$@" || return 1
+  query_repository shared "$@" || return 1
+  stream_history=1
+  query_repository history_blobs "$@" > "$history_scratch/candidates" || return 1
+  [ "$(tail -n 1 "$history_scratch/candidates")" != skip ] || return 1
+  split -a 6 -l 16384 "$history_scratch/candidates" "$history_scratch/batch-" || return 1
+  lock_history_blobs || return 1
+  for batch in "$history_scratch"/batch-*; do
+    [ -f "$batch" ] || return 1
+    missing=$(LC_ALL=C sort -u "$batch") || return 1
+    fetch_missing_blobs "$@" || return 1
+  done
+)
+save_history_environment() {
+  [ -z "$2" ] || printf '%s' "$3" > "$history_scratch/$1"
+}
+read_history_value() {
+  value=$(cat "$history_scratch/$1" && printf '.') || return 1
+  value=\${value%.}
+}
+run_history_with_miss_handler() {
+  history_bin=\${0%/*}
+  case $history_bin in /*) ;; *) history_bin=$PWD/$history_bin ;; esac
+  [ -x "$history_bin/git" ] || return 1
+  native_exec_path=$("$git" --exec-path) || return 1
+  history_scratch=$(mktemp -d "\${TMPDIR:-/tmp}/openclaw-history.XXXXXXXX") || return 1
+  case $history_scratch in /*) ;; *) history_scratch=$PWD/$history_scratch ;; esac
+  trap 'rm -rf "$history_scratch"' 0
+  trap 'exit 1' HUP INT TERM
+  case $history_scratch in *:*) return 1 ;; esac
+  printf '%s\\n' "$global_count" "$@" > "$history_scratch/arguments" || return 1
+  printf '%s' "$PWD" > "$history_scratch/cwd" || return 1
+  printf '%s' "$native_exec_path" > "$history_scratch/exec-path" || return 1
+  printf '%s' "$PATH" > "$history_scratch/path" || return 1
+  save_history_environment GIT_DIR "\${GIT_DIR+x}" "\${GIT_DIR-}" || return 1
+  save_history_environment GIT_WORK_TREE "\${GIT_WORK_TREE+x}" "\${GIT_WORK_TREE-}" || return 1
+  save_history_environment GIT_IMPLICIT_WORK_TREE "\${GIT_IMPLICIT_WORK_TREE+x}" "\${GIT_IMPLICIT_WORK_TREE-}" || return 1
+  save_history_environment GIT_CONFIG_PARAMETERS "\${GIT_CONFIG_PARAMETERS+x}" "\${GIT_CONFIG_PARAMETERS-}" || return 1
+  save_history_environment GIT_ALLOW_PROTOCOL "\${GIT_ALLOW_PROTOCOL+x}" "\${GIT_ALLOW_PROTOCOL-}" || return 1
+  ln -s "$history_bin/git" "$history_scratch/git" || return 1
+  GIT_EXEC_PATH=$history_scratch PATH=$native_exec_path:$PATH \\
+    GIT_ALLOW_PROTOCOL= "$git" "$@"
+  finish_content_search "$?"
+}
+handle_history_fetch() {
+  history_scratch=$GIT_EXEC_PATH
+  read_history_value exec-path || exit 1
+  GIT_EXEC_PATH=$value
+  read_history_value path || exit 1
+  PATH=$value
+  export GIT_EXEC_PATH PATH
+  case $1:$2:$3:$5:$6:$7:$8:$9 in
+    -c:fetch.negotiationAlgorithm=noop:fetch:--no-tags:--no-write-fetch-head:--recurse-submodules=no:--filter=blob:none:--stdin)
+      case $#:\${10:-} in
+        9:|10:--quiet)
+          if mkdir "$history_scratch/attempted" 2>/dev/null; then
+            cat > "$history_scratch/request" || exit 1
+            prepare_history_on_miss
+            missing=$(cat "$history_scratch/request") || exit 1
+            global_count=0
+            if pending=$(query_repository missing_blobs) && [ -z "$pending" ]; then exit 0; fi
+          fi
+          exit 1 ;;
+      esac ;;
+  esac
+  exec "$git" "$@"
+}
+case $0 in
+  */openclaw-history.????????/git)
+    if [ "$0" = "\${GIT_EXEC_PATH:-}/git" ]; then handle_history_fetch "$@"; fi ;;
+esac
 
 append_revision_roots() {
   arg=$1
@@ -692,8 +829,7 @@ EOF
     [ "$kind" = missing ] || continue
     oid=$(query_repository resolve "$@") || { unresolved_revision=1; continue; }
     if [ -z "$missing" ]; then
-      query_repository blobless "$@" || return 0
-      query_repository shared "$@" || return 0
+      shared_blobless_repository "$@" || return 0
       missing=$oid
     else
       missing="$missing
@@ -777,17 +913,39 @@ fetch_defaults() {
     fetch_filter=blob:none
   fi
 }
+finish_content_search() {
+  [ "$1" = 0 ] && exit 0
+  [ "$blob_verb" = grep ] && [ "$1" = 1 ] && exit 1
+  echo 'OpenClaw: content search could not finish within the shared partial-clone blob budget; command stopped without lazy fetching. Add a narrower pathspec after --, use git grep on specific revisions, or set a --since bound (a revision range for blame), then retry.' >&2
+  exit 2
+}
 if ! is_probe "$@"; then
   if [ "$prepare_history" = 1 ]; then
+    log_repository=
+    if [ "$command" = log ]; then
+      if shared_blobless_repository "$@"; then
+        log_repository=shared
+        case $remote_settings in *'
+core.packedgitwindowsize '*) ;;
+          *) set -- -c core.packedGitWindowSize=32m "$@"; global_count=$((global_count + 2)) ;;
+        esac
+        case $remote_settings in *'
+core.packedgitlimit '*) ;;
+          *) set -- -c core.packedGitLimit=256m "$@"; global_count=$((global_count + 2)) ;;
+        esac
+      else
+        log_repository=other
+      fi
+    fi
     prepare_commits "$@" || exit 2
-    case $verb in log|blame|show|diff|grep) prepare_blobs "$@" ;; esac
+    case $verb in
+      log|blame|show|diff|grep)
+        prepare_blobs "$@"
+        [ "$?" != 42 ] || run_history_with_miss_handler "$@" ;;
+    esac
     if [ "$prepared_blobs" = 1 ]; then
       GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= "$git" "$@"
-      result=$?
-      [ "$result" = 0 ] && exit 0
-      [ "$blob_verb" = grep ] && [ "$result" = 1 ] && exit 1
-      echo 'OpenClaw: content search could not finish within the shared partial-clone blob budget; command stopped without lazy fetching. Add a narrower pathspec after --, use git grep on specific revisions, or set a --since bound (a revision range for blame), then retry.' >&2
-      exit 2
+      finish_content_search "$?"
     fi
   fi
   if [ "$projection_fetch" = 1 ]; then fetch_defaults "$@" || exit 2; fi

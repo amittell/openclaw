@@ -2,6 +2,7 @@ import * as sourceTurn from "../../../auto-reply/reply/source-turn-id.js";
 import { captureSessionTranscriptTargetBinding } from "../../../config/sessions/transcript-target-binding.js";
 import { attachModelProviderRuntimePluginHandle } from "../../../plugins/provider-hook-runtime.js";
 import { getGatewayContextResolver } from "../../../plugins/runtime/gateway-request-scope.js";
+import { projectToolGrant } from "../../../shared/tool-grant.js";
 import { copyExplicitSkillSelectionFileHost } from "../../../skills/discovery/skill-command-provenance.js";
 import { readAccessProgramFallback } from "../../access-program-fallback.js";
 import * as runAdmission from "../../admitted-run-context.js";
@@ -24,6 +25,7 @@ import { resolveReplyExpectation } from "../../reply-completion.js";
 import { buildAgentRuntimePlan } from "../../runtime-plan/build.js";
 import { resolveSessionPermissionExecMode } from "../../session-permission-exec-mode.js";
 import { createStableSkillAuthoring } from "../../stable-skill-authoring.js";
+import { copyToolGrant } from "../../tool-policy-shared.js";
 import { resolveLiveToolResultMaxChars } from "../../tool-result-limits.js";
 import { createToolTerminalObserver } from "../../tool-terminal-outcome.js";
 import { preparePluginHarnessWorkspace, resolveHarnessWorkspace } from "../../workspace-sandbox.js";
@@ -572,6 +574,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     agentHarnessId: runtime.agentHarness.id,
     agentHarnessRuntimeOverride: runtime.agentHarness.id,
     modelSelectionLocked: params.modelSelectionLocked,
+    modelFallbacksOverride: params.modelFallbacksOverride,
     ...(captureRuntimeArtifact ? { captureRuntimeArtifact: true } : {}),
     ...(expectedArtifact?.artifact && { expectedRuntimeArtifact: expectedArtifact.artifact }),
     ...(params.sessionKey
@@ -685,7 +688,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     jobId: params.jobId,
     scheduledRuntimeAuthority: params.scheduledRuntimeAuthority,
     scheduledRuntimeAuthorityRecoveryRequired: params.scheduledRuntimeAuthorityRecoveryRequired,
-    toolsAllow: params.toolsAllow,
+    ...projectToolGrant(copyToolGrant(params.toolsAllow)),
     toolExecutionAllow: params.toolExecutionAllow,
     sessionForkRequest: params.sessionForkRequest,
     toolAuthorityFingerprint: params.toolAuthorityFingerprint,
@@ -701,6 +704,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     cleanupBundleMcpOnRunEnd: params.cleanupBundleMcpOnRunEnd,
     oneShotCliRun: params.oneShotCliRun,
     disableMessageTool: params.disableMessageTool,
+    progressCardVisibleInChat: params.progressCardVisibleInChat,
     swarmCollector: params.swarmCollector,
     swarmOutputSchema: params.swarmOutputSchema,
     codeModeOverride: params.codeModeOverride,

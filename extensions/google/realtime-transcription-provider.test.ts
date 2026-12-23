@@ -83,13 +83,15 @@ it("asks Gemini Live for input transcription and is ready on setupComplete", asy
   expect(transport.markReady).toHaveBeenCalledOnce();
 });
 
-it("normalizes a model configured in nested Google settings", () => {
+it("requires an API key and honors the requested model over nested settings", () => {
+  expect(provider.apiKeyRequired).toBe(true);
   expect(
     provider.resolveConfig?.({
       cfg: {},
-      rawConfig: { providers: { google: { model: "models/gemini-transcribe-live-1" } } },
+      rawConfig: { providers: { google: { model: "gemini-transcribe-live-1" } } },
+      requestedModel: "gemini-live-1",
     })?.model,
-  ).toBe("gemini-transcribe-live-1");
+  ).toBe("gemini-live-1");
 });
 
 it("rejects conversational models before opening a transcription socket", async () => {

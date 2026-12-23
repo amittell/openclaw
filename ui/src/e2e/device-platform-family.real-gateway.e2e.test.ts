@@ -275,7 +275,7 @@ suite.define(() => {
               const first = {
                 paired: pairedFacts(paired),
                 meta: await readText(row.locator(":scope > summary .device-entry__meta")),
-                connect: connects[0],
+                connect: expectDefined(connects[0], "initial signed device connection"),
                 presence: [...presence],
               };
               if (captureUiProof) {
@@ -300,7 +300,7 @@ suite.define(() => {
                 .poll(() => readText(row.locator(":scope > summary .device-entry__status")))
                 .toBe("Connected");
               expect(connects.length).toBeGreaterThan(beforeCount);
-              expect(connects[beforeCount]?.device?.id).toBe(paired?.deviceId);
+              expect(connects.at(-1)?.device?.id).toBe(first.connect.device?.id);
               const afterList = await listDevicePairing();
               const after = afterList.paired.find((entry) => entry.deviceId === deviceId);
               const meta = await readText(row.locator(":scope > summary .device-entry__meta"));

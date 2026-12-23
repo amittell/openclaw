@@ -1,4 +1,5 @@
 import { cleanupSessionResources } from "@openclaw/ai/internal/runtime";
+import { expectDefined } from "@openclaw/normalization-core";
 import { CHARS_PER_TOKEN_ESTIMATE } from "@openclaw/normalization-core/cjk-chars";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { isTranscriptArtifactProvider } from "../../packages/agent-core/src/harness/session/transcript-model.js";
@@ -14,7 +15,10 @@ import {
   composeSessionSourceAssertion,
   type PreparedSessionSourceAuthority,
 } from "../config/sessions/session-source-authority.js";
-import { readSessionTranscriptAnchorsAsync } from "../config/sessions/session-transcript-anchor-read.js";
+import {
+  readActiveTranscriptEntryAnchorAsync,
+  readSessionTranscriptAnchorsAsync,
+} from "../config/sessions/session-transcript-anchor-read.js";
 import type { SessionTranscriptAnchorEntry } from "../config/sessions/session-transcript-anchor-read.types.js";
 import { retainCompletedTurnTranscriptAnchor } from "../config/sessions/session-transcript-authority.js";
 import { prepareSessionTranscriptHydration } from "../config/sessions/session-transcript-hydration.js";
@@ -32,8 +36,14 @@ import {
 } from "../infra/sqlite-database-admission.js";
 import { assertExistingDatabaseIdentity } from "../infra/sqlite-worker-identity.js";
 import type { AssistantHistoryMessage } from "../llm/types.js";
+import { createSubsystemLogger } from "../logging/subsystem.js";
 import { resolveRuntimeCliBackends } from "../plugins/cli-backends.runtime.js";
 import type { RuntimePluginToolGrant } from "../plugins/runtime/tool-grant.js";
+import type {
+  SubagentForkedTurnParams,
+  SubagentForkedTurnResult,
+  SubagentForkedTurnSource,
+} from "../plugins/runtime/types.js";
 import { getBackgroundOwnerLane } from "../process/background-work.js";
 import { isExpectedRunCancellation } from "../process/expected-run-cancellation.js";
 import {
@@ -47,13 +57,17 @@ import {
 import { isSteeredTurnInput } from "../sessions/user-turn-transcript.metadata.js";
 import { deliveryContextFromSession } from "../utils/delivery-context.read.js";
 import {
+  assertOperatorModelAllowed,
   createOperationalRunInstanceRef,
   prepareAgentRunAdmission,
+  type AdmittedRunOperatorAuthority,
 } from "./admitted-run-context.js";
-import { resolveAgentDir } from "./agent-scope-config.js";
+import { resolveAgentDir, resolveNativeModelPrimary } from "./agent-scope-config.js";
+import { resolveAgentWorkspaceDir } from "./agent-scope.js";
 import { resolveBundledCliBackendAuthPolicy } from "./cli-runner/cli-backend-auth-policy.js";
 import { resolveContextTokensForModel } from "./context.js";
 import type { EmbeddedAgentExecutionPhaseInfo } from "./embedded-agent-runner/execution-phase.js";
+import type { RunEmbeddedAgentParams } from "./embedded-agent-runner/run/params.js";
 import {
   readLiveSessionForkRequest,
   type SessionForkPin,
@@ -63,7 +77,14 @@ import { parseToolSurfaceCheckpoint } from "./embedded-agent-runner/session-tool
 import type { EmbeddedAgentRunResult } from "./embedded-agent-runner/types.js";
 import { resolveFastModeState } from "./fast-mode.js";
 import { emitInternalRunUsageDiagnostic } from "./internal-run-usage.js";
+import { splitTrailingAuthProfile } from "./model-ref-profile.js";
+import type { ModelRef } from "./model-ref-shared.js";
+import {
+  NO_MODEL_CONFIGURED_MESSAGE,
+  resolveDefaultModelForAgent,
+} from "./model-selection-config.js";
 import { findNormalizedProviderValue } from "./model-selection-normalize.js";
+import { MODEL_WITHOUT_TOOLS_SURFACE } from "./model-tool-support.js";
 import { resolveSandboxRuntimeStatus } from "./sandbox/runtime-status.js";
 import {
   readSessionForkRequesterFromTurn,
@@ -71,6 +92,7 @@ import {
 } from "./session-fork-requester.js";
 import { assertSessionForkRunSucceeded } from "./session-fork-result.js";
 import { resolveSessionModelRef, resolveSessionSpeedModelRef } from "./session-model-ref.js";
+import { resolveEffectiveSessionReadOnly } from "./session-permission-exec-mode.js";
 import { SESSIONS_YIELD_MARKER } from "./sessions-yield-context.js";
 import {
   compactionEstimateLimit,
@@ -78,16 +100,35 @@ import {
 } from "./sessions/context-token-pressure.js";
 import { SessionManager } from "./sessions/session-manager.js";
 import { resolveIngressWorkspaceOverrideForSessionRun } from "./spawned-context.js";
+import type { NormalizedUsage } from "./usage.js";
 
-type SessionForkRunParams = {
+/** Current-turn input appended after the forked history: images and live block delivery. */
+type SessionForkTurnInput = Pick<
+  RunEmbeddedAgentParams,
+  "images" | "onBlockReply" | "blockReplyChunking" | "blockReplyBreak"
+>;
+
+type SessionForkModel = {
+  provider: string;
+  model: string;
+  authProfileId?: string;
+  authProfileIdSource?: "auto" | "user";
+};
+
+type SessionForkRunParams = SessionForkTurnInput & {
   config: OpenClawConfig;
+  /** Runs for this owner may proceed concurrently within the background budget. */
+  concurrentOwner?: true;
   source: TranscriptEntryAnchor;
+  currentContext?: boolean;
   prompt: string;
   readOnly?: boolean;
   tools: readonly string[];
+  /** Subset of `tools` the parent request need not list for the fork to replay it. */
+  optionalTools?: readonly string[];
   runId: string;
   owner: string;
-  model: { provider: string; model: string; authProfileId?: string };
+  model: SessionForkModel;
   workspaceDir: string;
   requester?: SessionForkRequester;
   runtimePluginToolGrant?: RuntimePluginToolGrant;
@@ -96,6 +137,7 @@ type SessionForkRunParams = {
   cachePrewarm?: true;
   sourceTarget?: SessionTranscriptTargetBinding;
   cachedReply?: true;
+  toolRefusalNote?: string;
   abortSignal?: AbortSignal;
   assertCallerCurrent?: () => void;
   onExecutionPhase?: (info: EmbeddedAgentExecutionPhaseInfo) => void;
@@ -105,6 +147,8 @@ type SessionForkRunParams = {
     readOnly: boolean;
   }) => void;
 };
+
+const log = createSubsystemLogger("agents/session-fork");
 
 const FORK_TURN_SEARCH_LIMITS = {
   maxBytes: 8_388_608,
@@ -116,6 +160,11 @@ type SessionForkTurn = {
   requester?: SessionForkRequester;
   model?: { provider: string; model: string };
 };
+
+/** The session has no saved message to fork from yet. */
+export class SessionForkNoContextError extends Error {
+  override name = "SessionForkNoContextError";
+}
 
 export async function readSessionForkTurn(
   source: TranscriptEntryAnchor,
@@ -188,38 +237,77 @@ export function resolveSessionForkModel(params: {
   };
 }
 
+export function resolveSessionForkExecutionWorkspace(params: {
+  config: OpenClawConfig;
+  agentId: string;
+  sessionKey?: string;
+  entry?: SessionEntry;
+  workspaceDir: string;
+}): string {
+  const { config, agentId, sessionKey, entry, workspaceDir } = params;
+  if (
+    !sessionKey ||
+    !entry?.worktree ||
+    !resolveSandboxRuntimeStatus({
+      cfg: config,
+      agentId,
+      sessionKey,
+      preparedSessionEntry: entry,
+    }).sandboxed
+  ) {
+    return workspaceDir;
+  }
+  return (
+    resolveIngressWorkspaceOverrideForSessionRun({
+      spawnedBy: entry.spawnedBy,
+      workspaceDir: entry.spawnedWorkspaceDir,
+      cwd: entry.spawnedCwd,
+    }) ?? workspaceDir
+  );
+}
+
 export async function prepareSessionFork(params: {
   config: OpenClawConfig;
   source: Pick<TranscriptEntryAnchor, "agentId" | "sessionKey" | "storePath">;
   tools: readonly string[];
-  model: { provider: string; model: string };
+  optionalTools?: readonly string[];
+  model: SessionForkModel;
+  /** Run on the agent's default model when `model` runs only in a plugin agent runtime. */
+  runtimeOnlyChatFallback?: true;
   workspaceDir: string;
   requester?: SessionForkRequester;
   runtimePluginToolGrant?: RuntimePluginToolGrant;
-}): Promise<{ workspaceDir: string } | undefined> {
+}): Promise<
+  | {
+      workspaceDir: string;
+      tools: string[];
+      optionalTools?: string[];
+      fallbackModel?: SessionForkModel;
+    }
+  | undefined
+> {
   if (params.tools.includes("exec") && params.requester?.senderIsOwner !== true) {
     return undefined;
   }
-  const { provider, model: modelId } = params.model;
-  if (!findNormalizedProviderValue(params.config.models?.providers, provider)) {
-    const [{ resolveProviderRefOwnership }, { resolveAgentHarnessSelectionDecision }] =
-      await Promise.all([
-        import("../plugins/providers.js"),
-        import("./harness/selection-decision.js"),
-      ]);
-    if (resolveProviderRefOwnership({ provider, config: params.config }).status === "unowned") {
-      const selection = resolveAgentHarnessSelectionDecision({
-        provider,
-        modelId,
-        config: params.config,
-        agentId: params.source.agentId,
-      });
-      if (!selection.builtIn) {
-        throw new Error(
-          `${provider}/${modelId} runs only in the ${selection.harness.label} agent runtime, so background work on this chat cannot use it. Switch the chat to a model from a configured provider and try again.`,
-        );
-      }
-    }
+  const runtimeLabel = await resolveRuntimeOnlyModelHarness(
+    params.config,
+    params.source.agentId,
+    params.model,
+  );
+  const fallbackModel =
+    runtimeLabel && params.runtimeOnlyChatFallback
+      ? await resolveRuntimeOnlyChatFallback(
+          params.config,
+          params.source.agentId,
+          params.model,
+          runtimeLabel,
+        )
+      : undefined;
+  const model = fallbackModel ?? params.model;
+  if (runtimeLabel && !fallbackModel) {
+    throw new Error(
+      `${params.model.provider}/${params.model.model} runs only in the ${runtimeLabel} agent runtime, so background work on this chat cannot use it. Switch the chat to a model from a configured provider and try again.`,
+    );
   }
   const { prepareConversationCapabilityProfile } =
     await import("./conversation-capability-profile.js");
@@ -240,8 +328,8 @@ export async function prepareSessionFork(params: {
     ...sessionConversationFacts(entry),
     ...params.requester,
     runtimePluginToolGrant: params.runtimePluginToolGrant,
-    modelProvider: params.model.provider,
-    modelId: params.model.model,
+    modelProvider: model.provider,
+    modelId: model.model,
     workspaceDir,
   });
   const policies = [
@@ -256,9 +344,83 @@ export async function prepareSessionFork(params: {
     policy.subagentPolicy,
     policy.inheritedToolPolicy,
   ];
-  return params.tools.every((tool) => isToolAllowedByPolicies(tool, policies))
-    ? { workspaceDir }
-    : undefined;
+  const allowed = (tool: string) => isToolAllowedByPolicies(tool, policies);
+  if (!params.tools.every(allowed)) {
+    return undefined;
+  }
+  const optionalTools = (params.optionalTools ?? []).filter(
+    (tool) => allowed(tool) && !params.tools.includes(tool),
+  );
+  return {
+    workspaceDir,
+    tools: [...params.tools, ...optionalTools],
+    ...(optionalTools.length ? { optionalTools } : {}),
+    ...(fallbackModel ? { fallbackModel } : {}),
+  };
+}
+
+/**
+ * A fork always runs on OpenClaw's built-in runtime. Returns the label of the plugin agent runtime
+ * that alone serves this model (an ACP agent's own models), or undefined when the built-in runtime
+ * can call it.
+ */
+async function resolveRuntimeOnlyModelHarness(
+  config: OpenClawConfig,
+  agentId: string,
+  model: { provider: string; model: string },
+): Promise<string | undefined> {
+  const { provider, model: modelId } = model;
+  if (findNormalizedProviderValue(config.models?.providers, provider)) {
+    return undefined;
+  }
+  const [{ resolveProviderRefOwnership }, { resolveAgentHarnessSelectionDecision }] =
+    await Promise.all([
+      import("../plugins/providers.js"),
+      import("./harness/selection-decision.js"),
+    ]);
+  if (resolveProviderRefOwnership({ provider, config }).status !== "unowned") {
+    return undefined;
+  }
+  const selection = resolveAgentHarnessSelectionDecision({ provider, modelId, config, agentId });
+  return selection.builtIn ? undefined : selection.harness.label;
+}
+
+/**
+ * A chat whose model runs only in a plugin agent runtime forks on the agent's default model, the
+ * operator's configured choice. Refuses, naming both models, when the default cannot run either.
+ */
+async function resolveRuntimeOnlyChatFallback(
+  cfg: OpenClawConfig,
+  agentId: string,
+  model: SessionForkModel,
+  chatLabel: string,
+): Promise<SessionForkModel> {
+  const chatRef = `${model.provider}/${model.model}`;
+  const fallback = resolveDefaultModelForAgent({ cfg, agentId });
+  const fallbackRef = fallback && `${fallback.provider}/${fallback.model}`;
+  if (fallbackRef === chatRef) {
+    throw new Error(
+      `${chatRef} runs only in the ${chatLabel} agent runtime and is also this agent's default model, so background work on this chat cannot use it. Switch the chat to a model from a configured provider, or set the agent's default model to one, and try again.`,
+    );
+  }
+  const fallbackLabel = fallback && (await resolveRuntimeOnlyModelHarness(cfg, agentId, fallback));
+  if (!fallback || fallbackLabel) {
+    const defaultProblem = fallback
+      ? `the agent's default model ${fallbackRef} runs only in the ${fallbackLabel} agent runtime`
+      : "the agent has no default model";
+    throw new Error(
+      `${chatRef} runs only in the ${chatLabel} agent runtime and ${defaultProblem}, so background work on this chat cannot use either. Switch the chat to a model from a configured provider, or set the agent's default model to one, and try again.`,
+    );
+  }
+  const { profile } = splitTrailingAuthProfile(resolveNativeModelPrimary(cfg, agentId) ?? "");
+  log.info(
+    `session fork (${chatRef} runs only in the ${chatLabel} agent runtime) runs on the agent's default model ${fallbackRef}`,
+  );
+  return {
+    provider: fallback.provider,
+    model: fallback.model,
+    ...(profile ? { authProfileId: profile } : {}),
+  };
 }
 
 function sessionConversationFacts(entry: SessionEntry | undefined) {
@@ -305,12 +467,21 @@ export async function readSessionForkPin(
     typeof data.prefix !== "string" ||
     data.historyId !== historyId ||
     route?.provider !== model.provider ||
-    route.model !== model.model
+    route.model !== model.model ||
+    typeof route.wireModel !== "string"
   ) {
     return undefined;
   }
   return {
     prefix: data.prefix,
+    target: {
+      id: route.wireModel,
+      ...(typeof route.api === "string" ? { api: route.api } : {}),
+      ...(typeof route.baseUrl === "string" || route.baseUrl === null
+        ? { baseUrl: route.baseUrl }
+        : {}),
+    },
+    modelToolsEnabled: route.surface !== MODEL_WITHOUT_TOOLS_SURFACE,
     tools: data.tools,
     unresolvedToolNames: data.unresolvedToolNames,
     reservedNodeNames: data.reservedNodeNames,
@@ -465,7 +636,7 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
     const open = (limits?: SessionModelContextLimits) =>
       SessionManager.openModelContextAsync(scoped, {
         cwd: workspaceDir,
-        through: source,
+        through: params.currentContext ? undefined : source,
         ...(limits ? { limits } : {}),
         signal: abortSignal,
       });
@@ -652,6 +823,7 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
       ingress: { kind: "system", boundary: `${params.owner}.session-fork`, state: "present" },
     },
     assertSourceCurrent,
+    executionGrant: { permissionMode },
   });
   const entry = await readSessionEntryReadOnlyInWorker({
     agentId,
@@ -660,20 +832,13 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
     projection: "list",
   });
   const agentDir = resolveAgentDir(config, agentId);
-  const executionWorkspaceDir =
-    entry?.worktree &&
-    resolveSandboxRuntimeStatus({
-      cfg: config,
-      agentId,
-      sessionKey,
-      preparedSessionEntry: entry,
-    }).sandboxed
-      ? (resolveIngressWorkspaceOverrideForSessionRun({
-          spawnedBy: entry.spawnedBy,
-          workspaceDir: entry.spawnedWorkspaceDir,
-          cwd: entry.spawnedCwd,
-        }) ?? workspaceDir)
-      : workspaceDir;
+  const executionWorkspaceDir = resolveSessionForkExecutionWorkspace({
+    config,
+    agentId,
+    sessionKey,
+    entry,
+    workspaceDir,
+  });
 
   const fastModeState = resolveFastModeState({
     cfg: config,
@@ -728,16 +893,25 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
       },
       sessionManager,
       workspaceDir: executionWorkspaceDir,
-      permissionMode,
       abortSignal,
       prompt: params.prompt,
+      ...(params.images?.length ? { images: params.images } : {}),
+      ...(params.onBlockReply ? { onBlockReply: params.onBlockReply } : {}),
+      ...(params.blockReplyChunking ? { blockReplyChunking: params.blockReplyChunking } : {}),
+      ...(params.blockReplyBreak ? { blockReplyBreak: params.blockReplyBreak } : {}),
       provider: params.model.provider,
       model: params.model.model,
       ...(params.model.authProfileId
-        ? { authProfileId: params.model.authProfileId, authProfileIdSource: "user" as const }
+        ? {
+            authProfileId: params.model.authProfileId,
+            authProfileIdSource: params.model.authProfileIdSource ?? ("user" as const),
+          }
         : {}),
       runId,
-      lane: getBackgroundOwnerLane(params.owner),
+      lane: getBackgroundOwnerLane(
+        params.owner,
+        params.concurrentOwner ? { concurrent: true } : {},
+      ),
       agentHarnessId: "openclaw",
       agentHarnessRuntimeOverride: "openclaw",
       modelSelectionLocked: true,
@@ -756,23 +930,22 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
           sessionId: sourceEntry.sessionId,
           cliHistoryBoundary: sourceEntry.cliHistoryBoundary,
         },
-        ...(live?.preparedRequest ? { preparedRequest: live.preparedRequest } : {}),
+        ...live,
         ...(pin ? { pin } : {}),
         ownOutputLimit: params.maxTokens !== undefined,
         ...(params.cachePrewarm ? { cachePrewarm: true as const } : {}),
-        ...(params.cachePrewarm && params.sourceTarget
-          ? { sourceTarget: params.sourceTarget }
-          : {}),
+        ...(cacheRead && params.sourceTarget ? { sourceTarget: params.sourceTarget } : {}),
         ...(params.cachedReply ? { cachedReply: true as const } : {}),
+        ...(params.toolRefusalNote ? { toolRefusalNote: params.toolRefusalNote } : {}),
+        ...(params.optionalTools?.length ? { optionalTools: params.optionalTools } : {}),
       },
-      ...(live?.promptCacheKey ? { promptCacheKey: live.promptCacheKey } : {}),
       ...(params.maxTokens !== undefined ? { streamParams: { maxTokens: params.maxTokens } } : {}),
       thinkLevel: normalizeThinkLevel(entry?.thinkingLevel),
       fastMode: fastModeState.requestMode,
       fastModeAutoOnSeconds: fastModeState.fastAutoOnSeconds,
       timeoutMs: params.timeoutMs,
       disableTrajectory: true,
-      silentExpected: true,
+      silentExpected: !params.onBlockReply,
       allowEmptyAssistantReplyAsSilent: true,
       terminalReplyExpectation: "optional",
       cleanupBundleMcpOnRunEnd: true,
@@ -794,4 +967,221 @@ async function runSessionForkInner(params: SessionForkRunParams, abortSignal: Ab
     clearAgentRunContext(runId);
     cleanupSessionResources(forkSession.sessionId);
   }
+}
+
+type SessionForkTurnOutcome = Parameters<SubagentForkedTurnParams<unknown>["onSettled"]>[0];
+
+export async function forkSessionLatestTurn<T>(
+  input: SessionForkTurnInput & {
+    cfg: OpenClawConfig;
+    agentId: string;
+    owner: string;
+    session: { key: string; storePath: string; sessionId: string; entry: SessionEntry };
+    entryId?: string;
+    prompt: string;
+    readOnly?: boolean;
+    tools: readonly string[];
+    optionalTools?: readonly string[];
+    requester?: SessionForkRequester;
+    runtimePluginToolGrant?: RuntimePluginToolGrant;
+    override?: { provider: string; model: string };
+    /**
+     * Without an override or current model, a chat model that runs only in a plugin agent runtime
+     * falls back to the agent's default model instead of refusing.
+     */
+    runtimeOnlyChatFallback?: true;
+    authorizeModelOverride?: (model: ModelRef, authProfileId?: string) => void;
+    /**
+     * The caller's current model selection (for example a channel-pinned model) to use instead of
+     * the latest turn's model. The session's selected auth profile still applies when the provider
+     * matches, unless `auth` carries the caller's already resolved selection.
+     */
+    currentModel?: {
+      provider: string;
+      model: string;
+      auth?: { profileId?: string; source?: "auto" | "user" };
+    };
+    /** Runs for this owner may proceed concurrently within the background budget. */
+    concurrentOwner?: true;
+    /** Appended to the refusal the fork model reads for a tool outside its allowlist. */
+    toolRefusalNote?: string;
+    operatorAuthority: AdmittedRunOperatorAuthority | undefined;
+    runId: string;
+    timeoutMs: number;
+    maxTokens?: number;
+    abortSignal: AbortSignal;
+    assertCurrent: () => void;
+    run: <R>(work: () => Promise<R>) => Promise<R>;
+    onSettled: (
+      outcome: SessionForkTurnOutcome,
+      usage: NormalizedUsage | undefined,
+    ) => Promise<T> | T;
+  },
+): Promise<SubagentForkedTurnResult<T>> {
+  const { cfg, agentId, session, assertCurrent } = input;
+  const scope = {
+    agentId,
+    sessionId: session.sessionId,
+    sessionKey: session.key,
+    storePath: session.storePath,
+  };
+  const entryId =
+    input.entryId ??
+    (await SessionManager.openModelContextAsync(scope, { signal: input.abortSignal }))
+      .getBranch()
+      .findLast((entry) => entry.type === "message")?.id;
+  assertCurrent();
+  if (!entryId) {
+    throw new SessionForkNoContextError(`No active session context for "${session.key}".`);
+  }
+  const source = await readActiveTranscriptEntryAnchorAsync({ ...scope, entryId });
+  assertCurrent();
+  if (!source) {
+    throw new Error(`Session "${session.key}" has no active entry "${entryId}".`);
+  }
+  const turn = await readSessionForkTurn(source, input.abortSignal);
+  assertCurrent();
+  if (!turn && input.tools.length > 0) {
+    throw new Error(`Session "${session.key}" no longer holds the input of entry "${entryId}".`);
+  }
+  const {
+    sessionModel,
+    turnModel,
+    model: sessionForkModel,
+  } = resolveSessionForkModel({
+    cfg,
+    agentId,
+    entry: session.entry,
+    turnModel: input.currentModel ?? turn?.model,
+  });
+  const override = input.override ? splitTrailingAuthProfile(input.override.model) : undefined;
+  const selectedModel = override
+    ? {
+        provider: expectDefined(input.override?.provider, "override provider"),
+        model: override.model,
+        ...(override.profile ? { authProfileId: override.profile } : {}),
+      }
+    : input.currentModel?.auth && sessionForkModel
+      ? {
+          provider: sessionForkModel.provider,
+          model: sessionForkModel.model,
+          ...(input.currentModel.auth.profileId
+            ? {
+                authProfileId: input.currentModel.auth.profileId,
+                authProfileIdSource: input.currentModel.auth.source ?? ("user" as const),
+              }
+            : {}),
+        }
+      : sessionForkModel;
+  if (!selectedModel) {
+    throw new Error(NO_MODEL_CONFIGURED_MESSAGE);
+  }
+  const requester = input.requester ?? {
+    ...turn?.requester,
+    senderIsOwner: input.operatorAuthority?.grant.owner === true,
+  };
+  const ownModel =
+    !override?.profile &&
+    [turnModel, sessionModel].some(
+      (own) =>
+        own !== undefined &&
+        own.provider === selectedModel.provider &&
+        own.model === selectedModel.model,
+    );
+  if (override && !ownModel) {
+    expectDefined(input.authorizeModelOverride, "model override authorization")(
+      selectedModel,
+      override.profile,
+    );
+  }
+  assertOperatorModelAllowed(input.operatorAuthority, selectedModel);
+  const prepared = await prepareSessionFork({
+    config: cfg,
+    source,
+    tools: input.tools,
+    optionalTools: input.optionalTools,
+    model: selectedModel,
+    ...(input.runtimeOnlyChatFallback && !override && !input.currentModel
+      ? { runtimeOnlyChatFallback: true as const }
+      : {}),
+    workspaceDir: resolveAgentWorkspaceDir(cfg, agentId),
+    requester,
+    runtimePluginToolGrant: input.runtimePluginToolGrant,
+  });
+  assertCurrent();
+  if (!prepared) {
+    return { status: "refused", reason: "tool_policy" };
+  }
+  const { fallbackModel } = prepared;
+  if (fallbackModel) {
+    assertOperatorModelAllowed(input.operatorAuthority, fallbackModel);
+  }
+  const model = fallbackModel ?? selectedModel;
+  let admitted: SubagentForkedTurnSource | undefined;
+  let readOnly: boolean | undefined;
+  const value = await input.run(() =>
+    runSessionFork(
+      {
+        config: cfg,
+        source,
+        currentContext: input.entryId === undefined,
+        prompt: input.prompt,
+        readOnly:
+          input.readOnly === true ||
+          resolveEffectiveSessionReadOnly({
+            participationCeiling: input.operatorAuthority?.participationCeiling,
+          }),
+        images: input.images,
+        onBlockReply: input.onBlockReply,
+        blockReplyChunking: input.blockReplyChunking,
+        blockReplyBreak: input.blockReplyBreak,
+        tools: prepared.tools,
+        optionalTools: prepared.optionalTools,
+        runId: input.runId,
+        owner: input.owner,
+        concurrentOwner: input.concurrentOwner,
+        toolRefusalNote: input.toolRefusalNote,
+        model,
+        workspaceDir: prepared.workspaceDir,
+        requester,
+        runtimePluginToolGrant: input.runtimePluginToolGrant,
+        timeoutMs: input.timeoutMs,
+        maxTokens: input.maxTokens,
+        abortSignal: input.abortSignal,
+        assertCallerCurrent: assertCurrent,
+        onSourceAdmitted: (entry) => {
+          readOnly = entry.readOnly;
+          admitted = {
+            sessionId: entry.sessionId,
+            lifecycleRevision: entry.lifecycleRevision ?? null,
+          };
+        },
+      },
+      async (outcome) => {
+        assertCurrent();
+        const base = {
+          runId: input.runId,
+          readOnly,
+          model: { provider: model.provider, model: model.model },
+          ...(fallbackModel ? { fallback: "runtime-only-chat-model" as const } : {}),
+          ...(admitted ? { source: admitted } : {}),
+        };
+        if (!outcome.ok) {
+          return await input.onSettled(
+            { ...base, ok: false, error: outcome.error, cancelled: outcome.cancelled },
+            undefined,
+          );
+        }
+        const text = outcome.result.payloads
+          ?.filter((payload) => !payload.isError && payload.text)
+          .map((payload) => payload.text)
+          .join("\n");
+        return await input.onSettled(
+          { ...base, ok: true, ...(text ? { text } : {}) },
+          outcome.result.meta?.agentMeta?.usage,
+        );
+      },
+    ),
+  );
+  return { status: "settled", runId: input.runId, value };
 }

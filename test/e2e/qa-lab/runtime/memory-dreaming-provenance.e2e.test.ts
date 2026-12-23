@@ -260,8 +260,7 @@ const root = ${JSON.stringify(pathToFileURL(path.join(repoRoot, "package.json"))
 const { tsImport } = createRequire(root)("tsx/esm/api");
 const { onInternalDiagnosticEvent } = await tsImport(
   ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src/infra/diagnostic-events.ts")).href)},
-  { parentURL: root, tsconfig: ${JSON.stringify(path.join(repoRoot, "tsconfig.json"))} },
-);
+  { parentURL: root, tsconfig: ${JSON.stringify(path.join(repoRoot, "tsconfig.json"))} });
 const runs = new Map();
 onInternalDiagnosticEvent((event) => {
   if (!event.reason?.startsWith("before_agent_reply:dreaming:") || !event.sessionKey?.includes(":cron:")) return;

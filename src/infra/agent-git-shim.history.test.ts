@@ -164,8 +164,78 @@ async function historyFixture(
     };
     return { base, linked, invoke, newPacks, requests };
   };
-  return { root, origin: oracle, file, git, reader };
+  return { root, origin: oracle, file, git, reader, env, shim };
 }
+
+it.skipIf(process.platform === "win32")("keeps filtered directory imports recoverable", () =>
+  withHistoryFixture(async ({ root, origin, reader, git }) => {
+    const { base, linked, invoke, requests } = await reader();
+    const multiline = path.join(root, "directory\npeer");
+    await fs.symlink(origin, multiline, "dir");
+    const peers = path.join(linked, "peers");
+    await fs.mkdir(peers);
+    const bundle = path.join(peers, "different.bundle");
+    git(origin, ["bundle", "create", bundle, "main"]);
+    const trailing = bundle + "\n";
+    await fs.symlink(origin, trailing, "dir");
+    const relative = path.relative(linked, trailing);
+    git(linked, ["config", "url.peers/.insteadOf", "source:"]);
+    git(linked, ["remote", "add", "peer", `source:${path.basename(trailing)}`]);
+    git(linked, ["config", "--add", "remote.peer.url", relative]);
+    const config = path.join(base, ".git", "config");
+    const before = await fs.readFile(config);
+    for (const [command, source] of [
+      ["fetch", origin],
+      ["pull", origin],
+      ["fetch", multiline],
+      ["pull", multiline],
+      ["fetch", trailing],
+    ] as const) {
+      const rejected = await invoke([command, "--filter=blob:none", source, "main"]);
+      expect(rejected.code).toBe(2);
+      expect(rejected.stderr).toContain("Use a named remote with --filter");
+      expect(await requests()).toEqual([]);
+      expect(await fs.readFile(config)).toEqual(before);
+    }
+
+    const fetched = await invoke(["fetch", "--filter=blob:none", "peer", "main"]);
+    expect(fetched.code, fetched.stderr).toBe(0);
+    expect(git(linked, ["rev-parse", "FETCH_HEAD"])).toBe(git(origin, ["rev-parse", "main"]));
+    expect(git(linked, ["config", "--get", "remote.peer.promisor"])).toBe("true\n");
+    const stored = path.join(await fs.realpath(linked), relative);
+    expect(git(linked, ["config", "--get-all", "remote.peer.url"])).toBe(
+      `${stored}\n${relative}\n`,
+    );
+  }),
+);
+
+it.skipIf(process.platform === "win32")(
+  "fetches absolute directory imports without registering the path",
+  () =>
+    withHistoryFixture(async ({ root, origin, reader, git, env, shim }) => {
+      const tip = git(origin, ["rev-parse", "main"]).trim();
+      const trailing = path.join(root, "trailing\n");
+      await fs.symlink(origin, trailing, "dir");
+      for (const args of [
+        [origin, tip],
+        [origin, "main"],
+        [trailing, "main"],
+        ["--stdin", origin],
+      ]) {
+        const { base, linked } = await reader();
+        const config = path.join(base, ".git", "config");
+        const before = await fs.readFile(config);
+        const result = spawnSync(shim, ["-C", linked, "fetch", "--no-tags", ...args], {
+          input: args.includes("--stdin") ? `${tip}\n` : "",
+          env,
+          encoding: "utf8",
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(git(linked, ["rev-parse", "FETCH_HEAD"])).toBe(`${tip}\n`);
+        expect(await fs.readFile(config)).toEqual(before);
+      }
+    }),
+);
 
 it.skipIf(process.platform === "win32").each([
   { verb: "switch", order: "legacy origin last" },
@@ -333,7 +403,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "bounds content discovery without falling back to lazy-fetch packs",
+  "batches oversized path-scoped pickaxe searches only after a missing-blob request",
   () =>
     withTempDir("agent-git-blob-bound-", async (root) => {
       const { origin, file, git, reader } = await historyFixture(root, 2050, false);
@@ -359,6 +429,24 @@ it.skipIf(process.platform === "win32")(
         expect.soft(searched.stderr).toContain("git grep");
         expect.soft(searched.stderr).toContain("--since");
       }
+      const scoped = await reader();
+      const pickaxe = ["log", "--all", "-6", "--format=%h %s", "-S", "history line 0", "--", file];
+      const coldTrace = path.join(root, "cold-trace.jsonl");
+      const picked = await scoped.invoke(
+        ["-c", "promisor.quiet=true", ...pickaxe.slice(0, -1), path.basename(file)],
+        path.join(scoped.linked, path.dirname(file)),
+        { GIT_TRACE2_EVENT: coldTrace },
+      );
+      expect(picked.code, picked.stderr).toBe(0);
+      const expected = git(origin, pickaxe);
+      expect(expected).not.toBe("");
+      expect(picked.stdout).toBe(expected);
+      expect(await scoped.newPacks()).toHaveLength(1);
+      expect(new Set(await scoped.requests()).size).toBeGreaterThan(2048);
+      const coldEvents = await fs.readFile(coldTrace, "utf8");
+      expect(coldEvents.match(/"event":"start".*"--raw"/g)).toHaveLength(2);
+      expect(coldEvents.match(/"event":"start".*"fetch"/g)).toHaveLength(1);
+
       const narrowed = await reader();
       for (const args of [
         ["log", "-S", "history", "--since=2023-11-14T22:45:00Z", "--", file],
@@ -396,9 +484,33 @@ it.skipIf(process.platform === "win32")(
       );
       const before = await hydrated.newPacks();
       const hydratedArgs = ["log", "--oneline", "-S", "history", "--", file];
-      expect((await hydrated.invoke(hydratedArgs)).stdout).toBe(git(origin, hydratedArgs));
+      const warmTrace = path.join(root, "warm-trace.jsonl");
+      const warmed = await hydrated.invoke(hydratedArgs, hydrated.linked, {
+        GIT_TRACE2_EVENT: warmTrace,
+      });
+      expect(warmed.code, warmed.stderr).toBe(0);
+      expect(warmed.stdout).toBe(git(origin, hydratedArgs));
       expect(await hydrated.newPacks()).toEqual(before);
+      expect(await hydrated.requests()).toHaveLength(0);
+      const warmEvents = await fs.readFile(warmTrace, "utf8");
+      expect(warmEvents.match(/"event":"start".*"--raw"/g)).toHaveLength(1);
+      expect(warmEvents).not.toMatch(/"event":"start".*"--no-walk"/);
+      expect(warmEvents).not.toMatch(/"event":"start".*"fetch"/);
     }),
+);
+
+it.skipIf(process.platform !== "linux")("batches blame history without system clock tools", () =>
+  withHistoryFixture(async ({ root, origin, file, git, reader }) => {
+    const shim = path.join(root, "git");
+    const script = await fs.readFile(shim, "utf8");
+    await fs.writeFile(shim, script.replace("\n", "\ncommand() { return 127; }\n"));
+    const { invoke, newPacks } = await reader();
+    const args = ["blame", "HEAD", "--", file];
+    const result = await invoke(args);
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe(git(origin, args));
+    expect(await newPacks()).toHaveLength(1);
+  }),
 );
 
 it.skipIf(process.platform === "win32")(

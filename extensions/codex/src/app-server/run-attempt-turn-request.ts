@@ -222,6 +222,7 @@ export async function prepareCodexAttemptTurnRequest(
           }),
       preserveNativeTurnSettings: usesSupervisionConnection,
       parentLocalEgress: inferenceRoute !== undefined,
+      taskSuggestionTools: toolBridge,
       messageToolAvailable: toolBridge.callableTools.some((tool) => tool.name === "message"),
       requireExplicitMessageTarget: attemptTools.requireExplicitMessageTarget,
       sessionStatusAvailable: toolBridge.callableTools.some(
@@ -447,7 +448,10 @@ export async function prepareCodexAttemptTurnRequest(
         phase: "turn_starting",
         threadId: resourceState.thread.threadId,
         model: params.modelId,
-        effort: turnStartParams.effort,
+        effort:
+          turnStartParams.effort === undefined
+            ? resourceState.thread.reasoningEffort
+            : turnStartParams.effort,
         collaborationEffort: turnStartParams.collaborationMode?.settings.reasoning_effort,
         serviceTier: turnStartParams.serviceTier,
       },

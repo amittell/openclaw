@@ -13,8 +13,13 @@ import { createPluginRecord } from "../../../src/plugins/status.test-fixtures.js
 import type { CliBackendPlugin } from "../../../src/plugins/types.js";
 import { loadBundledPluginFacade } from "../../../src/test-utils/bundled-plugin-public-surface.js";
 
-export function loadScheduledMessagePlugins() {
-  return Promise.all([
+export async function installScheduledMessageReadRuntime(params: {
+  cfg: OpenClawConfig;
+  childPath: string;
+  nativeCreatorAccountId?: string;
+  cleanup: Array<() => void | Promise<void>>;
+}): Promise<() => Promise<void>> {
+  const [{ buildAnthropicCliBackend }, { discordPlugin }] = await Promise.all([
     loadBundledPluginFacade<{ buildAnthropicCliBackend: () => CliBackendPlugin }>({
       pluginId: "anthropic",
       artifactBasename: "api.js",
@@ -24,15 +29,6 @@ export function loadScheduledMessagePlugins() {
       artifactBasename: "api.js",
     }),
   ]);
-}
-
-export async function installScheduledMessageReadRuntime(params: {
-  cfg: OpenClawConfig;
-  childPath: string;
-  nativeCreatorAccountId?: string;
-  cleanup: Array<() => void | Promise<void>>;
-}): Promise<() => Promise<void>> {
-  const [{ buildAnthropicCliBackend }, { discordPlugin }] = await loadScheduledMessagePlugins();
   const owner = createPluginRegistry({
     logger: { info() {}, warn() {}, error() {}, debug() {} },
     runtime: createPluginRuntime(),
@@ -77,6 +73,11 @@ export async function installScheduledMessageReadRuntime(params: {
       onPrimaryRegistry?.(owner.registry);
       return owner.registry;
     },
+  );
+  // Prepared inbound snapshots use the async loader; keep them on this same fixture registry.
+  vi.spyOn(runtimePlugins, "loadAgentRuntimePluginRegistryHandleAsync").mockImplementation(
+    async (params, onPrimaryRegistry) =>
+      runtimePlugins.loadAgentRuntimePluginRegistryHandle(params, onPrimaryRegistry),
   );
   vi.spyOn(runtimePlugins, "acquireAgentRuntimePluginRegistry").mockResolvedValue({
     registry: owner.registry,

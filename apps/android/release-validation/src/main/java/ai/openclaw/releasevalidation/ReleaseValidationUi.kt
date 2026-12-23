@@ -106,6 +106,7 @@ internal class ReleaseValidationUi(
     device.waitForIdle(500)
   }
 
+  private val watch = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
   private var lastReplyMarker: String? = null
 
   fun reveal(
@@ -125,27 +126,28 @@ internal class ReleaseValidationUi(
         null
       }
 
-    // Let Compose restore history or replace the streaming row before scrolling.
-    // Borrow from the final exact lookup rather than extending the deadline.
     val reacquireMillis = if (reacquire || restoringWearHistory) 2_000L else 0L
     if (reacquireMillis > 0) {
       device.wait(Condition<UiDevice, UiObject2?> { visibleTarget() }, reacquireMillis)?.let { return it }
     }
     val finalForwardStart = 22
     var jumped = false
+    var remainingLookupMillis = 5_000L - reacquireMillis
     repeat(attempts) { index ->
       visibleTarget()?.let { return it }
-      // History arriving during the backward sweep can expose New ↓ after launch.
-      val checkLatest = index == 0 || (restoringWearHistory && !jumped && index == finalForwardStart)
-      if (checkLatest && jumpToLatestIfAvailable()) {
+      val retryLatest = restoringWearHistory && !jumped && index == finalForwardStart
+      if (retryLatest) remainingLookupMillis -= latestLookupMillis
+      if ((index == 0 || retryLatest) && jumpToLatestIfAvailable()) {
         jumped = true
         device.waitForIdle(500)
       } else {
         swipe(forward = index < 6 || index >= finalForwardStart)
       }
     }
-    return requireObject(selector, label, 5_000L - reacquireMillis)
+    return requireObject(selector, label, remainingLookupMillis)
   }
+
+  private val latestLookupMillis = 1_500L
 
   private fun jumpToLatestIfAvailable(): Boolean {
     val description = By.pkg(candidatePackage).desc("Jump to latest").enabled(true)
@@ -163,7 +165,7 @@ internal class ReleaseValidationUi(
           false
         }
       },
-      1_500,
+      latestLookupMillis,
     )
     return clicked
   }
@@ -180,9 +182,8 @@ internal class ReleaseValidationUi(
     reveal(
       By.pkg(candidatePackage).text(marker),
       "Candidate assistant reply was not visible: $marker",
-      reacquire = lastReplyMarker == marker,
-      restoringWearHistory =
-        lastReplyMarker == null && context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH),
+      reacquire = watch,
+      restoringWearHistory = watch && lastReplyMarker == null,
     ).also { lastReplyMarker = marker }
 
   fun capture(name: String) {

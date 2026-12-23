@@ -123,6 +123,7 @@ const threadBindingSchema = z
     preserveNativeModel: z.literal(true).optional().catch(undefined),
     pendingSupervisionBranch: pendingSupervisionBranchSchema.optional(),
     pendingResumeConfiguration: z.literal(true).optional(),
+    reasoningEffort: z.string().nullable().optional().catch(undefined),
     modelProvider: z
       .string()
       .transform((value) => value.trim())
@@ -159,6 +160,7 @@ const threadBindingSchema = z
     ringZeroClientInstanceId: optionalStringSchema,
     nativeToolPolicyRestricted: z.literal(true).optional().catch(undefined),
     restrictedThreadConfigFingerprint: optionalNonBlankStringSchema,
+    threadPolicyFingerprint: optionalNonBlankStringSchema,
     nativeHookRelayGeneration: optionalNonBlankStringSchema,
     appServerRuntimeFingerprint: optionalStringSchema,
     pluginAppsFingerprint: optionalStringSchema,

@@ -611,7 +611,7 @@ function readCompactLog(
   workerCeilings: Record<CiTimingProfile, WorkerCeilings>,
   exactInventoryOnly: boolean,
 ) {
-  const starts = new Map<string, number>();
+  const starts = new Map<string, { started: number; reportedSeconds: number }>();
   const ambiguousStarts = new Set<string>();
   const descriptors = readRuntimeTimingGroups(text);
   const runtimeModes = new Map<string, "runtime" | "private-qa">();
@@ -639,6 +639,23 @@ function readCompactLog(
     const output = /^\d{4}-\d\d-\d\dT[\d:.]+Z\s+\[shard:([^\]]+)\]/u.exec(line);
     if (output) {
       singletonLogs.get(output[1]!)?.lines.push(line);
+      const completed = /^\[test\] passed [1-9]\d* Vitest shards? in (\d+(?:\.\d+)?)s$/u.exec(
+        line.slice(output[0].length).trim(),
+      );
+      if (completed) {
+        const matches = descriptors.filter(
+          (group) => group.shard_name === output[1] || group.timing_key === output[1],
+        );
+        if (matches.length === 1) {
+          const group = matches[0]!;
+          const key = group.timing_key ?? group.shard_name;
+          const duration = Number(completed[1]);
+          const span = starts.get(key);
+          if (span && Number.isFinite(duration) && duration > 0) {
+            span.reportedSeconds = Math.max(span.reportedSeconds, duration);
+          }
+        }
+      }
     }
     const readiness =
       /\[shard:([^\]]+)\] \[test\] preparing (runtime|private-qa) runtime before Vitest workers/u.exec(
@@ -667,7 +684,7 @@ function readCompactLog(
       if (starts.has(key)) {
         ambiguousStarts.add(key);
       }
-      starts.set(key, Date.parse(timestamp));
+      starts.set(key, { started: Date.parse(timestamp), reportedSeconds: 0 });
       runtimeModes.delete(key);
       const matches = descriptors.filter((group) => (group.timing_key ?? group.shard_name) === key);
       const descriptor = matches.length === 1 ? matches[0] : undefined;
@@ -692,8 +709,13 @@ function readCompactLog(
       }
       continue;
     }
-    const started = starts.get(key);
-    if (exitCode === "0" && started !== undefined && !ambiguousStarts.has(key)) {
+    const span = starts.get(key);
+    if (exitCode === "0" && span !== undefined && !ambiguousStarts.has(key)) {
+      const elapsed = (Date.parse(timestamp) - span.started) / 1000;
+      const measuredSeconds =
+        Number.isFinite(elapsed) && elapsed >= 0
+          ? Math.max(elapsed, span.reportedSeconds)
+          : elapsed;
       const matches = descriptors.filter((group) => (group.timing_key ?? group.shard_name) === key);
       const group = matches.length === 1 ? matches[0] : undefined;
       const workerMatches = descriptors.filter(
@@ -827,7 +849,7 @@ function readCompactLog(
         );
         if (invocations) {
           const total = [...invocations.values()].reduce((sum, value) => sum + value, 0);
-          const overhead = (Date.parse(timestamp) - started) / 1000 - total;
+          const overhead = elapsed - total;
           if (overhead >= 0) {
             const env = sampledEnv;
             for (const [file, duration] of invocations) {
@@ -875,7 +897,7 @@ function readCompactLog(
           observed.add(workerCeiling === null ? "ambiguous" : (workerCeiling ?? "unspecified"));
           workerCeilings[profile].set(identity, observed);
         }
-        recordSample(samples[profile], measuredKey, (Date.parse(timestamp) - started) / 1000);
+        recordSample(samples[profile], measuredKey, measuredSeconds);
       }
       if (
         group &&
@@ -889,12 +911,12 @@ function readCompactLog(
           ),
           includePatterns: group.includePatterns?.toSorted(),
           pretestBuildMode: runtimeModes.get(key),
-          seconds: Math.max(1, Math.round((Date.parse(timestamp) - started) / 1000)),
+          seconds: Math.max(1, Math.round(measuredSeconds)),
         };
         if (isRuntimePlacementTiming(observation)) {
           const identity = runtimePlacementTimingIdentity(observation);
           runtimeDescriptors.set(identity, observation);
-          recordSample(runtimeSamples[profile], identity, (Date.parse(timestamp) - started) / 1000);
+          recordSample(runtimeSamples[profile], identity, measuredSeconds);
         }
       }
     }
@@ -1013,6 +1035,7 @@ function readDirectTargetLog(
       last: number;
       stage: "begin" | "running" | "passed" | "invalid";
       matchedFile: boolean;
+      reportedSeconds: number;
     }
   >();
   for (const line of text.split("\n")) {
@@ -1024,7 +1047,13 @@ function readDirectTargetLog(
     const target = row[2]!;
     const body = row[3]!.trim();
     if (body === "begin") {
-      active.set(target, { start: timestamp, last: timestamp, stage: "begin", matchedFile: false });
+      active.set(target, {
+        start: timestamp,
+        last: timestamp,
+        stage: "begin",
+        matchedFile: false,
+        reportedSeconds: 0,
+      });
       continue;
     }
     const span = active.get(target);
@@ -1039,7 +1068,7 @@ function readDirectTargetLog(
     if (body.startsWith("end (exit ")) {
       const elapsed = (timestamp - span.start) / 1000;
       if (body === "end (exit 0)" && span.stage === "passed" && elapsed > 0) {
-        recordSample(samples, target, elapsed);
+        recordSample(samples, target, Math.max(elapsed, span.reportedSeconds));
         if (workerCeilings) {
           const ceilings = workerCeilings.get(target) ?? new Set();
           ceilings.add(typeof workers === "number" ? workers : "ambiguous");
@@ -1056,10 +1085,10 @@ function readDirectTargetLog(
     } else if (passedVitestFile.exec(body)?.[1] === target && span.stage === "running") {
       span.matchedFile = true;
     } else if (body.startsWith("[test] passed ")) {
+      const completed = /^\[test\] passed 1 Vitest shard in (\d+(?:\.\d+)?)s$/u.exec(body);
+      span.reportedSeconds = Number(completed?.[1]);
       span.stage =
-        span.stage === "running" &&
-        span.matchedFile &&
-        /^\[test\] passed 1 Vitest shard in [\d.]+s$/u.test(body)
+        span.stage === "running" && span.matchedFile && Number.isFinite(span.reportedSeconds)
           ? "passed"
           : "invalid";
     }

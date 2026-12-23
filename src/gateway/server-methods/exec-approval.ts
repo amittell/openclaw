@@ -12,7 +12,10 @@ import { resolveExecCommandHighlighting } from "../../config/exec-command-highli
 import { sanitizeApprovalScope, type ApprovalScope } from "../../infra/approval-scope.js";
 import { resolveCommandAnalysisSummaryForDisplay } from "../../infra/command-analysis/explain.js";
 import { lookupCronRunExecSource } from "../../infra/cron-run-exec-source.js";
-import { resolveExecApprovalCommandDisplay } from "../../infra/exec-approval-command-display.js";
+import {
+  maskExecApprovalCommand,
+  resolveExecApprovalCommandDisplay,
+} from "../../infra/exec-approval-command-display.js";
 import type { ExecApprovalForwarder } from "../../infra/exec-approval-forwarder.js";
 import {
   boundExecApprovalVisibleText,
@@ -25,6 +28,9 @@ import {
   DEFAULT_EXEC_APPROVAL_TIMEOUT_MS,
   normalizeExecApprovalUnavailableDecisions,
   resolveExecApprovalRequestAllowedDecisions,
+  resolveExecApprovalUnavailableDecisions,
+  resolveExecApprovalsFromFile,
+  loadExecApprovalsReadOnlyAsync,
 } from "../../infra/exec-approvals.js";
 import {
   buildSystemRunApprovalBinding,
@@ -200,9 +206,23 @@ export function createExecApprovalHandlers(
           config: runtimeConfig,
           agentId: effectiveAgentId,
         });
+        // Enforce admission on the original as well: masking must not make an
+        // over-limit command admissible or hide a suffix by expanding short values.
+        const originalDisplay = sanitizeExecApprovalDisplayTextWithStatus(effectiveCommandText);
+        const maskedCommand = maskExecApprovalCommand(
+          effectiveCommandText,
+          approvalContext.plan?.argv,
+        );
         const sanitizedCommandDisplay =
-          sanitizeExecApprovalDisplayTextWithStatus(effectiveCommandText);
-        if (sanitizedCommandDisplay.truncated || sanitizedCommandDisplay.oversized) {
+          maskedCommand === effectiveCommandText
+            ? originalDisplay
+            : sanitizeExecApprovalDisplayTextWithStatus(maskedCommand);
+        if (
+          originalDisplay.truncated ||
+          originalDisplay.oversized ||
+          sanitizedCommandDisplay.truncated ||
+          sanitizedCommandDisplay.oversized
+        ) {
           respond(
             false,
             undefined,
@@ -240,9 +260,17 @@ export function createExecApprovalHandlers(
           rejectRequest("approval id already pending");
           return;
         }
-        const unavailableDecisions = normalizeExecApprovalUnavailableDecisions(
-          p.unavailableDecisions,
-        );
+        const allowAlways =
+          host === "node"
+            ? approvalContext.plan?.policySnapshot?.allowAlways
+            : resolveExecApprovalsFromFile({
+                file: await loadExecApprovalsReadOnlyAsync(),
+                agentId: effectiveAgentId ?? undefined,
+              }).agent.allowAlways;
+        const unavailableDecisions = normalizeExecApprovalUnavailableDecisions([
+          ...(p.unavailableDecisions ?? []),
+          ...resolveExecApprovalUnavailableDecisions({ allowAlways }),
+        ]);
         const cronRunExecSource =
           host === "gateway" && requestRunId ? lookupCronRunExecSource(requestRunId) : undefined;
         const cronExecutionSource =
@@ -268,10 +296,13 @@ export function createExecApprovalHandlers(
             : null;
         const request = {
           command: sanitizedCommandText,
+          ...(p.acceptsNote ? { acceptsNote: true } : {}),
           commandPreview:
             host === "node" || !approvalContext.commandPreview
               ? undefined
-              : sanitizeExecApprovalDisplayText(approvalContext.commandPreview),
+              : sanitizeExecApprovalDisplayText(
+                  maskExecApprovalCommand(approvalContext.commandPreview),
+                ),
           commandArgv: host === "node" ? undefined : effectiveCommandArgv,
           envKeys: envBinding.envKeys.length > 0 ? envBinding.envKeys : undefined,
           systemRunBinding: systemRunBinding?.binding ?? null,

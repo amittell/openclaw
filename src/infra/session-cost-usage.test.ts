@@ -8,13 +8,11 @@ import { markInboundContextLabel } from "../auto-reply/reply/inbound-context-mar
 import type { OpenClawConfig } from "../config/config.js";
 import type { ModelDefinitionConfig } from "../config/types.models.js";
 import { promptCacheHitRate } from "../shared/prompt-cache-hit-rate.js";
+import { openOpenClawAgentDatabase } from "../state/openclaw-agent-db.js";
 import { useSessionStoreTempDirs } from "../test-utils/session-state-cleanup.js";
 import { refreshCostUsageCacheForAgent } from "./session-cost-usage-aggregation.js";
 import { prepareSessionCostUsageRefreshLock } from "./session-cost-usage-cache.sqlite.js";
-import {
-  readSessionCostUsageRollupRows,
-  writeLegacyUsageCostRollupForTest,
-} from "./session-cost-usage-cache.test-support.js";
+import { readSessionCostUsageRollupRows } from "./session-cost-usage-cache.test-support.js";
 import { listUsageCountedTranscriptStats } from "./session-cost-usage-collection.test-support.js";
 import {
   loadCostUsageSummary,
@@ -415,7 +413,11 @@ it("rebuilds obsolete rollups and preserves tool occurrences and untimestamped u
   const session = { sessionId: "sess-v8-upgrade", sessionFile };
   await refreshSessionCostUsageForTest(sessionFile);
 
-  const writeLegacyRollup = () => writeLegacyUsageCostRollupForTest(sessionFile);
+  const writeLegacyRollup = () => {
+    openOpenClawAgentDatabase({ agentId: "main" }).db.exec(
+      "UPDATE session_usage_sources SET rollup_facts = NULL",
+    );
+  };
   const appendUsage = (timestamp: string) =>
     fs.appendFile(sessionFile, `${JSON.stringify(assistantEntry(timestamp, 5))}\n`, "utf-8");
   const rangeEndMs = Date.UTC(2026, 1, 5) + 24 * 60 * 60 * 1000 - 1;
@@ -432,7 +434,7 @@ it("rebuilds obsolete rollups and preserves tool occurrences and untimestamped u
     [
       "obsolete with append",
       async () => {
-        await writeLegacyRollup();
+        writeLegacyRollup();
         await appendUsage("2026-02-05T13:00:00.000Z");
       },
       25,
@@ -665,28 +667,35 @@ it("initializes persisted latency minima on the first appended assistant sample"
   expect(appended?.latency).toMatchObject({ count: 1, minMs: 5_000, maxMs: 5_000 });
 });
 
-it("resolves the newest archive in the candidate session directory", async () => {
-  for (const [suffix, text, tokens] of [
-    ["reset.2026-02-12T11-00-00.000Z", "older reset archive", 10],
-    ["deleted.2026-02-12T12-00-00.000Z", "newer deleted archive", 20],
-  ] as const) {
-    await writeEntries(path.join(root, `sess-mixed.jsonl.${suffix}`), [
-      assistant("2026-02-12T12:00:00.000Z", billed(tokens, 0, tokens, tokens / 1000), {
-        content: text,
-      }),
-    ]);
-  }
-  const lookup = {
-    config: defaultConfig,
-    agentId: "main",
-    sessionId: "sess-mixed",
-    sessionFile: path.join(root, "sess-mixed.jsonl"),
-  };
-  const summary = await loadSessionCostSummary(lookup);
-  expect(summary?.totalTokens).toBe(20);
-  expect(summary?.sessionFile).toContain(".jsonl.deleted.");
-  expect((await loadSessionLogs(lookup))?.[0]?.content).toContain("newer deleted archive");
-});
+it.each(["deleted", "reset"] as const)(
+  "selects the newer %s archive when file mtimes tie",
+  async (newer) => {
+    const older = newer === "deleted" ? "reset" : "deleted";
+    const mtime = new Date("2026-02-12T12:00:00.000Z");
+    for (const [suffix, text, tokens] of [
+      [`${older}.2026-02-12T11-00-00.000Z`, "older archive", 10],
+      [`${newer}.2026-02-12T12-00-00.000Z`, "newer archive", 20],
+    ] as const) {
+      const archiveFile = path.join(root, `sess-mixed.jsonl.${suffix}`);
+      await writeEntries(archiveFile, [
+        assistant("2026-02-12T12:00:00.000Z", billed(tokens, 0, tokens, tokens / 1000), {
+          content: text,
+        }),
+      ]);
+      await fs.utimes(archiveFile, mtime, mtime);
+    }
+    const lookup = {
+      config: defaultConfig,
+      agentId: "main",
+      sessionId: "sess-mixed",
+      sessionFile: path.join(root, "sess-mixed.jsonl"),
+    };
+    const summary = await loadSessionCostSummary(lookup);
+    expect(summary?.totalTokens).toBe(20);
+    expect(summary?.sessionFile).toContain(`.jsonl.${newer}.`);
+    expect((await loadSessionLogs(lookup))?.[0]?.content).toContain("newer archive");
+  },
+);
 
 it("strips inbound and untrusted metadata blocks from session usage logs", async () => {
   const sessionFile = await writeMessages(

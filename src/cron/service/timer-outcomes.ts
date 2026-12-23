@@ -2,10 +2,12 @@ import { resolveCronTriggerMinIntervalMs } from "../../config/cron-limits.js";
 import type { CronActiveJobMarker } from "../active-jobs.js";
 import { resolveAdmittedCronCompletionStatus } from "../completion-status.js";
 import { STARTUP_INTERRUPTED_ERROR } from "../execution-error-constants.js";
+import { recordNoticeRefusal } from "../notice-refusal.js";
 import { resolvePacedNextRunAtMs } from "../pacing.js";
 import { isPluginCommandCronJob } from "../plugin-command-schedule.js";
 import { normalizeCronRunDiagnostics, summarizeCronRunDiagnostics } from "../run-diagnostics.js";
 import { cronSchedulingInputsEqual } from "../schedule-identity.js";
+import { isDetachedCronSessionTarget } from "../session-target.js";
 import type {
   CronRunEventPlan,
   CronRunFinalizationOutcome,
@@ -130,6 +132,7 @@ export function applyJobResult(
   job.state.pacedNextRunAtMs = undefined;
   job.state.forcePreservedNextRunAtMs = undefined;
   job.state.lastRunAtMs = result.startedAt;
+  recordNoticeRefusal(job.state, result);
   job.state.lastRunStatus = result.status;
   job.state.lastStatus = result.status;
   job.state.lastDurationMs = Math.max(0, result.endedAt - result.startedAt);
@@ -170,9 +173,6 @@ export function applyJobResult(
   job.state.lastDeliveryError = primaryDelivery.error;
   const previousAlertNotDelivered =
     job.state.lastFailureNotificationDeliveryStatus === "not-delivered";
-  job.state.lastFailureNotificationDelivered = undefined;
-  job.state.lastFailureNotificationDeliveryStatus = "not-requested";
-  job.state.lastFailureNotificationDeliveryError = undefined;
   job.updatedAtMs = result.endedAt;
   const completionStatus =
     result.completionStatus ??
@@ -182,6 +182,13 @@ export function applyJobResult(
       deliveryState.status,
       deliveryState.deliverySuppressionReason,
     );
+  const pendingAlertAcrossSkip =
+    result.status === "skipped" && job.state.lastFailureNotificationDeliveryStatus === "unknown";
+  if ((!previousAlertNotDelivered && !pendingAlertAcrossSkip) || completionStatus === "succeeded") {
+    job.state.lastFailureNotificationDelivered = undefined;
+    job.state.lastFailureNotificationDeliveryStatus = "not-requested";
+    job.state.lastFailureNotificationDeliveryError = undefined;
+  }
 
   const runFailed =
     result.status === "error" &&
@@ -206,7 +213,7 @@ export function applyJobResult(
       return undefined;
     }
   };
-  const alertConfig = resolveFailureAlert(state, job);
+  const alertConfig = resolveFailureAlert(state, job, result.delivery?.resolved);
   if (result.status === "error") {
     if (runFailed) {
       job.state.consecutiveErrors = previousConsecutiveErrors + 1;
@@ -263,6 +270,9 @@ export function applyJobResult(
     !ownsSchedule ||
     preserveOneShotSchedule ||
     (opts.scheduleMode === "preserve" && !isOneShotSchedule);
+  if (!sameOccurrence && job.state.restartRetryConsumed) {
+    job.state.restartRetryConsumed = true;
+  }
   const finish = () => {
     if (!sameOccurrence) {
       delete job.state.restartRetryConsumed;
@@ -364,7 +374,8 @@ export function applyJobResult(
       }
       job.state.nextRunAtMs = restartRetryAtMs;
       job.state.startupCatchupAtMs = restartRetryAtMs;
-      job.state.restartRetryConsumed = true;
+      const sessionId = isDetachedCronSessionTarget(job.sessionTarget) && result.sessionId?.trim();
+      job.state.restartRetryConsumed = sessionId ? { sessionId } : true;
       sameOccurrence = true;
     } else if (
       opts.scheduleMode !== "preserve" &&

@@ -14,8 +14,10 @@ import { writeOpenAiResponsesText } from "../../test/helpers/openai-responses-ss
 import { TEST_TLS_CERT_PEM, TEST_TLS_KEY_PEM } from "../../test/helpers/tls-fixture.js";
 import { getRuntimeConfig } from "../config/config.js";
 import { upsertSessionEntryCore } from "../config/sessions/session-accessor.js";
+import { resolveSessionStorePathForScope } from "../config/sessions/session-store-path.js";
 import type { GatewayAuthConfig, GatewayOperatorRolesConfig } from "../config/types.gateway.js";
 import { loadOrCreateDeviceIdentity } from "../infra/device-identity.js";
+import { captureSessionControllerSettlement } from "../sessions/session-controller.lifecycle.js";
 import { prepareUserProfileCatalog } from "../state/user-profile-list.js";
 import { linkCanonicalOpenClawIdUserProfile } from "../state/user-profile-openclaw-id.js";
 import {
@@ -121,18 +123,15 @@ async function fixture(row: Row, column: Column, signal: AbortSignal, password =
     .spyOn(https.Server.prototype, "emit")
     .mockImplementation(transport.getMockImplementation()!);
   const close = async () => {
-    try {
-      for (const client of clients) {
-        await client.stopAndWait();
-      }
-      await server?.close();
-    } finally {
-      transport.mockRestore();
-      tlsTransport.mockRestore();
-      access?.mockRestore();
-      await closeProvider(provider);
-      await state.cleanup();
+    for (const client of clients) {
+      await client.stopAndWait();
     }
+    await server?.close();
+    transport.mockRestore();
+    tlsTransport.mockRestore();
+    access?.mockRestore();
+    await closeProvider(provider);
+    await state.cleanup();
   };
   try {
     const member = row.startsWith("member");
@@ -362,6 +361,13 @@ async function fixture(row: Row, column: Column, signal: AbortSignal, password =
             }),
           )
         : await settled(sendChatAndWait(connected.client, ownKey, marker, signal));
+      if (sent.ok) {
+        // agent.wait reports the reply before the session controller releases its work.
+        await captureSessionControllerSettlement({
+          scope: resolveSessionStorePathForScope({ sessionKey: ownKey }, getRuntimeConfig()),
+          identities: [ownKey],
+        });
+      }
       if (readerAssignment) {
         expect(sent).toEqual({ ok: false, error: `Session "${ownKey}" was not found.` });
       }
@@ -587,13 +593,40 @@ it("healthy proxy with empty header ceiling keeps base health recovery / default
 }, 60_000);
 
 it("shared password companion retains owner authority / catalog", async ({ signal }) => {
-  const f = await fixture("token", "catalog", signal, true);
+  const competitor = createServer();
+  let competingClaim: Awaited<ReturnType<typeof acquireTestPortBlock>> | undefined;
+  let collision: unknown;
+  const start = startGatewayServerCore;
+  const startSpy = vi
+    .spyOn(await import("./server-start.js"), "startGatewayServerCore")
+    .mockImplementation(async (port = 18789, options = {}) => {
+      try {
+        competingClaim = await acquireTestPortBlock({ port, offsets: [0], signal });
+        await new Promise<void>((resolve, reject) => {
+          competitor.once("error", reject);
+          competitor.listen(port, "127.0.0.1", resolve);
+        });
+      } catch (error) {
+        collision = error;
+      }
+      return start(port, options);
+    });
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
   try {
+    f = await fixture("token", "catalog", signal, true);
+    expect(competingClaim).toBeUndefined();
+    expect(collision).toMatchObject({ code: "EADDRINUSE" });
     const connected = await f.connect();
     const report = { connected: true, ...(await f.exercise(connected)) };
     console.log("SCOPE_PASSWORD", JSON.stringify(report));
     expect(report).toEqual(expected("token", "catalog"));
   } finally {
-    await f.close();
+    startSpy.mockRestore();
+    try {
+      await f?.close();
+    } finally {
+      await closeProvider(competitor);
+      await competingClaim?.release();
+    }
   }
 }, 60_000);

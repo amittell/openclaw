@@ -61,7 +61,6 @@ const defaultLogger: HookInstallLogger = {};
 
 type HookInstallForwardParams = InstallSafetyOverrides & {
   hooksDir?: string;
-  sourceInputPath?: string;
   timeoutMs?: number;
   workTimeoutMs?: number | null;
   logger?: HookInstallLogger;
@@ -71,6 +70,7 @@ type HookInstallForwardParams = InstallSafetyOverrides & {
   expectedPackageKind?: "hook-only";
   inspection?: "package-kind";
   beforePersistentApply?: () => void;
+  sourceArchivePath?: string;
   installPolicyRequest?: {
     kind: "plugin-archive" | "plugin-dir" | "plugin-npm";
     requestedSpecifier: string;
@@ -88,7 +88,6 @@ function buildHookInstallForwardParams(params: HookInstallForwardParams): HookIn
     onInstallPolicyWarning: params.onInstallPolicyWarning,
     trustedSourceLinkedOfficialInstall: params.trustedSourceLinkedOfficialInstall,
     hooksDir: params.hooksDir,
-    sourceInputPath: params.sourceInputPath,
     timeoutMs: params.timeoutMs,
     workTimeoutMs: params.workTimeoutMs,
     logger: params.logger,
@@ -98,6 +97,7 @@ function buildHookInstallForwardParams(params: HookInstallForwardParams): HookIn
     expectedPackageKind: params.expectedPackageKind,
     inspection: params.inspection,
     beforePersistentApply: params.beforePersistentApply,
+    sourceArchivePath: params.sourceArchivePath,
     installPolicyRequest: params.installPolicyRequest,
   });
 }
@@ -318,7 +318,7 @@ async function installValidatedHookDirectory(
   const installRes = await runtime.installPackageDir(
     copyPackageDirInstallTransactionRequest(params, {
       sourceDir: source.directory,
-      sourceInputPath: params.sourceInputPath,
+      sourceArchivePath: params.sourceArchivePath,
       targetDir,
       mode: effectiveMode,
       timeoutMs,
@@ -524,10 +524,10 @@ async function installHooksFromArchive(
         rootDir,
         buildHookInstallForwardParams({
           ...params,
-          sourceInputPath: archivePath,
           timeoutMs,
           workTimeoutMs,
           logger,
+          sourceArchivePath: archivePath,
           installPolicyRequest,
         }),
       ),

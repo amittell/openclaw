@@ -93,6 +93,7 @@ import {
   createAdmittedGatewayToolCallerIdentity,
   withGatewayToolCallerIdentity,
 } from "./tools/gateway-caller-context.js";
+import { USAGE_COST_COMPONENTS } from "./usage.js";
 
 const log = createSubsystemLogger("agents/cli-runner");
 
@@ -286,6 +287,7 @@ async function runPreparedCliAgentOwned(
   const hasAgentEndHooks = hookRunner?.hasHooks("agent_end") === true;
   const hasBeforeAgentRunHooks = hookRunner?.hasHooks("before_agent_run") === true;
   const needsHookHistory = hasLlmInputHooks || hasAgentEndHooks || hasBeforeAgentRunHooks;
+  context.submittedUserTurns = hasAgentEndHooks ? [] : undefined;
   let historyMessages: unknown[] = [];
   let promptImages: ImageContent[] | undefined;
   const forkImages = context.historyImages ?? context.forkImages;
@@ -318,6 +320,7 @@ async function runPreparedCliAgentOwned(
     ...(context.memoryAudience ? { memoryAudience: context.memoryAudience } : {}),
     workspaceDir: params.workspaceDir,
     trigger: params.trigger,
+    toolNames: context.toolNames,
     ...(params.config ? { config: params.config } : {}),
     ...contextWindowFields(),
     ...buildAgentHookContextChannelFields(params),
@@ -333,14 +336,20 @@ async function runPreparedCliAgentOwned(
     history: () => historyMessages,
   });
 
-  const buildAgentEndMessages = (lastAssistant?: unknown): unknown[] =>
-    buildAgentHookConversationMessages({
+  const buildAgentEndMessages = (lastAssistant?: unknown): unknown[] => {
+    const persistedUser = params.userTurnTranscriptRecorder?.getPersistedMessage?.();
+    return buildAgentHookConversationMessages({
       historyMessages,
       currentTurnMessages: [
-        buildCliHookUserMessage(promptForHooks),
+        persistedUser ?? buildCliHookUserMessage(promptForHooks),
+        ...(context.submittedUserTurns?.flatMap((recorder) => {
+          const message = recorder.getPersistedMessage?.();
+          return message ? [message] : [];
+        }) ?? []),
         ...(lastAssistant ? [lastAssistant] : []),
       ],
     });
+  };
 
   const finishAgentEndHook = async (
     messages: unknown[],
@@ -678,6 +687,7 @@ async function runPreparedCliAgentOwned(
           usage: output.usage,
           turnUsage: output.diagnosticUsage,
         });
+        const agentEndMessages = buildAgentEndMessages(lastAssistant);
         const assistantTranscript = await persistCliAssistantTranscript({
           runParams: params,
           ...resolveCliAssistantRows({
@@ -719,8 +729,36 @@ async function runPreparedCliAgentOwned(
           userTurnHandled,
         });
         if (childUsage && runResult.meta.agentMeta) {
-          const { totalTokens, ...buckets } = pricedUsage.usage;
-          runResult.meta.agentMeta.diagnosticUsage = { ...buckets, total: totalTokens };
+          const { totalTokens: _pricedTotal, ...buckets } = pricedUsage.usage;
+          const parent = output.diagnosticUsage;
+          for (const key of USAGE_COST_COMPONENTS) {
+            buckets[key] =
+              (parent?.[key] ?? 0) +
+              childUsage.calls.reduce((sum, { usage }) => sum + (usage[key] ?? 0), 0);
+          }
+          const totalTokens =
+            Math.max(
+              parent?.total ?? 0,
+              USAGE_COST_COMPONENTS.reduce((sum, key) => sum + (parent?.[key] ?? 0), 0),
+            ) +
+            childUsage.calls.reduce(
+              (sum, { usage }) =>
+                sum + USAGE_COST_COMPONENTS.reduce((count, key) => count + (usage[key] ?? 0), 0),
+              0,
+            );
+          const parentReport = output.diagnosticUsage?.usageReport?.state;
+          const tokensComplete =
+            !childUsage.incomplete &&
+            parentReport !== "unavailable" &&
+            parent &&
+            [parent.total, ...USAGE_COST_COMPONENTS.map((key) => parent[key])].some(
+              (count) => count !== undefined && (count > 0 || parentReport === "available"),
+            );
+          runResult.meta.agentMeta.diagnosticUsage = {
+            ...buckets,
+            total: totalTokens,
+            usageReport: { state: tokensComplete ? "available" : "unavailable" },
+          };
         }
         if (!terminalInterruption && !output.yielded && assistantTranscript.idempotencyKey) {
           completed = runResult;
@@ -737,7 +775,7 @@ async function runPreparedCliAgentOwned(
           ? formatCliTerminalInterruption(terminalInterruption)
           : undefined;
         await finishAgentEndHook(
-          buildAgentEndMessages(lastAssistant),
+          agentEndMessages,
           interruptionError,
           assistantTranscript.terminalAnchor,
         );

@@ -203,13 +203,28 @@ function buildOllamaModelShowCacheKey(
   return `${resolveOllamaApiBase(apiBase)}|${model.name}|${version}|${authScope}`;
 }
 
-export function hasOllamaModelShowInfo(info: OllamaModelShowInfo): boolean {
+function hasOllamaModelShowInfo(info: OllamaModelShowInfo): boolean {
   return (
     info.parameterCount !== undefined ||
     info.contextWindow !== undefined ||
     (info.capabilities?.length ?? 0) > 0 ||
     info.thinkingLevelMap !== undefined
   );
+}
+
+function supportsOllamaCompletion(
+  model: OllamaModelShowInfo | OllamaModelWithContext,
+  requireCompletion = false,
+): boolean {
+  // Remote lists can omit completion. An explicit show response is authoritative.
+  if (!requireCompletion && "capabilitiesFromList" in model && model.capabilitiesFromList) {
+    return !isOllamaNonChatModel(model);
+  }
+  return model.capabilities?.includes("completion") ?? !requireCompletion;
+}
+
+export function hasOllamaChatModelShowInfo(info: OllamaModelShowInfo): boolean {
+  return hasOllamaModelShowInfo(info) && supportsOllamaCompletion(info);
 }
 
 function parseOllamaParameterSize(value: unknown): number | undefined {
@@ -413,13 +428,7 @@ export async function enrichOllamaCompletionModels(
       opts,
     );
     for (const model of batch) {
-      const canComplete = model.capabilities?.includes("completion");
-      const eligible = !(
-        isOllamaNonChatModel(model) ||
-        (!canComplete &&
-          (opts?.requireCompletionCapability ||
-            (model.capabilities && !model.capabilitiesFromList)))
-      );
+      const eligible = supportsOllamaCompletion(model, opts?.requireCompletionCapability);
       opts?.onChatEligibility?.(model.name, eligible);
       if (!eligible) {
         continue;

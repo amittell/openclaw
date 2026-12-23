@@ -148,8 +148,9 @@ export type PluginRuntimeCore = {
     runEmbeddedAgent: (
       params: Omit<
         import("../../agents/embedded-agent-runner/run/params.js").RunEmbeddedAgentParams,
-        "admittedRunContext" | "preparedRunAdmission" | "toolPolicyCeilingOrigin"
+        "admittedRunContext" | "preparedRunAdmission" | "toolsAllow" | "toolPolicyCeilingOrigin"
       > & {
+        toolsAllow?: string[];
         /** @deprecated Ignored; the host derives availability. Retained until the next Plugin SDK major. */
         githubPublicationAvailable?: boolean;
         /** Session whose group conversation tool policy also caps this run; it never adds tools. */

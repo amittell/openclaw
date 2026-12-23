@@ -3,7 +3,7 @@ import { formatErrorMessage } from "./errors.js";
 import { pathExists } from "./fs-safe.js";
 import {
   assertCanonicalPathWithinBase,
-  assertInstallStagingOutsideSource,
+  describeInstallStagingOverlap,
   resolveSafeInstallDir,
 } from "./install-safe-path.js";
 
@@ -16,8 +16,9 @@ export async function resolveCanonicalInstallTarget(params: {
   nameEncoder?: (id: string) => string;
 }): Promise<{ ok: true; targetDir: string } | { ok: false; error: string }> {
   try {
-    if (params.sourceDir) {
-      assertInstallStagingOutsideSource(params.sourceDir, params.baseDir);
+    const error = describeInstallStagingOverlap(params.sourceDir, params.baseDir);
+    if (error) {
+      return { ok: false, error };
     }
   } catch (err) {
     return { ok: false, error: formatErrorMessage(err) };

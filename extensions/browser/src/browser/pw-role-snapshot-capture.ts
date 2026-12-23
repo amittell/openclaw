@@ -49,6 +49,7 @@ export async function snapshotRoleViaPlaywright(
     options?: RoleSnapshotOptions;
     urls?: boolean;
     maxChars?: number;
+    limit?: number;
     timeoutMs?: number;
     signal?: AbortSignal;
     cdpPolicy: SsrFPolicy;
@@ -72,12 +73,13 @@ export async function snapshotRoleViaPlaywright(
     mode: "aria" | "role";
     built: { snapshot: string; refs: RoleRefMap };
   }): RoleSnapshotResult {
-    const { cdpUrl, targetId, maxChars, delta } = opts;
+    const { cdpUrl, targetId, maxChars, limit, delta } = opts;
     params.assertCurrent();
     const finalized = finalizeRoleSnapshot({
       snapshot: params.built.snapshot,
       refs: params.built.refs,
       maxChars,
+      limit,
       delta,
     });
     storeRoleRefsForTarget({
@@ -260,6 +262,7 @@ export async function snapshotRoleViaPlaywright(
                     options: opts.options,
                     urlEntries: opts.urls ? await collectSnapshotUrls(snapshotScope) : undefined,
                     maxChars: opts.maxChars,
+                    limit: opts.limit,
                     delta: opts.delta,
                     recurseIframes: false,
                   });

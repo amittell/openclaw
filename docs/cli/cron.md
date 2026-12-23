@@ -15,7 +15,7 @@ Run `openclaw automations --help` for the full command surface. See [Automations
 </Tip>
 
 <Note>
-All automation mutations (`add`/`create`, `edit`, `remove`, `run`) require `operator.admin`. Command-payload runs execute directly in the Gateway process, not as an agent `tools.exec` tool call. `tools.exec.*` and exec approvals still govern model-visible exec tools.
+With `operator.write`, owners can run, edit, pause, resume or remove their jobs. Creation and managing other jobs require `operator.admin`. CLI scratch commands still request `operator.admin`; direct owner scratch writes require `operator.write`. Command jobs run in the Gateway, not through agent `tools.exec` or its approvals.
 </Note>
 
 Every automation subcommand accepts the shared Gateway connection options. Use
@@ -215,7 +215,7 @@ Isolated `automations add` jobs default to `--announce` delivery. Use `--no-deli
 Isolated automation chat delivery is shared between the agent and the runner:
 
 - The agent can send directly using the `message` tool when a chat route is available.
-- `announce` sends the final result unless a verified matching send already did so, then adds confirmed delivery to the destination chat's transcript.
+- `announce` sends the final result unless a verified matching send already did so (progress sends with `final: false` don't count), then adds confirmed delivery to the destination chat's transcript.
 - `webhook` posts the finished payload to a URL.
 - `none` disables automatic conversation results and external notifications.
 
@@ -248,6 +248,10 @@ They cannot be set and cleared in the same command.
 ### Failure delivery
 
 Changing the failure-alert recipient with `--failure-alert-to` clears the previous recipient's topic. To select a topic in the new chat, pass `--failure-alert-thread-id` in the same edit. The same rule applies to `cron.update` edits of `delivery.failureDestination.to`: include `threadId` in that failure destination patch to select a topic in the new chat.
+
+When a failure alert inherits the announcement chat, moving to another chat with `--to` or `--clear-to` replaces the failure topic with the new announcement topic, even while announcements are off. Changing the announcement topic in the same chat keeps the separate failure topic. Naming a chat for the first time also resets the inherited failure topic, so pass `--failure-alert-thread-id` in the same edit to keep a separate one.
+
+An explicitly selected failure topic requests a direct alert. After a move, the alert goes directly to the new chat even if the recipient encodes the topic or has no topic. A conversation-owned job without an explicit failure destination still requests repair first.
 
 Failure notifications resolve in this order:
 
@@ -421,10 +425,14 @@ later Doctor runs do not overwrite edits or recreate a deleted migrated job.
 Use `automations show`, `runs`, `enable`, and `disable` to manage the jobs.
 Legacy `system heartbeat` controls apply only to converted/default jobs. See [Heartbeat migration](/gateway/heartbeat).
 
-The `cron.*` Gateway methods remain compatible. The deprecated
-`--wake now|next-heartbeat` field remains accepted, but scheduled jobs execute
-their payload through ordinary session execution when the job is due. It does
-not add another wake or deferral step. Use the job's schedule to control timing.
+Use the schedule to control when a job runs. For scheduled jobs, the `--wake`
+flag and the `wakeMode` field are deprecated. OpenClaw still stores `now` and
+`next-heartbeat` for compatibility. Neither adds a wake or delays a due job
+until a heartbeat.
+
+A direct `wake` action still uses `mode`. With a `sessionKey`, including one
+inherited from the caller, both modes queue the event immediately. See
+[system event timing](/cli/system#system-event).
 
 <Note>
 If you have automation jobs from before the current delivery and store format, run `openclaw doctor --fix`. Doctor normalizes legacy job fields: `jobId`, `schedule.cron`, top-level delivery fields including legacy `threadId`, and payload `provider` delivery aliases. It also migrates `notify: true` webhook fallback jobs from the retired raw `cron.webhook` value to explicit webhook delivery. It removes that config key afterwards. Jobs that already announce to a chat keep that delivery and get a completion webhook destination. Without a legacy webhook, Doctor removes the inert top-level `notify` marker for jobs with no migration target. The existing delivery is preserved unchanged. `doctor --fix` therefore stops re-warning about them.

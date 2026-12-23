@@ -208,6 +208,12 @@ export function startGatewayConfigReloader(
     pluginDrainRetry = undefined;
     deferredPluginApplication = undefined;
   };
+  const retryAfterPluginDrain = () => {
+    pluginDrainRetry = undefined;
+    deferredPluginApplication = undefined;
+    acceptedSourceSnapshot = undefined;
+    schedule();
+  };
   const readPluginInstallRecords = opts.readPluginInstallRecords ?? readCurrentInstallRecords;
   const appliedRevision = createConfigAppliedRevisionTracker({
     onConfigApplied: (plan, nextConfig) =>
@@ -849,11 +855,7 @@ export function startGatewayConfigReloader(
           candidate: attemptedCandidate,
           retry: pluginDrainRetry,
           signal: lifecycle.signal,
-          onIdle: () => {
-            pluginDrainRetry = undefined;
-            deferredPluginApplication = undefined;
-            schedule();
-          },
+          onIdle: retryAfterPluginDrain,
           log: opts.log,
         });
       }
@@ -957,6 +959,8 @@ export function startGatewayConfigReloader(
       let committed = false;
       // Same per-transaction tracker as runReload: publish this read while it is current.
       const observation = trackSourceReloadObservation(source);
+      let reloadOff = settings.mode === "off";
+      const earlierPending = pluginDrainRetry !== undefined;
       try {
         const expectedSourceConfig = params.write
           ? params.write.persistedSourceConfig
@@ -974,6 +978,7 @@ export function startGatewayConfigReloader(
         if (!snapshot.valid || !snapshot.exists) {
           throw new Error("Plugin runtime application requires a valid persisted config.");
         }
+        reloadOff = resolveSettings(snapshot.sourceConfig).mode === "off";
         if (
           !expectedSourceConfig ||
           (params.write &&
@@ -1038,7 +1043,29 @@ export function startGatewayConfigReloader(
         if (candidate === retriedCandidate && !pendingInProcessConfig && !retryCandidate) {
           retryCandidate = candidate;
         }
-        settleCandidateApplications(candidate, "failed");
+        if (error instanceof PluginRuntimeApplicationError && error.retryAfterDrain) {
+          if (reloadOff) {
+            settleCandidateApplications(candidate, "failed");
+            throw new PluginRuntimeApplicationError(
+              `Running work did not finish within the drain budget, and gateway.reload.mode is off. Run \`openclaw plugins reload ${params.pluginIds.join(" ")}\` after that work finishes.`,
+              error.details,
+              { cause: error },
+            );
+          }
+          pluginDrainRetry = reportConfigReloadFailure({
+            error,
+            candidate,
+            retry: pluginDrainRetry,
+            signal: lifecycle.signal,
+            onIdle: retryAfterPluginDrain,
+            log: opts.log,
+          });
+        } else {
+          settleCandidateApplications(candidate, "failed");
+          if (earlierPending && !committed && !pluginDrainRetry && !reloadOff) {
+            retryAfterPluginDrain();
+          }
+        }
         if (error instanceof PluginRuntimeApplicationError) {
           throw error;
         }

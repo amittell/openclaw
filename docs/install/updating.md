@@ -113,16 +113,18 @@ When no Gateway service is installed, the update says the release is prepared
 but not active and names `openclaw gateway run`.
 Running `openclaw --container <name> gateway run` targets the container, not the
 host Gateway, so it leaves the host release pending even if the lookup fails.
-The first conversion keeps existing PATH shims working through forwarding
-entries and stages an owned user service's launcher definition with a backup.
-System-owned service definitions keep their forwarding entries.
+The first conversion backs up the user service before switching it to the launcher.
+`openclaw update --dry-run` previews the managed release and explains when
+the global command will follow it. On Linux, a [named profile](#older-linux-user-services-for-named-profiles)
+that starts its own launcher leaves the shared package command unchanged.
+System-owned services keep their forwarding entries.
 
 Installing a newer package with `npm i -g openclaw@<version>` after conversion
 replaces the npm package, not a running Gateway. Run `openclaw update`, or use
 your next managed `openclaw gateway start` or `openclaw gateway restart`, to apply
 that installed package through the same release checks and trial. The old
-Gateway keeps serving during preparation. The npm entry then follows the
-resident launcher's selected release, including automatic rollback.
+Gateway keeps serving during preparation. A forwarding entry, when present, follows
+the selected release through automatic rollback.
 If the Gateway is already running, `gateway start` leaves it running and reports
 the old serving version and the prepared new version. Run
 `openclaw gateway restart` to apply the prepared release.
@@ -227,7 +229,8 @@ see [Linux system service run by another account](#linux-system-service-run-by-a
 
 App-owned packages declare their update owner in `openclaw-install-owner.json`
 at the package root. For `owner: "macos-app"`, update OpenClaw.app through its
-app updater to update the bundled Gateway and runtime together. The official
+app updater to update the bundled Gateway and runtime together. To manage the
+Gateway independently, [switch to npm](/platforms/mac/switch-to-npm). The official
 container image declares `owner: "container-image"`: pull the new image and
 recreate the container. `openclaw update`, `openclaw update repair`, and Gateway
 update requests return the marker's update hint without changing the package or
@@ -263,6 +266,10 @@ Before upgrading, follow the [preflight checklist](/install/updating/rollback-an
 Before a significant update, [create a verified backup](#before-updating-create-a-verified-backup).
 Automatic config copies and migration recovery originals are not a full-state
 backup.
+
+## Older Linux user services for named profiles
+
+See [legacy profile updates and recovery](/install/updating/legacy-linux-profiles).
 
 ## Linux system service run by another account
 
@@ -479,7 +486,8 @@ keep these invariants. Implementation details and rationale are
   by `AGENTS.md`. Owners: `AGENTS.md`, `src/update/AGENTS.md`,
   `src/update/run.ts`, `src/update/store.ts`.
   Desktop app publication uses the same preparation lock. A matching active app
-  trial resumes; a different active trial blocks publication. This path writes
+  trial resumes; a different active trial blocks publication. A serving release
+  newer than the app's build is kept and no trial is armed. This path writes
   no update ledger or update-result report, as before.
 - **Keep the updater small.** Prefer fixing the existing update path to adding
   a parallel branch that handles the same step.
@@ -567,8 +575,9 @@ keep these invariants. Implementation details and rationale are
   or trigger core rollback. Reload receipts hash the same JSON form as the
   installed-index writer; a record changed by another operation is still refused.
   A reload refused with `retryActivation` (a drain timeout before commit) is
-  sent once more with the same targets and hashes; a second refusal or an
-  uncertain result becomes the plugin warning.
+  queued by the Gateway until running work ends; the step completes with that
+  pending note, records no new debt and settles none. An uncertain result
+  becomes the plugin warning.
   Owners: `src/update/gateway-trial.ts`,
   `src/gateway/stale-install.ts`, `src/update/plugins.test.ts`.
 - **Updates always work.** Treat operator state as input, record recoverable
@@ -765,10 +774,11 @@ service PID. Run `openclaw node stop`, rerun `openclaw update`, then run
 updaters fail in Doctor with `database is locked` and refuse rollback; run
 `openclaw node stop`, then `openclaw update repair`, then `openclaw node start`.
 
-The Mac app's node worker releases its SQLite reader after each read. An older
-app can keep the reader open. If an in-place update names that worker during
-candidate admission, the Gateway is still serving its previous version. Quit
-OpenClaw.app, rerun `openclaw update`, and reopen the app.
+Candidate admission refuses an in-place update, leaving the old Gateway
+serving, when an older Mac app's node worker keeps the state open (quit
+OpenClaw.app, rerun `openclaw update`, reopen the app), or when a foreground
+Gateway that the update cannot stop owns state needing migration
+(`database-migration-owner-live`; stop it with Ctrl+C, rerun, restart it).
 
 A node-only package install can keep a Gateway update that was prepared before
 its node service existed and never started. Earlier updaters then report the
@@ -1175,6 +1185,11 @@ containing the managed-helper authority fix, subsequent updates started through
 **from** the fixed version; it does not repair the 2026.9.4 macOS handoff in place.
 </Note>
 
+Registry package updates read `stable`, `beta` and `--tag` metadata with
+`npm view`, so the registry, scopes and credentials in `.npmrc` (for example a
+mirror) apply exactly as they do when `npm pack` downloads the package.
+`extended-stable` selection still reads the public npm registry.
+
 Registry package updates inspect the exact target's Node requirement before
 staging or running package lifecycle scripts. An incompatible Gateway runtime
 produces `preflight-node-runtime-incompatible`, with the target version, required
@@ -1188,6 +1203,16 @@ runtimes, the `PATH` executable, and the inspected Gateway installation root. A 
 definition or `--no-restart` still requires its pinned runtime to be compatible;
 changing the shell's Node alone does not change that service. The updater keeps the
 requested OpenClaw target and does not select another release automatically.
+During a package update that refreshes the Gateway service and allows a
+restart, OpenClaw can reuse a security patch already selected by its private
+installer. The updater must be running that patched Node from the same
+installation and major version as the service. This applies during conversion to
+the release launcher and during package recovery with a verified fallback.
+Explicit runtime pins, user-managed Node, previews and `--no-restart` keep
+their existing behavior. If a compatible Node remains below the recommended
+patch level, upgrade it and restart the affected processes. OpenClaw does
+not download a runtime just to clear a warning.
+
 Later runtime capability checks can still produce `node-runtime-preflight`.
 This selection repair must be present in the installed updater. A 2026.10.7
 driver that refuses before staging cannot obtain it from a newer candidate;

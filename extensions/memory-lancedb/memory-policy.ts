@@ -232,7 +232,7 @@ export function isHeartbeatHookContext(ctx: unknown): boolean {
 
 // System turns stored before capture rejected them stay out of recall and duplicate matching.
 // Fork: `doctor --fix` also deletes them (memory-lancedb-system-turn-rows).
-function isRecallableMemoryText(text: string): boolean {
+export function isRecallableMemoryText(text: string): boolean {
   return text.trim().length > 0 && !looksLikeEnvelopeSludge(text) && !isSystemTurnPromptText(text);
 }
 

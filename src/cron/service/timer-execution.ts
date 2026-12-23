@@ -17,7 +17,7 @@ import type { ScheduledOccurrence } from "../scheduled-occurrence.js";
 import { resolveCronToolsAllowExecTargetRecoveryError } from "../scheduled-tool-policy.js";
 import { isCronScratchEffectivelyEmpty } from "../scratch-contract.js";
 import { readCronScratchSnapshotByKey } from "../scratch-read.js";
-import { cronScriptFailureMetadata } from "../script-failure.js";
+import { cronScriptFailureMetadata, formatCronScriptFailure } from "../script-failure.js";
 import { resolveCronSessionTargetSessionKey } from "../session-target.js";
 import { ownsCronSource } from "../source-schedule.js";
 import { appendCronPayloadText } from "../stream-schedule.js";
@@ -43,6 +43,7 @@ import {
   resolveMainSessionCronDeliveryContext,
 } from "./timer-execution-timeout.js";
 import { preparesCronSessionEvents, runsCronMainSessionRoute } from "./timer-session-route.js";
+import { resolveDeferredNoticePickupForRun } from "./wake.js";
 
 export async function executeJobCore(
   state: CronServiceState,
@@ -193,9 +194,19 @@ export async function executeJobCore(
       if (target?.agentId && target.sessionKey) {
         const { runningAtMs } = job.state;
         const marker = options?.activeJobMarker;
-        settleSavedNotices = await state.deps.restoreDeferredSessionEvents?.(job, () => {
-          hasNoticeOverflow = true;
-        });
+        const resolvePickup = resolveDeferredNoticePickupForRun(state, job);
+        settleSavedNotices = await state.deps.restoreDeferredSessionEvents?.(
+          job,
+          () => {
+            hasNoticeOverflow = true;
+          },
+          resolvePickup
+            ? (notBeforeRunAtMs, noticeId) =>
+                marker?.deferredNoticeIds?.has(noticeId)
+                  ? undefined
+                  : resolvePickup(notBeforeRunAtMs)
+            : undefined,
+        );
         const { prepareAutomationSystemEvents } = await import("../../infra/system-events.js");
         sessionPreparation = {
           agentId: target.agentId,
@@ -320,7 +331,7 @@ export async function executeJobCore(
       if (evaluation.kind === "error") {
         return {
           status: "error",
-          error: `cron trigger evaluation failed (${evaluation.code}): ${evaluation.error}`,
+          error: formatCronScriptFailure("trigger", evaluation.code, evaluation.error),
           ...cronScriptFailureMetadata("trigger", evaluation.code),
           triggerEval: { fired: false, stateChanged: false },
         };
@@ -519,7 +530,7 @@ async function executeDetachedCronJob(
   CronRunOutcome &
     CronRunTelemetry &
     CronRunDeliveryResult &
-    Pick<CronJobExecutionResult, "nextCheck" | "scriptEvidence">
+    Pick<CronJobExecutionResult, "nextCheck">
 > {
   const interrupted = () => {
     const error = abortErrorMessage(abortSignal);
@@ -605,6 +616,7 @@ async function executeDetachedCronJob(
     admissionSource: resolveCronRunAdmissionSource(job),
     message: job.payload.message,
     abortSignal,
+    onSessionAbort: options?.onSessionAbort,
     onExecutionStarted: options?.onExecutionStarted,
     onExecutionPhase: options?.onExecutionPhase,
     onPotentialSideEffects: options?.onPotentialSideEffects,
@@ -614,7 +626,13 @@ async function executeDetachedCronJob(
   });
 
   if (abortSignal?.aborted) {
-    return { ...interrupted(), hadPotentialSideEffects: res.hadPotentialSideEffects };
+    return {
+      ...interrupted(),
+      usage: res.usage,
+      hadPotentialSideEffects: res.hadPotentialSideEffects,
+      sessionId: res.sessionId,
+      sessionKey: res.sessionKey,
+    };
   }
 
   return {
@@ -623,6 +641,7 @@ async function executeDetachedCronJob(
     errorClassification: res.errorClassification,
     executionStarted: res.executionStarted,
     hadPotentialSideEffects: res.hadPotentialSideEffects,
+    terminalAuthRecovery: res.terminalAuthRecovery,
     admissionDeferred: res.admissionDeferred,
     admissionDeferredReason: res.admissionDeferredReason,
     interruptedByRestart: res.interruptedByRestart,
@@ -644,6 +663,5 @@ async function executeDetachedCronJob(
     model: res.model,
     provider: res.provider,
     usage: res.usage,
-    scriptEvidence: res.scriptEvidence,
   };
 }

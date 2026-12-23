@@ -267,6 +267,9 @@ OpenClaw's own system-turn prompts (user-role turns starting with `[System]`,
 such as the gateway restart recovery prompt), and caps at 3 captured memories
 per agent turn. System-turn prompts that earlier versions captured are left out
 of recall, and `openclaw doctor --fix` deletes them.
+It requires `memory_store` to be allowed for that turn. Denied messages stay
+skipped on later turns while they remain in the conversation's capture history.
+Runs that don't report their allowed tools also skip auto-capture.
 
 Completed message occurrences are not processed again while they remain in the
 conversation transcript, including after compaction. The last 60 completed text

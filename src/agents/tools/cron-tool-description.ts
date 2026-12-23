@@ -47,7 +47,7 @@ For entirely mechanical work, use a script payload without a model turn. Set pay
 
 ${choice}
 
-ACTIONS: status | list (includeDisabled, follow nextOffset) | get jobId | plan names | add job | update jobId job (partial; null clears) | remove jobId | run jobId (runMode:"force"=now; an unfinished run returns runId: check it later with runs, never with a verification job) | runs jobId [runId] | wake text | bind jobId. Before add, call plan with ALL requested names in order, then add each job. For multiple jobs, include the one-based position. ${scope}: an empty list or not-found never proves an automation is absent; never recreate a known one, report the limit instead. New jobs are enabled by default. Use enabled:false only for an explicit pause.
+ACTIONS: status | list (includeDisabled, follow nextOffset) | get jobId | plan names | add job | update jobId job (partial; null clears) | remove jobId | run jobId (runMode:"due" by default, manual runs need runMode:"force"; an unfinished run returns runId: check it later with runs, never with a verification job) | runs jobId [runId] | wake text | bind jobId. Before add, call plan with ALL requested names in order, then add each job. For multiple jobs, include the one-based position. ${scope}: an empty list or not-found never proves an automation is absent; never recreate a known one, report the limit instead. New jobs are enabled by default. Use enabled:false only for an explicit pause.
 
 SCHEDULE: for local times use the requested zone or this turn's sender_time_zone (ask if null); count "tomorrow" from the sender's date.
 - {kind:"at",at:"YYYY-MM-DDTHH:mm",tz:"Area/City"}: one-shot; copy the local clock time, no Z, no UTC conversion. Deleted after success.

@@ -405,6 +405,7 @@ it.each(["telegram", "discord", "slack"] as const)(
         agentId: "main",
         sessionKey: parentSessionKey,
         context,
+        purpose: "notice",
       });
       const prepared = await prepareSessionEventTargetForHost(target);
       const event = buildSessionEventContext({
@@ -439,8 +440,6 @@ it.each(["telegram", "discord", "slack"] as const)(
     const config: OpenClawConfig = {
       ...cfg,
       agents: { ...cfg.agents, defaults: { workspace: stateDir, skipBootstrap: true } },
-      // Match the synthetic registry so unrelated plugin discovery stays out of the trigger deadline.
-      plugins: { allow: [channel] },
       channels: { [channel]: { accounts: { [accountId]: { botToken: "synthetic-token" } } } },
     };
     const registry = createTestRegistry([

@@ -20,8 +20,9 @@ import {
 import * as nodeRuntime from "../../gateway/node-agent-cli-runtime.js";
 import { sha256Hex } from "../../infra/crypto-digest.js";
 import { saveMediaBuffer } from "../../media/store.js";
+import { decodeClaudeCliNodeRunParams } from "../../node-host/invoke-agent-cli-claude-params.js";
 import type {
-  CliBackendExecuteContext,
+  CliBackendExecuteContextV2,
   CliBackendPlugin,
 } from "../../plugins/cli-backend.types.js";
 import {
@@ -57,7 +58,7 @@ const { buildAnthropicCliBackend } = await loadBundledPluginFacade<{
 }>({ pluginId: "anthropic", artifactBasename: "api.js" });
 
 const nativeSessionId = "8f0e7a52-5b8e-4f4e-9d47-3c1f0b9a2d61";
-const sent: CliBackendExecuteContext[] = [];
+const sent: CliBackendExecuteContextV2[] = [];
 const grantContexts: McpLoopbackRequestContext[] = [];
 let fixture: ReturnType<typeof createCliRunnerPrepareFixture>;
 const onExecute = vi.fn<() => Promise<void>>();
@@ -90,7 +91,7 @@ beforeEach(() => {
         validateExecution: undefined,
         prepareExecution: async (context) => ({
           ...(await backend.prepareExecution?.(context)),
-          async *execute(input: CliBackendExecuteContext) {
+          async *executeV2(input: CliBackendExecuteContextV2) {
             sent.push(input);
             await onExecute();
             if (input.args.includes("missing-picture")) {
@@ -124,7 +125,12 @@ beforeEach(() => {
       return createTestMcpLoopbackClientGrant(grant);
     },
     bindMcpLoopbackClientGrantAdmission: () => true,
-    activateMcpLoopbackClientGrantCapture: () => ({ captureNativeToolAuthority: () => true }),
+    activateMcpLoopbackClientGrantCapture: () => ({
+      captureNativeToolAuthority: () => true,
+      prepareWorkspaceBinding: () => {
+        throw new Error("No child workspaces in this test.");
+      },
+    }),
     revokeMcpLoopbackClientGrant: () => true,
     revokeMintedMcpLoopbackClientGrant: () => true,
     resolveMcpLoopbackPolicyTools,
@@ -355,10 +361,11 @@ it("restores saved screenshots in fresh and retried plugin forks", async ({ onTe
   }
 });
 
-it("does not replay a local prefix for the same session ID on a paired node", async ({
+it("compacts on a paired node through stdin without replaying a local prefix", async ({
   onTestFinished,
 }) => {
   const config: OpenClawConfig = {
+    agents: { defaults: { modelProfile: "openclaw/gpt-5" } },
     plugins: { enabled: false },
   };
   setRuntimeConfigSnapshot(config);
@@ -366,11 +373,18 @@ it("does not replay a local prefix for the same session ID on a paired node", as
   expect(sent[0]?.systemPrompt).toContain("LOCAL-PREFIX");
 
   const compact = "/compact keep decisions";
+  const previousHash = sha256Hex("earlier profile");
   const invoke = vi
     .spyOn(nodeRuntime, "invokeNodeClaudeCliRun")
     .mockImplementation(async (request) => {
-      expect(request.argv).toEqual(expect.arrayContaining(["--resume", nativeSessionId]));
-      expect(request.systemPrompt).toBeUndefined();
+      const { argv, stdin, systemPrompt, env, clearEnv, timeoutMs, idleTimeoutMs } = request;
+      const decoded = await decodeClaudeCliNodeRunParams(
+        JSON.stringify({ argv, stdin, systemPrompt, env, clearEnv, timeoutMs, idleTimeoutMs }),
+      );
+      expect(decoded.stdin).toBe(compact);
+      expect(decoded.argv).toEqual(expect.arrayContaining(["--resume", nativeSessionId]));
+      expect(decoded.argv).not.toContain("--disable-slash-commands");
+      expect(decoded.systemPrompt).toBeUndefined();
       for (const event of [
         { type: "system", subtype: "compact_boundary" },
         { type: "user", isSynthetic: true, isReplay: false, uuid: "summary-checkpoint" },
@@ -391,11 +405,12 @@ it("does not replay a local prefix for the same session ID on a paired node", as
     model: "opus",
     sessionEntry: { sessionId: "session-test", updatedAt: 1, execHost: "node", execNode: "node-a" },
     cliSessionId: nativeSessionId,
-    cliSessionBinding: { sessionId: nativeSessionId },
+    cliSessionBinding: { sessionId: nativeSessionId, extraSystemPromptHash: previousHash },
     controlOperation: "compact",
     prompt: compact,
   });
   try {
+    expect(context.extraSystemPromptHash).toBe(previousHash);
     await expect(executePreparedCliRun(context, nativeSessionId)).resolves.toMatchObject({
       resumeCheckpointId: "summary-checkpoint",
     });
@@ -528,7 +543,7 @@ it.each([
     const { dir, sessionTarget } = fixture.session;
     const managedNativeTools = { default: ["Agent"] };
     const config: OpenClawConfig = {
-      agents: { defaults: { workspace: dir } },
+      agents: { defaults: { workspace: dir, modelProfile: "openclaw/gpt-5" } },
       session: { store: sessionTarget.storePath },
       plugins: workspaceOnly
         ? { enabled: false, entries: { anthropic: { config: { managedNativeTools } } } }
@@ -541,6 +556,7 @@ it.each([
 
     const [turn] = sent;
     expect(turn?.systemPrompt).toContain("TURN-ONLY-INBOUND-METADATA");
+    expect(turn?.systemPrompt).toContain("<persona_latch>");
     expect(compaction?.systemPrompt).toBe(turn?.systemPrompt);
     expect(compaction?.argv).not.toContain("--append-system-prompt-file");
     expect(compaction?.argv.at(-1)).toBe("/compact");

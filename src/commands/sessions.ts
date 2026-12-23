@@ -3,6 +3,7 @@ import {
   normalizeOptionalLowercaseString,
   normalizeOptionalString,
 } from "@openclaw/normalization-core/string-coerce";
+import pLimit from "p-limit";
 import type {
   ModelChoice,
   ModelRuntimeChoice,
@@ -230,6 +231,7 @@ export async function sessionsCommand(
     })),
   });
   const catalogs = new Map<string, Promise<ModelCatalogSnapshot | undefined>>();
+  const limitSavedCatalog = pLimit(1);
   let catalogWarningShown = false;
   const warnCatalogUnavailable = () => {
     if (!catalogWarningShown) {
@@ -253,7 +255,8 @@ export async function sessionsCommand(
       const acpMeta = acpSessionMetadata[index];
       const acpRuntime = acpMeta != null;
       let modelRef = resolveSessionDisplayModelRef(cfg, row, classifyCliProvider, agentId);
-      if (acpRuntime && isAcpSessionKey(acpSessionKey)) {
+      const acpDisplayRef = acpRuntime && isAcpSessionKey(acpSessionKey);
+      if (acpDisplayRef) {
         const acpAgentId = parseAgentSessionKey(acpSessionKey)?.agentId ?? "acp";
         modelRef = { provider: "acpx", model: `${acpAgentId}-acp` };
       }
@@ -279,17 +282,24 @@ export async function sessionsCommand(
         acpRuntime,
         acpBackend: acpMeta?.backend,
       });
-      const catalogKey = `${agentId}\0${entry.spawnedWorkspaceDir ?? ""}\0${modelRef.provider}`;
-      let pendingCatalog = catalogs.get(catalogKey);
-      if (!pendingCatalog) {
+      const catalogKey = acpDisplayRef
+        ? undefined
+        : `${agentId}\0${entry.spawnedWorkspaceDir ?? ""}\0${modelRef.provider}`;
+      let pendingCatalog = catalogKey === undefined ? undefined : catalogs.get(catalogKey);
+      if (catalogKey !== undefined && !pendingCatalog) {
         const readSavedCatalog = () =>
-          loadPreparedModelCatalogSnapshot({
-            config: cfg,
-            agentId,
-            workspaceDir: entry.spawnedWorkspaceDir,
-            readOnly: true,
-            providerDiscoveryProviderIds: [modelRef.provider],
-          }).catch(() => undefined);
+          limitSavedCatalog(() => {
+            if (signal?.aborted) {
+              return undefined;
+            }
+            return loadPreparedModelCatalogSnapshot({
+              config: cfg,
+              agentId,
+              workspaceDir: entry.spawnedWorkspaceDir,
+              readOnly: true,
+              providerDiscoveryProviderIds: [modelRef.provider],
+            }).catch(() => undefined);
+          });
         const useGatewayCatalog =
           gatewayOwner &&
           (!entry.spawnedWorkspaceDir ||
@@ -328,6 +338,9 @@ export async function sessionsCommand(
         catalogs.set(catalogKey, pendingCatalog);
       }
       const catalog = await pendingCatalog;
+      if (catalogKey !== undefined) {
+        catalogs.delete(catalogKey);
+      }
       const logicalEntry = findModelInCatalog(
         catalog?.entries ?? [],
         modelRef.provider,

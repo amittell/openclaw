@@ -16,7 +16,6 @@ import {
 import {
   buildOpenAICompatibleLiveModels,
   buildOpenAICompatibleProviderCatalog,
-  readLiveModelCatalogStringField,
 } from "openclaw/plugin-sdk/provider-catalog-live-runtime";
 import { resolveMergedModelProviderConfig } from "openclaw/plugin-sdk/provider-catalog-shared";
 import { createProviderApiKeyAuthMethod } from "openclaw/plugin-sdk/provider-entry";
@@ -120,18 +119,9 @@ async function promptLitellmModel(
     if (result.kind === "success") {
       // Projection sorts its result. Keep the picker's first eligible deployment
       // in proxy order, and omit weak chat evidence before saving strict config.
-      const models = projectLitellmModels(result.rows.map(({ model }) => model));
+      const models = projectLitellmModels(result.catalogRows.map(({ model }) => model));
       const byId = new Map(models.map((model) => [model.id, model]));
-      for (const { model } of result.rows) {
-        const id = readLiveModelCatalogStringField(model, [
-          "id",
-          "model",
-          "model_name",
-          "modelName",
-        ]);
-        if (!id) {
-          continue;
-        }
+      for (const { id } of result.catalogRows) {
         const candidate = byId.get(id);
         if (
           candidate &&

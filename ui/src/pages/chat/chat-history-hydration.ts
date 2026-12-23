@@ -91,6 +91,7 @@ export async function hydrateChatHistory(
     cursor: string | undefined,
     history: ReturnType<typeof readChatHistoryState>,
   ) => string,
+  fresh = false,
 ): Promise<ObservedChatHistoryResult | undefined> {
   const requests = chatHistoryRequests(state);
   requests.historyRead?.abort();
@@ -162,6 +163,7 @@ export async function hydrateChatHistory(
       historyState,
       initialHistory,
       compactOpening,
+      fresh,
     );
   };
   try {
@@ -347,6 +349,12 @@ export async function hydrateChatHistory(
       state.chatQueueModeOverride = response.sessionInfo?.queueMode;
       state.chatEffectiveQueueMode = response.sessionInfo?.effectiveQueueMode;
     };
+    if (previousSessionId && nextSessionId && previousSessionId !== nextSessionId) {
+      const retained = state.toolStreamOrder.filter(
+        (id) => state.toolStreamById.get(id)?.retainedAfterSend,
+      );
+      prunePersistedToolStreamMessages(state, new Set(retained));
+    }
     if (isHistoryCursor(response)) {
       if (!response.sessionInfo) {
         throw new Error("chat history delta omitted uncached session metadata");
@@ -491,7 +499,8 @@ export async function hydrateChatHistory(
       const liveToolIds = state.toolStreamOrder ?? [];
       if (
         state.chatRunId &&
-        (parts.length > 0 || liveToolIds.length > 0) &&
+        (parts.length > 0 ||
+          liveToolIds.some((id) => state.toolStreamById.get(id)?.runId === state.chatRunId)) &&
         !isChatRunRecoveryStatus(state.chatRunStartup)
       ) {
         reconcileChatRunStartup(state, { state: "activity", runId: state.chatRunId });

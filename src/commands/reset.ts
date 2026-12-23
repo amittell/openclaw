@@ -10,6 +10,7 @@ import { readSourceConfigBestEffort, resolveConfigPath } from "../config/config.
 import { resolveConfiguredAgentDatabaseCandidatePaths } from "../config/sessions/targets.js";
 import type { RuntimeEnv } from "../runtime.js";
 import type { IncompatibleOpenClawDatabase } from "../state/openclaw-database-preflight.types.js";
+import { resolveOpenClawStateSqlitePath } from "../state/openclaw-state-db.paths.js";
 import { resolveCleanupPlanForDryRun, resolveCleanupPlanForRemoval } from "./cleanup-plan.js";
 import { stopGatewayForCleanup } from "./cleanup-service.js";
 import {
@@ -82,36 +83,35 @@ export async function resetCommand(runtime: RuntimeEnv, opts: ResetOptions) {
   const dryRun = Boolean(opts.dryRun);
   const previewPlan =
     dryRun && scope !== "config" ? await resolveCleanupPlanForDryRun(runtime) : undefined;
-  const retainedAgentPaths = new Set<string>();
+  const agentDatabasePaths: string[] = [];
+  let registryAvailable = false;
   let skipped: IncompatibleOpenClawDatabase[] = [];
   if (scope === "config+creds+sessions") {
     const { preflightOpenClawDatabaseSchemas } =
       await import("../state/openclaw-database-preflight.js");
+    const { inspectDatabaseCandidatePresence } =
+      await import("../state/openclaw-database-preflight-targets.js");
     const env = previewPlan?.env ?? process.env;
     const configuredAgentDatabaseCandidatePaths = resolveConfiguredAgentDatabaseCandidatePaths(
       previewPlan?.cfg ?? (await readSourceConfigBestEffort()),
       { env },
     );
-    for (const candidate of configuredAgentDatabaseCandidatePaths) {
-      retainedAgentPaths.add(candidate);
-    }
+    agentDatabasePaths.push(...configuredAgentDatabaseCandidatePaths);
+    const stateDatabase = inspectDatabaseCandidatePresence(resolveOpenClawStateSqlitePath(env));
     const schemas = await preflightOpenClawDatabaseSchemas(
       {
         env,
         preserveSourceArtifacts: true,
         configuredAgentDatabaseCandidatePaths,
-        onRegisteredAgentDatabases(targets) {
-          for (const target of targets) {
-            retainedAgentPaths.add(target.path);
-          }
+        onRegisteredAgentDatabases: (targets) => {
+          registryAvailable = stateDatabase.status === "present";
+          agentDatabasePaths.push(...targets.map(({ path }) => path));
         },
       },
       "runtime",
     );
     for (const refusal of schemas.agentRefusals ?? []) {
-      for (const candidate of refusal.paths) {
-        retainedAgentPaths.add(candidate);
-      }
+      agentDatabasePaths.push(...refusal.paths);
     }
     skipped = schemas.incompatible;
   }
@@ -144,7 +144,7 @@ export async function resetCommand(runtime: RuntimeEnv, opts: ResetOptions) {
 
   if (scope === "config") {
     const configPath = resolveConfigPath();
-    if (!(await removePath(configPath, runtime, { dryRun, label: configPath })).ok) {
+    if (!(await removePath(configPath, runtime, { dryRun, configFile: true })).ok) {
       runtime.error("Reset incomplete. Resolve the removal error above, then retry reset.");
       runtime.exit(1);
     }
@@ -175,7 +175,8 @@ export async function resetCommand(runtime: RuntimeEnv, opts: ResetOptions) {
       failed = !(await removeConfigCredentialsAndSessions(cleanupPlan, runtime, {
         dryRun,
         skipped,
-        retainedAgentPaths,
+        agentDatabasePaths,
+        registryAvailable,
       }));
     } catch (error) {
       runtime.error(error instanceof Error ? error.message : String(error));
@@ -185,7 +186,10 @@ export async function resetCommand(runtime: RuntimeEnv, opts: ResetOptions) {
   }
 
   if (scope === "full") {
-    const stateRemoved = await removeStateAndLinkedPaths(cleanupPlan, runtime, { dryRun });
+    const stateRemoved = await removeStateAndLinkedPaths(cleanupPlan, runtime, {
+      dryRun,
+      preserveInstallation: "cli",
+    });
     const workspaceFailures = await removeWorkspaceDirs(cleanupPlan.workspaceDirs, runtime, {
       dryRun,
       removeStateRows: !stateRemoved,

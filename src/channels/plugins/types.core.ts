@@ -156,6 +156,7 @@ export type ChannelGroupContext = {
   accountId?: string | null;
   senderPolicyMode?: "always" | "never";
   senderId?: string | null;
+  senderAliases?: readonly string[];
   senderName?: string | null;
   senderUsername?: string | null;
   senderE164?: string | null;
@@ -530,6 +531,7 @@ export type ChannelMessagingAdapter = {
     accountId?: string | null;
     target: string;
     deliveryPurpose?: "heartbeat-owner";
+    requireExactSession?: boolean;
     currentSessionKey?: string;
     resolvedTarget?: {
       to: string;

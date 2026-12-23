@@ -2,6 +2,7 @@ import { reduceSessionProjection } from "@openclaw/gateway-client/browser";
 /* @vitest-environment jsdom */
 import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { projectAgentToolActivity } from "../../../../src/infra/agent-activity-events.js";
 import { createDeferred } from "../../../../test/helpers/promise.js";
 import { GatewayRequestError } from "../../api/gateway-connect-errors.ts";
 import type { AgentsListResult, GatewaySessionRow, SessionsListResult } from "../../api/types.ts";
@@ -20,13 +21,15 @@ import {
   captureChatOutboxAdmission,
   storageTargetForComposer,
 } from "../../lib/chat/outbox-store.ts";
-import "../../lib/toast-host.tsx";
+import { extractToolCardsCached } from "../../lib/chat/tool-cards.ts";
 import {
   createGatewayHarness,
   createTestSessionCapability,
   sessionsResult as sessionListFixture,
 } from "../../lib/sessions/session-capability.test-support.ts";
 import { resolveUiConversationIdentity } from "../../lib/sessions/session-key.ts";
+import "../../lib/toast-host.tsx";
+import { prepareChatHistoryFixture } from "../../test-helpers/chat-activity-fixtures.ts";
 import { sessionListResult } from "../../test-helpers/chat-model.ts";
 import { createTestGatewayClient as clientWithRequest } from "../../test-helpers/gateway-client.ts";
 import { gatewayHelloForMethods } from "../../test-helpers/gateway-methods.ts";
@@ -49,6 +52,12 @@ import {
 import { handleChatGatewayEvent } from "./chat-gateway.ts";
 import type { ChatHistoryResult } from "./chat-history-snapshot.ts";
 import { getChatHistoryLoadState } from "./chat-history-state.ts";
+import {
+  activeHistory,
+  buildStateItems,
+  emit,
+  event as toolEvent,
+} from "./chat-history.inflight.test-support.ts";
 import { loadChatHistory } from "./chat-history.ts";
 import {
   expectNoRpc,
@@ -97,6 +106,7 @@ import {
 import { selectedChatSessionRow } from "./chat-state-route.ts";
 import { loadChatComposerState } from "./composer-draft-storage.ts";
 import { getChatSessionProjection, publishChatSessionProjection } from "./history-merge.ts";
+import { chatDraftForPersistence, handleChatInputHistoryKey } from "./input-history.ts";
 import { installOutboxBrowserStorage } from "./outbox-browser.test-support.ts";
 import { prepareOutboxPayload } from "./outbox-payloads.ts";
 import {
@@ -104,6 +114,7 @@ import {
   cancelQueuedMessageEdit,
   updateQueuedMessageEdit,
 } from "./queued-message-edit.ts";
+import { adoptStartedChatRun } from "./run-lifecycle.ts";
 import { handleChatScrollTakeover } from "./scroll.ts";
 import {
   cacheChatSessionSnapshot,
@@ -1414,7 +1425,7 @@ describe("handleSendChat", () => {
       pendingSettingsPatches: { "agent:main": settingsPatch.promise },
     });
     admitHostQueueItems(host);
-    const retry = retryQueuedChatMessage(host, "retry-send");
+    const retry = retryQueuedChatMessage(host, "retry-send", { source: "user" });
     expect(await raceWithMacrotask(retry)).toBe("pending");
     expect(requestCalls(host.request, "chat.history")).toHaveLength(0);
     expect(requestCalls(host.request, "chat.send")).toHaveLength(0);
@@ -1447,7 +1458,7 @@ describe("handleSendChat", () => {
     });
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      await retryQueuedChatMessage(host, original.id);
+      await retryQueuedChatMessage(host, original.id, { source: "user" });
     }
 
     expect(host.request).not.toHaveBeenCalled();
@@ -1723,6 +1734,84 @@ describe("handleSendChat", () => {
       }
     },
   );
+
+  it("keeps a completed tool error across Send until history supplies the result", async () => {
+    const runId = "run-live";
+    const tool = { toolCallId: "report", name: "exec", args: { command: "pnpm check:report" } };
+    const diagnostic = "Error: Report template not found";
+    const call = {
+      role: "assistant",
+      __openclaw: { id: "call", runId, seq: 2 },
+      content: [{ type: "toolCall", id: tool.toolCallId, name: tool.name, arguments: tool.args }],
+    };
+    const result = {
+      role: "toolResult",
+      toolCallId: tool.toolCallId,
+      toolName: tool.name,
+      isError: true,
+      content: [{ type: "text", text: diagnostic }],
+      __openclaw: { id: "result", runId, seq: 3 },
+    };
+    const prompt = {
+      role: "user",
+      content: "Check report",
+      __openclaw: { id: "ask", runId, seq: 1 },
+    };
+    const history: ChatHistoryResult = {
+      ...activeHistory(runId),
+      ...prepareChatHistoryFixture([prompt, call]),
+    };
+    const ack = createDeferred<{ status: string; runId: string }>();
+    const host = makeChatHost({
+      sessionKey: "main",
+      requestHandlers: { "chat.history": history, "chat.send": () => ack.promise },
+    });
+    const cards = () =>
+      buildStateItems(host).flatMap((item) =>
+        item.kind === "group"
+          ? item.messages.flatMap(({ message }) => extractToolCardsCached(message))
+          : [],
+      );
+    adoptStartedChatRun(host, runId, 900);
+    const start = { ...tool, phase: "start" as const };
+    const end = { ...tool, phase: "result" as const, isError: true, result };
+    handleAgentEvent(host, toolEvent(1, "tool", start));
+    handleAgentEvent(host, toolEvent(2, "item", projectAgentToolActivity(start)));
+    handleAgentEvent(host, toolEvent(3, "tool", end));
+    handleAgentEvent(host, toolEvent(4, "item", projectAgentToolActivity(end)));
+    await waitForFast(() => expect(host.chatToolMessages).toHaveLength(1));
+    await loadChatHistory(host);
+    emit(host, runId, { state: "error", errorMessage: "Unable to finish the report." });
+    const expected = [
+      { callId: tool.toolCallId, outputText: expect.stringContaining(diagnostic), isError: true },
+    ];
+    expect(cards()).toMatchObject(expected);
+    host.chatMessage = "Which template?";
+    const sending = handleSendChat(host);
+    await waitForFast(() => expectRpc(host.request, "chat.send"));
+    const pending = cards();
+    ack.resolve({ status: "started", runId: "next" });
+    await sending;
+    expect(pending).toMatchObject(expected);
+    expect(cards()).toMatchObject(expected);
+    Object.assign(
+      history,
+      activeHistory("next"),
+      prepareChatHistoryFixture([
+        prompt,
+        call,
+        result,
+        {
+          role: "user",
+          content: "Which template?",
+          __openclaw: { id: "followup", seq: 4, runId: "next" },
+        },
+      ]),
+    );
+    await loadChatHistory(host);
+    expect(host.chatToolMessages).toEqual([]);
+    expect(cards()).toMatchObject(expected);
+  });
 
   it("adopts a steer-mode ACK when no run is active", async () => {
     const host = makeChatHost({
@@ -2305,7 +2394,7 @@ describe("handleSendChat", () => {
       sendError: "Command was interrupted. Review the conversation before retrying.",
     });
 
-    await retryQueuedChatMessage(host, item.id);
+    await retryQueuedChatMessage(host, item.id, { source: "user" });
 
     expect(executeSlashCommandMock).toHaveBeenCalledTimes(1);
     expect(listStoredChatOutboxes(host)).toEqual([]);
@@ -2362,7 +2451,7 @@ describe("handleSendChat", () => {
     expect(executeSlashCommandMock).toHaveBeenCalledTimes(1);
     expect(events).toEqual(["think-failed"]);
 
-    await retryQueuedChatMessage(host, item.id);
+    await retryQueuedChatMessage(host, item.id, { source: "user" });
 
     expect(executeSlashCommandMock).toHaveBeenCalledTimes(2);
     expect(events).toEqual(["think-failed", "think-retried", "following-prompt"]);
@@ -2480,7 +2569,7 @@ describe("handleSendChat", () => {
     expect(sends).toEqual([]);
     expect(requestCalls(host.request, "sessions.reset")).toHaveLength(1);
 
-    await retryQueuedChatMessage(host, successor.id);
+    await retryQueuedChatMessage(host, successor.id, { source: "user" });
     await waitForFast(() => expect(sends).toEqual([successor.text, later.text]));
     expect(listStoredChatOutboxes(host)).toEqual([]);
   });
@@ -2597,7 +2686,7 @@ describe("handleSendChat", () => {
 
     rejectWrites = false;
     setItemSpy.mockRestore();
-    await retryQueuedChatMessage(host, host.chatQueue[0]?.id ?? "missing");
+    await retryQueuedChatMessage(host, host.chatQueue[0]?.id ?? "missing", { source: "user" });
 
     const sendPayloads = requestCalls(host.request, "chat.send").map((call) =>
       requireRecord(call[1], "manual retry payload"),
@@ -2744,7 +2833,7 @@ describe("handleSendChat", () => {
         chatQueue: readback.queue,
       });
       stopRecovered = chatOutboxOwner(recovered).subscribe(recovered);
-      await retryQueuedChatMessage(recovered, item.id);
+      await retryQueuedChatMessage(recovered, item.id, { source: "user" });
       await waitForFast(() => expect(recovered.chatQueue).toEqual([]));
       expect(listStoredChatOutboxes(recovered)).toEqual([]);
       const sends = requestCalls(request, "chat.send");
@@ -2989,7 +3078,7 @@ describe("handleSendChat", () => {
         expect(wireAttempts).toBe(1);
         expect(host.chatQueue).toHaveLength(2);
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          await retryQueuedChatMessage(host, original.id);
+          await retryQueuedChatMessage(host, original.id, { source: "user" });
           await waitForFast(() =>
             expect(loadChatComposerState(host, host.sessionKey).snapshot?.queue[0]).toMatchObject({
               attachmentStorageError: reason,
@@ -3002,7 +3091,7 @@ describe("handleSendChat", () => {
         }
         read.mockRestore();
         if (action === "retry") {
-          await retryQueuedChatMessage(host, original.id);
+          await retryQueuedChatMessage(host, original.id, { source: "user" });
           expectItems(host.chatQueue, { id: successor.id, sendAttempts: 0 });
           const resent = requireRecord(
             requestCalls(request, "chat.send")[1]?.[1],
@@ -3095,7 +3184,7 @@ describe("handleSendChat", () => {
       }
 
       if (state === "failed") {
-        await retryQueuedChatMessage(host, itemId);
+        await retryQueuedChatMessage(host, itemId, { source: "user" });
       }
 
       expect(runIds).toHaveLength(2);
@@ -3188,6 +3277,15 @@ describe("handleSendChat", () => {
         chatAttachments: attachments,
         ...(kind === "file" || kind === "offline command" ? { chatReplyTarget: replyTarget } : {}),
       });
+      if (kind === "file") {
+        host.chatMessages = [{ role: "user", content: message }];
+        host.chatMessage = "Unsent draft";
+        await handleChatInputHistoryKey(host, {
+          key: "ArrowUp",
+          selectionStart: 0,
+          selectionEnd: 0,
+        });
+      }
       await handleSendChat(host);
       expect(host.chatMessage).toBe(message);
       expect(host.chatQueue).toStrictEqual([]);
@@ -3207,6 +3305,7 @@ describe("handleSendChat", () => {
       }
       if (kind === "file") {
         expect(host.chatRunId).toBeNull();
+        expect(chatDraftForPersistence(host).chatMessage).toBe("Unsent draft");
       }
     },
   );
@@ -3410,7 +3509,7 @@ describe("handleSendChat", () => {
     await waitForFast(() => expect(host.currentSessionId).toBe("replacement-session"));
     const original = expectDefined(host.chatQueue[0], "rejected physical-session send");
 
-    await retryQueuedChatMessage(host, original.id);
+    await retryQueuedChatMessage(host, original.id, { source: "user" });
 
     await waitForFast(() => expect(requestCalls(host.request, "chat.send")).toHaveLength(2));
     const retried = requireRecord(

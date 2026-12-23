@@ -120,7 +120,6 @@ export function startGatewayStateOwnerHeartbeat(
     let termination: Promise<number> | undefined;
     worker.once("exit", () => {
       closed.resolve();
-      // Worker exit can overtake the separate event port carrying the reason custody was lost.
       for (;;) {
         const queued = termination ? undefined : receiveMessageOnPort(port1);
         if (!queued) {

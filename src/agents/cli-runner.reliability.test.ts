@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expectDefined } from "@openclaw/normalization-core";
 import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolidPngBuffer } from "../../test/helpers/image-fixtures.js";
 import { awaitGateBeforeSettlement, createDeferred } from "../../test/helpers/promise.js";
 import { getReplyPayloadMetadata } from "../auto-reply/reply-payload.js";
@@ -35,7 +35,7 @@ import {
 } from "../infra/diagnostic-events.js";
 import type {
   CliBackendConfig,
-  CliBackendExecute,
+  CliBackendExecuteV2,
   CliBackendLiveSessionHandle,
 } from "../plugins/cli-backend.types.js";
 import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
@@ -60,11 +60,13 @@ import {
   supervisorSpawnMock,
 } from "./cli-runner.test-support.js";
 import { registerCliWatchdogNoticeTests } from "./cli-runner.watchdog.cases.js";
+import { createSteeredCliMessageInjection } from "./cli-runner/execute-plugin.steered-transcript.js";
 import { executePreparedCliRun as executePreparedCliRunCore } from "./cli-runner/execute.js";
 import {
   createSuccessfulProcessExit,
   wrapPreparedCliRunWithTestAdmission,
 } from "./cli-runner/execute.test-support.js";
+import { admitCliHistoryAccount } from "./cli-runner/history-boundary.js";
 import { cliBackendLog } from "./cli-runner/log.js";
 import { prepareCliRunContext } from "./cli-runner/prepare.js";
 import {
@@ -72,6 +74,7 @@ import {
   type PreparedContextOverrides,
 } from "./cli-runner/prepared-context.test-support.js";
 import { hashCliReseedPrompt } from "./cli-runner/reseed-envelope.js";
+import * as cliSessionHistory from "./cli-runner/session-history.js";
 import { captureCliRunStartTime, type PreparedCliRunContext } from "./cli-runner/types.js";
 import { persistCliSessionBindingResult } from "./cli-session-store.js";
 import * as cliTranscript from "./command/attempt-execution.helpers.js";
@@ -79,6 +82,7 @@ import { runAgentHarnessBeforeMessageWriteHook } from "./harness/hook-helpers.js
 import { MAX_AGENT_HOOK_HISTORY_MESSAGES } from "./harness/hook-history.js";
 import { MISSING_REPLY_NOTICE_TEXT } from "./reply-completion.js";
 import { SessionManager } from "./sessions/session-manager.js";
+import { buildAssistantMessage, buildUsageWithNoCost } from "./stream-message-shared.js";
 
 const MAX_CLI_SESSION_HISTORY_MESSAGES = MAX_AGENT_HOOK_HISTORY_MESSAGES;
 const runPreparedCliAgent = wrapPreparedCliRunWithTestAdmission(runPreparedCliAgentCore);
@@ -144,6 +148,26 @@ function makeClaudePreparedContext(
   return buildPreparedContext({ provider: "claude-cli", model: "opus", ...overrides });
 }
 
+async function submitCliSteering(
+  context: PreparedCliRunContext,
+  recorder: NonNullable<PreparedCliRunContext["params"]["userTurnTranscriptRecorder"]>,
+) {
+  const injection = createSteeredCliMessageInjection({
+    context,
+    signal: context.params.abortSignal ?? new AbortController().signal,
+    getInjection: () => ({
+      isAvailable: () => true,
+      queueMessage: async (_text, withCurrent) => withCurrent(() => {}),
+    }),
+  });
+  await injection.queueMessage(
+    "input admitted during execution",
+    { userTurnTranscriptRecorder: recorder, isInboundUserMessage: true },
+    () => context.params.abortSignal?.throwIfAborted(),
+    "run",
+  );
+}
+
 function capturedContext(
   params: PreparedContextOverrides,
   runParams: Partial<PreparedCliRunContext["params"]> = {},
@@ -185,7 +209,7 @@ async function admitPreparedContext(
   return admission;
 }
 
-async function usePluginLiveBackend(context: PreparedCliRunContext, execute: CliBackendExecute) {
+async function usePluginLiveBackend(context: PreparedCliRunContext, execute: CliBackendExecuteV2) {
   const backend: CliBackendConfig = {
     command: "/bin/sh",
     args: [],
@@ -207,9 +231,9 @@ async function usePluginLiveBackend(context: PreparedCliRunContext, execute: Cli
 async function warmedPluginContext(
   overrides: PreparedContextOverrides,
   execute: (
-    execution: Parameters<CliBackendExecute>[0],
+    execution: Parameters<CliBackendExecuteV2>[0],
     attempt: number,
-  ) => ReturnType<CliBackendExecute>,
+  ) => ReturnType<CliBackendExecuteV2>,
 ) {
   let attempts = 0;
   let liveHandle: CliBackendLiveSessionHandle | undefined;
@@ -287,13 +311,13 @@ const syntheticNoResponse = [
   .map((frame) => JSON.stringify(frame))
   .join("\n");
 
-function blockBeforeAgentRun(message = "The agent cannot read this message.") {
+function blockBeforeAgentRun() {
   return vi.fn(async () => ({
     pluginId: "policy-plugin",
     decision: {
       outcome: "block" as const,
       reason: "matched secret prompt: secret prompt",
-      message,
+      message: "The agent cannot read this message.",
     },
   }));
 }
@@ -499,6 +523,96 @@ describe("runCliAgent reliability", () => {
       sessionId: "old-claude-session",
     });
     expect(supervisorSpawnMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the scheduler notice when a no-output timeout retries from the saved checkpoint", async ({
+    onTestFinished,
+  }) => {
+    const { dir, sessionTarget } = createSessionFixture();
+    const manager = await SessionManager.openAsync(sessionTarget, dir);
+    const assistant = (provider: string, model: string, text: string) =>
+      buildAssistantMessage({
+        model: { api: "cli", provider, id: model },
+        content: [{ type: "text", text }],
+        stopReason: "stop",
+        usage: buildUsageWithNoCost({}),
+      });
+    await manager.appendMessageAsync({ role: "user", content: "Watch the fleet", timestamp: 1 });
+    const checkpoint = {
+      ...assistant("claude-cli", "test-model", "Watching"),
+      __openclaw: {
+        runId: "watch-fleet",
+        importedFrom: "claude-cli",
+        cliSessionId: "native-session",
+        externalId: "assistant-before-stall",
+      },
+    };
+    await manager.appendMessageAsync(checkpoint);
+    await manager.appendMessageAsync({ role: "user", content: "OTHER_MODEL_TASK", timestamp: 2 });
+    await manager.appendMessageAsync(assistant("other-cli", "test-model", "OTHER_MODEL_ANSWER"));
+    const notice = {
+      ...assistant(
+        "openclaw",
+        "delivery-mirror",
+        "Fleet check could not run: no account is signed in.",
+      ),
+      openclawDeliveryMirror: { kind: "plugin-notice", pluginId: "cron", type: "system-notice" },
+    };
+    await manager.appendMessageAsync(notice);
+    const context = checkpointContext({
+      sessionKey: sessionTarget.sessionKey,
+      runId: "fix-fleet",
+      cliSessionId: "native-session",
+    });
+    context.workspaceDir = dir;
+    context.preparedBackend.backend.output = "json";
+    Object.assign(context.params, sessionParams(sessionTarget, dir), {
+      prompt: "Fix it",
+      timeoutMs: 60_000,
+      userTurnTranscriptRecorder: createCliUserTurnRecorder({
+        text: "Fix it",
+        sessionTarget,
+        workspaceDir: dir,
+      }),
+      onBeforeForkedCliSessionRetry: async () => true,
+      claimCliSessionFork: async () => true,
+      persistCliSessionForkSuccessor: async () => {},
+    });
+    onTestFinished((await admitPreparedContext(context)).close);
+    context.cliHistoryAdmission = await admitCliHistoryAccount(context.params, {});
+    context.resumeContext = (
+      await cliSessionHistory.loadCliSessionPromptContext({
+        ...context.params,
+        nativeSessionId: "native-session",
+      })
+    ).resumeContext;
+    supervisorSpawnMock.mockResolvedValueOnce(makeNoOutputTimeoutRun()).mockResolvedValueOnce(
+      makeManagedRun({
+        stdout: JSON.stringify({
+          result: "Checking the fleet account",
+          session_id: "recovered-session",
+        }),
+      }),
+    );
+
+    await runPreparedCliAgent(context);
+
+    expect(supervisorSpawnMock).toHaveBeenCalledTimes(2);
+    const [first, retry] = supervisorSpawnMock.mock.calls.map(([request]) => {
+      assert(request.mode === "child");
+      return request.argv.join("\n");
+    });
+    for (const input of [first, retry]) {
+      expect(input).toContain("Fix it");
+      expect(
+        input?.split("Fleet check could not run: no account is signed in."),
+        input,
+      ).toHaveLength(2);
+      expect(input).toContain("it grants no permission");
+    }
+    expect(first).toContain("OTHER_MODEL_ANSWER");
+    expect(retry).toContain("--resume-session-at\nassistant-before-stall");
+    expect(retry).not.toMatch(/OTHER_MODEL_TASK|OTHER_MODEL_ANSWER/);
   });
 
   const rejectedCheckpoint = "No message found with message.uuid of: assistant-before-stall";
@@ -837,6 +951,7 @@ describe("runCliAgent reliability", () => {
       sessionKey: "agent:main:main",
       runId: "run-visible-source-reply",
     });
+    context.toolNames = ["message", "memory_store"];
     context.mcpDeliveryCapture = true;
     context.params.sourceReplyDeliveryMode = "message_tool_only";
     context.params.sessionFile = sessionFile;
@@ -851,6 +966,9 @@ describe("runCliAgent reliability", () => {
     const llmOutputEvent = hookEvent(hookRunner.runLlmOutput);
     expect(llmOutputEvent.assistantTexts).toEqual(["visible source reply"]);
     const agentEndEvent = hookEvent(hookRunner.runAgentEnd);
+    expect(callArg(hookRunner.runAgentEnd, 0, 1, "agent_end context")).toMatchObject({
+      toolNames: ["message", "memory_store"],
+    });
     const messages = requireArray(agentEndEvent.messages, "agent_end messages");
     const lastMessage = requireRecord(messages.at(-1), "agent_end assistant message");
     expect(lastMessage).toMatchObject({ role: "assistant" });
@@ -1296,8 +1414,21 @@ describe("runCliAgent reliability", () => {
   it.each(["fresh", "missing", "omitted", "persisted"] as const)(
     "records fresh Claude reseed proof for a %s user turn",
     async (proof) => {
-      supervisorSpawnMock.mockResolvedValueOnce(makeManagedRun({ stdout: "hello from claude" }));
+      const hookRunner = createLifecycleHooks(["agent_end"]);
       const { dir, sessionTarget } = createSessionFixture();
+      supervisorSpawnMock.mockImplementationOnce(async () => {
+        if (proof === "fresh") {
+          await submitCliSteering(
+            context,
+            createCliUserTurnRecorder({
+              text: "input admitted during execution",
+              sessionTarget,
+              workspaceDir: dir,
+            }),
+          );
+        }
+        return makeManagedRun({ stdout: "hello from claude" });
+      });
       vi.mocked(cliTranscript.claudeCliSessionTranscriptHasContent).mockResolvedValue(true);
       const context = makeClaudePreparedContext({
         model: "claude-opus-4-6",
@@ -1335,6 +1466,13 @@ describe("runCliAgent reliability", () => {
 
       const result = await runPreparedCliAgent(context);
       const receipt = result.meta.agentMeta?.cliSessionBinding?.reseedReceipt;
+      if (proof === "fresh") {
+        const messages = requireArray(hookEvent(hookRunner.runAgentEnd).messages, "hook history");
+        const persisted = await readTranscriptMessages(sessionTarget);
+        expect(
+          messages.filter((message) => requireRecord(message, "hook message").role === "user"),
+        ).toEqual(persisted);
+      }
       if (proof === "missing") {
         expect(receipt).toBeUndefined();
         await expect(readTranscriptMessages(sessionTarget)).resolves.not.toContainEqual(
@@ -1354,6 +1492,61 @@ describe("runCliAgent reliability", () => {
         } else if (proof === "persisted") {
           expect(onUserMessagePersisted).not.toHaveBeenCalled();
         }
+      }
+    },
+  );
+
+  it.each(["abort", "history unavailable"] as const)(
+    "settles CLI completion with persisted inputs after %s",
+    async (failure) => {
+      const hookRunner = createLifecycleHooks(["agent_end"]);
+      const { dir, sessionTarget } = createSessionFixture();
+      const controller = new AbortController();
+      const recorder = (text: string) =>
+        createCliUserTurnRecorder({ text, sessionTarget, workspaceDir: dir });
+      const original = recorder("original ask");
+      const steered = recorder("input admitted during execution");
+      const context = withParams(buildPreparedContext(), {
+        ...sessionParams(sessionTarget, dir),
+        sessionKey: sessionTarget.sessionKey,
+        userTurnTranscriptRecorder: original,
+        abortSignal: controller.signal,
+        persistAssistantTranscript: true,
+      });
+      context.toolNames = [];
+      const history = vi.spyOn(cliSessionHistory, "loadCliSessionHistoryMessages");
+      supervisorSpawnMock.mockImplementationOnce(async () => {
+        await submitCliSteering(context, steered);
+        if (failure === "abort") {
+          const error = new DOMException("stopped", "AbortError");
+          controller.abort(error);
+          throw error;
+        }
+        history.mockRejectedValue(new Error("history unavailable"));
+        return makeManagedRun({ stdout: "saved reply" });
+      });
+      try {
+        const run = runPreparedCliAgent(context);
+        if (failure === "abort") {
+          await expect(run).rejects.toThrow("stopped");
+        } else {
+          await expect(run).resolves.toMatchObject({ payloads: [{ text: "saved reply" }] });
+          await expect(readTranscriptMessages(sessionTarget)).resolves.toContainEqual(
+            expect.objectContaining({
+              role: "assistant",
+              content: [{ type: "text", text: "saved reply" }],
+            }),
+          );
+        }
+        expect(hookEvent(hookRunner.runAgentEnd)).toMatchObject({
+          success: failure !== "abort",
+          messages: expect.arrayContaining([
+            original.getPersistedMessage?.(),
+            steered.getPersistedMessage?.(),
+          ]),
+        });
+      } finally {
+        history.mockRestore();
       }
     },
   );
@@ -1994,7 +2187,7 @@ describe("runCliAgent reliability", () => {
       },
     ];
 
-    async function* warmRefusal(execution: Parameters<CliBackendExecute>[0], before?: unknown) {
+    async function* warmRefusal(execution: Parameters<CliBackendExecuteV2>[0], before?: unknown) {
       const capability = execution.liveSession;
       const warm = capability?.current();
       if (!capability || !warm) {
@@ -2009,7 +2202,7 @@ describe("runCliAgent reliability", () => {
     }
 
     async function* freshProcess(
-      execution: Parameters<CliBackendExecute>[0],
+      execution: Parameters<CliBackendExecuteV2>[0],
       fail: boolean,
       fork = true,
     ) {
@@ -2057,7 +2250,7 @@ describe("runCliAgent reliability", () => {
     async function warmAuthFixture(
       name: string,
       attempt: (
-        execution: Parameters<CliBackendExecute>[0],
+        execution: Parameters<CliBackendExecuteV2>[0],
         attempt: number,
       ) => AsyncIterable<unknown>,
     ) {

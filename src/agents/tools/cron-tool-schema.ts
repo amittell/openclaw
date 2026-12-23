@@ -490,7 +490,8 @@ function buildCronToolSchema(options?: CronToolSchemaOptions): TSchema {
           }),
         ),
         wakeMode: optionalStringEnum(CRON_WAKE_MODES, {
-          description: 'main jobs: "now" (default) or "next-heartbeat"',
+          deprecated: true,
+          description: "Deprecated. Omit this field and use the schedule to control job timing.",
         }),
         delivery: createCronDeliverySchema(),
         ...(management || !options?.agentSessionKey?.trim()
@@ -597,8 +598,7 @@ function buildCronToolSchema(options?: CronToolSchemaOptions): TSchema {
         description: 'Wake mode for action="wake" (default next-heartbeat)',
       }),
       runMode: optionalStringEnum(CRON_RUN_MODES, {
-        description:
-          'Run mode for action="run": omitted defaults to "due"; use "force" to trigger now.',
+        description: 'Only run when scheduled (default "due"). For manual runs now, pass "force".',
       }),
       runId: Type.Optional(
         Type.String({ description: 'Run id from action="run" to read with action="runs"' }),

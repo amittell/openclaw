@@ -68,10 +68,12 @@ export function createChatFixture(
   });
   let home: Awaited<ReturnType<typeof setupGatewayTempHome>> | undefined;
   let gateway: Gateway | undefined;
-  let startup: Pick<
-    Parameters<typeof startGatewayWithClient>[0],
-    "cfg" | "configPath" | "token" | "clientDisplayName"
-  >;
+  let startup: {
+    cfg: OpenClawConfig;
+    configPath: string;
+    token: string;
+    clientDisplayName: string;
+  };
   const launch = async () => {
     const portClaim = await acquireTestPortBlock({ offsets: [0, 1, 2, 3, 4] });
     gateway = await startGatewayWithClient({
@@ -95,6 +97,12 @@ export function createChatFixture(
         throw new Error("chat fixture has not started");
       }
       return gateway.client;
+    },
+    get connection() {
+      if (!gateway) {
+        throw new Error("chat fixture has not started");
+      }
+      return { url: `ws://127.0.0.1:${gateway.port}`, token: startup.token };
     },
     async start() {
       resetGatewayTestState();
@@ -127,7 +135,7 @@ export function createChatFixture(
       };
       await launch();
     },
-    async restart() {
+    async restart(channels?: OpenClawConfig["channels"]) {
       if (!gateway) {
         throw new Error("chat fixture has not started");
       }
@@ -138,6 +146,9 @@ export function createChatFixture(
         import("../cli/gateway-cli/run-loop-startup.js"),
       ]);
       await prepareGatewayRestartIteration(lifecycleRuntime, { warn: console.warn }, () => true);
+      if (channels) {
+        startup.cfg = { ...startup.cfg, channels };
+      }
       await launch();
     },
     async close() {

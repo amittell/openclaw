@@ -751,8 +751,6 @@ test("skips off-chat tool receipts on a 60-client roster and delivers every term
           void seen.catch(() => undefined);
         },
       });
-      // Pending same-session writes can coalesce into a history reset. Keep the four
-      // sessions concurrent, but observe each receipt before issuing the next write.
       await expectDefined(seen, "committed transcript update");
       return expectDefined(sessionEntry, "committed session row").updatedAt;
     };

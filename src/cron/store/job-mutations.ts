@@ -182,6 +182,10 @@ export function planCronJobMutation(
           enabledExplicit: options.enabledExplicit === true,
           nowMs: now,
         });
+        prepareDelivery?.(previousJob, nextJob);
+        if (options.clearFailureAlertAccount && nextJob.failureAlert) {
+          delete nextJob.failureAlert.accountId;
+        }
         applyCronStreamSandboxTarget(nextJob, options.streamSandbox);
         applyCronStreamOperatorSource({
           job: nextJob,
@@ -303,6 +307,9 @@ export function planCronJobMutation(
         patch = otherEdits;
       }
       applyJobPatch(nextJob, patch, { ...validation, scheduleValidationNowMs: now });
+      if (options.sourceConversation) {
+        nextJob.sourceConversation = options.sourceConversation;
+      }
       if (
         nextJob.ownerProfileId !== previousJob.ownerProfileId &&
         !canRetainCronRecipientSource(previousJob, nextJob.ownerProfileId, nextJob)
@@ -508,11 +515,11 @@ export function planCronJobMutation(
       );
     }
     if (
-      previousJob?.state.scriptOffer &&
-      resolveCronJobConfigRevision({ ...previousJob, enabled: true }) !==
-        resolveCronJobConfigRevision({ ...nextJob, enabled: true })
+      nextJob.state.review?.offer &&
+      nextJob.state.review.configRevision !== resolveCronJobConfigRevision(nextJob)
     ) {
-      delete nextJob.state.scriptOffer;
+      const { offer: _staleOffer, ...review } = nextJob.state.review;
+      nextJob.state.review = review;
     }
     plan.created = !previousJob;
     plan.updated =

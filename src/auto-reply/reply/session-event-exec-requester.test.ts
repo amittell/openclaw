@@ -25,6 +25,7 @@ import {
   restoreActivePluginRegistrySnapshot,
   setActivePluginRegistry,
 } from "../../plugins/runtime.js";
+import { projectToolGrant } from "../../shared/tool-grant.js";
 import { openOpenClawStateDatabase } from "../../state/openclaw-state-db.js";
 import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
 import { createTestRegistry } from "../../test-utils/channel-plugins.js";
@@ -162,6 +163,7 @@ async function openCompletionTools(params: RunEmbeddedAgentParams) {
   await params.onExecutionStarted?.();
   await params.onAgentEvent?.({ stream: "lifecycle", data: { phase: "start" } });
   const workspace = await resolveAttemptWorkspaceSandbox({ ...params, admittedRunContext });
+  const toolGrant = projectToolGrant(params.toolsAllow);
   const host = createAgentHarnessHostCapabilities({
     attempt: {
       admittedRunContext,
@@ -181,7 +183,7 @@ async function openCompletionTools(params: RunEmbeddedAgentParams) {
       sandboxAgentId: params.sandboxAgentId,
       skillsSnapshot: params.skillsSnapshot,
       toolExecutionAllow: params.toolExecutionAllow,
-      toolsAllow: params.toolsAllow,
+      ...toolGrant,
       runtimePluginToolGrant: params.runtimePluginToolGrant,
       trigger: params.trigger,
       messageChannel: params.messageChannel,
@@ -194,6 +196,7 @@ async function openCompletionTools(params: RunEmbeddedAgentParams) {
   });
   const toolRunContext = buildEmbeddedAttemptToolRunContext({
     ...params,
+    ...toolGrant,
     // An attempt never carries "auto": the run resolves it before dispatch.
     fastMode: params.fastMode === "auto" ? undefined : params.fastMode,
     model:

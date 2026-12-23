@@ -1,4 +1,4 @@
-import type { BigIntStats } from "node:fs";
+import type { BigIntStats, Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +20,7 @@ import {
 import { removeCompletionRegistrations } from "../cli/completion-runtime.js";
 import { resolveGatewayLockDir, resolveStateDir } from "../config/paths.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import { resolveMacosInstallationPaths } from "../daemon/launchd-gateway-ownership.js";
 import { listDirectoryTreeStrict } from "../infra/directory-walk.js";
 import { formatErrorMessage, isMissingPathError } from "../infra/errors.js";
 import { movePathToTrash } from "../infra/fs-safe.js";
@@ -29,9 +30,13 @@ import {
   type GatewayLockHandle,
 } from "../infra/gateway-lock.js";
 import { resolveEffectiveHomeDir } from "../infra/home-dir.js";
+import { readPackageName } from "../infra/package-json.js";
+import { packageReleaseGlobalRoot } from "../infra/package-release-slot-path.js";
+import { isOpenClawOwnedPackagePrefix } from "../infra/package-release-slot.js";
 import {
   lstatIfExists,
   pathEntryExists as pathExists,
+  realpathOrResolve,
   resolveIdentityPathViaExistingAncestorSync,
 } from "../infra/path-existence.js";
 import { resolveSqliteDatabaseFilePaths } from "../infra/sqlite-files.js";
@@ -51,7 +56,7 @@ import {
   type CleanupPathEntry,
   type CleanupUnlistedLink,
 } from "./cleanup-path-dependencies.js";
-import { prepareResetInventory, removeAgentSessionStores } from "./cleanup-session-stores.js";
+import { prepareAgentSessionCleanup, removeAgentSessionStores } from "./cleanup-session-stores.js";
 import { prepareWorkspaceRemoval, type RetainedWorkspaceState } from "./cleanup-workspace-plan.js";
 
 type RemovalResult = {
@@ -76,6 +81,7 @@ type StateCleanupPaths = Pick<CleanupResolvedPaths, "configPath" | "stateDir" | 
 type AgentSessionCleanup = StateCleanupPaths & { cfg: OpenClawConfig };
 
 type RemovalOptions = {
+  configFile?: boolean;
   dryRun?: boolean;
   label?: string;
   env?: NodeJS.ProcessEnv;
@@ -84,6 +90,7 @@ type RemovalOptions = {
 type StateRemovalOptions = {
   dryRun?: boolean;
   preservePaths?: readonly string[];
+  preserveInstallation?: "cli" | "service";
   preserveDefaultWorkspaces?: boolean;
   removeCompletionHooks?: boolean;
 };
@@ -272,6 +279,14 @@ async function withStateCleanupOwnership<T>(
   }
 }
 
+function assertConfigFile(stat: Stats) {
+  if (!stat.isFile() && !stat.isSymbolicLink()) {
+    throw new Error(
+      "Cannot remove the selected config because it is not a file or symlink. Check OPENCLAW_CONFIG_PATH and retry with the config file path.",
+    );
+  }
+}
+
 async function removePathPreserving(
   target: string,
   preservePaths: readonly string[],
@@ -296,14 +311,27 @@ async function removePathPreserving(
   const nestedPreservedPaths = [...new Set([...preservePaths, ...preserveEntries])].filter(
     (preservePath) => isCleanupEntryInside(resolved, preservePath),
   );
-  if (opts?.dryRun) {
-    const suffix = nestedPreservedPaths.length
-      ? ` preserving ${nestedPreservedPaths.map((preservePath) => shortenHomeInString(preservePath)).join(", ")}`
-      : "";
-    runtime.log(`[dry-run] remove ${displayLabel}${suffix}`);
-    return { ok: true };
-  }
   try {
+    if (opts?.configFile) {
+      const stat = await lstatIfExists(resolved, "ENOENT");
+      if (stat) {
+        assertConfigFile(stat);
+      }
+      if (!opts.dryRun) {
+        if (stat) {
+          await fs.unlink(resolved);
+        }
+        runtime.log(stat ? `Removed ${displayLabel}` : `Not found: ${displayLabel}`);
+        return { ok: true };
+      }
+    }
+    if (opts?.dryRun) {
+      const suffix = nestedPreservedPaths.length
+        ? ` preserving ${nestedPreservedPaths.map((preservePath) => shortenHomeInString(preservePath)).join(", ")}`
+        : "";
+      runtime.log(`[dry-run] remove ${displayLabel}${suffix}`);
+      return { ok: true };
+    }
     if (
       (keepEntry || nestedPreservedPaths.length > 0) &&
       (await fs.lstat(resolved)).isDirectory()
@@ -327,6 +355,10 @@ async function removePathPreserving(
     }
     return { ok: true };
   } catch (err) {
+    if (opts?.configFile && hasNodeErrorCode(err, "ENOENT")) {
+      runtime.log(`Not found: ${displayLabel}`);
+      return { ok: true };
+    }
     runtime.error(`Failed to remove ${displayLabel}: ${String(err)}`);
     return { ok: false };
   }
@@ -490,10 +522,7 @@ async function resolveSelectedStateEntries(
   const configEntry = await resolveLinkedCleanupEntry(cleanup.configPath, lockPaths);
   const config = configEntry?.entry;
   if (config) {
-    const stat = await fs.lstat(config);
-    if (!stat.isFile() && !stat.isSymbolicLink()) {
-      throw new Error("Cannot remove the selected config because it is not a file or symlink.");
-    }
+    assertConfigFile(await fs.lstat(config));
     if ([...dependencyEntries, ...workspaceEntries].includes(config)) {
       throw new Error(
         "Cannot remove the selected config because a preserved workspace needs that path. Select a separate config file and retry.",
@@ -711,13 +740,12 @@ function isDefaultWorkspaceName(name: string): boolean {
 }
 
 async function resolveStateCleanupWorkspaces(
-  targets: readonly string[],
   stateDir: string,
-  requestedStateDir: string,
-  preserveDefaultWorkspaces: boolean,
-  dryRun: boolean,
+  cleanup: StateCleanupPaths,
+  opts?: StateRemovalOptions,
 ) {
-  const configuredTargets = new Set(targets.map((target) => path.resolve(target)));
+  const requestedStateDir = path.resolve(cleanup.stateDir);
+  const configuredTargets = new Set(opts?.preservePaths?.map((target) => path.resolve(target)));
   const workspaceTargets = new Map<string, boolean>(
     [...configuredTargets].map((target) => [target, false]),
   );
@@ -725,7 +753,7 @@ async function resolveStateCleanupWorkspaces(
   let hasLegacyStateDirectory = false;
   // Default workspaces outlive config and roster cleanup. The reserved legacy
   // directory is not a workspace when it contains only attestation markers.
-  if (preserveDefaultWorkspaces) {
+  if (opts?.preserveDefaultWorkspaces) {
     const children = await fs.readdir(stateDir, { withFileTypes: true }).catch((error: unknown) => {
       if (isMissingPathError(error)) {
         return [];
@@ -768,8 +796,29 @@ async function resolveStateCleanupWorkspaces(
       }
     }
   }
-  const paths = [...workspaceTargets.keys()];
-  const present = dryRun ? paths : await existingPaths(paths);
+  const kept =
+    opts?.preserveInstallation && process.platform === "darwin"
+      ? await resolveMacosInstallationPaths(cleanup.env ?? process.env, opts.preserveInstallation)
+      : undefined;
+  const paths = new Set([...workspaceTargets.keys(), ...(kept?.preserveInstallations ?? [])]);
+  if (opts?.preserveInstallation === "cli") {
+    const launcher = path.join(stateDir, "bin", "openclaw");
+    const tools = path.join(stateDir, "tools");
+    const node = path.join(tools, "node");
+    const prefix = await realpathOrResolve(node);
+    if (
+      path.dirname(prefix) === tools &&
+      isOpenClawOwnedPackagePrefix(prefix, stateDir) &&
+      (await lstatIfExists(launcher))?.isFile() &&
+      (await readPackageName(path.join(packageReleaseGlobalRoot(prefix), "openclaw"))) ===
+        "openclaw"
+    ) {
+      paths.add(launcher);
+      paths.add(node);
+    }
+  }
+  const present = opts?.dryRun ? [...paths] : await existingPaths([...paths]);
+  present.push(...(await existingPaths(kept?.preserveEntries ?? [])));
   const dependencies = await collectCleanupPathDependencies(present);
   const inputSubtrees = (input: (typeof dependencies.inputs)[number]) => {
     const entry = input.entries.find((candidate) => candidate.requested === input.requested);
@@ -778,7 +827,9 @@ async function resolveStateCleanupWorkspaces(
       ...(input.resolution.kind === "resolved" ? [input.resolution.path] : []),
     ];
   };
-  const subtrees = dependencies.inputs.flatMap(inputSubtrees);
+  const subtrees = dependencies.inputs
+    .filter((input) => paths.has(input.requested))
+    .flatMap(inputSubtrees);
   // Configured defaults are also rediscoverable. Track the actual scan separately
   // from claim-cleanup ownership so a roster entry cannot hide that fact.
   const discoveredInputs = dependencies.inputs.filter((input) =>
@@ -823,6 +874,7 @@ async function resolveStateCleanupWorkspaces(
     workspaceTargets: [...workspaceTargets]
       .filter(([, stateDirOnly]) => !stateDirOnly || hasLegacyStateDirectory)
       .map(([workspacePath, stateDirOnly]) => ({ path: workspacePath, stateDirOnly })),
+    configuredTargets,
     subtrees: [...new Set(subtrees)],
     requiresConfigForRetry,
     entries: [
@@ -917,17 +969,10 @@ export async function removeStateAndLinkedPaths(
 ): Promise<boolean> {
   const requestedStateDir = path.resolve(cleanup.stateDir);
   const preserveDefaultWorkspaces = opts?.preserveDefaultWorkspaces === true;
-  const requestedPreservePaths = (opts?.preservePaths ?? []).map((target) => path.resolve(target));
   if (opts?.dryRun) {
     const stateDir = resolveIdentityPathViaExistingAncestorSync(requestedStateDir);
     const stateEntry = await captureCleanupPath(stateDir);
-    const workspaces = await resolveStateCleanupWorkspaces(
-      requestedPreservePaths,
-      stateDir,
-      requestedStateDir,
-      preserveDefaultWorkspaces,
-      true,
-    );
+    const workspaces = await resolveStateCleanupWorkspaces(stateDir, cleanup, opts);
     const preservePaths = workspaces.subtrees.filter((entry) =>
       isCleanupEntryInside(stateDir, entry),
     );
@@ -956,7 +1001,7 @@ export async function removeStateAndLinkedPaths(
     if (opts.removeCompletionHooks) {
       for (const profilePath of await removeCompletionRegistrations({
         stateDirs: [...new Set([requestedStateDir, stateDir])],
-        preservePaths: [...new Set([...preservePaths, ...requestedPreservePaths])],
+        preservePaths: [...new Set([...preservePaths, ...workspaces.configuredTargets])],
         dryRun: true,
         env: cleanup.env,
       })) {
@@ -1025,13 +1070,7 @@ export async function removeStateAndLinkedPaths(
       prepareOpenClawStateDatabaseRemoval(databasePath, lock.assertCurrent),
     );
     removalAdmission = admission;
-    const workspaces = await resolveStateCleanupWorkspaces(
-      requestedPreservePaths,
-      stateDir,
-      requestedStateDir,
-      preserveDefaultWorkspaces,
-      false,
-    );
+    const workspaces = await resolveStateCleanupWorkspaces(stateDir, cleanup, opts);
     const preservePaths = workspaces.subtrees.filter((entry) =>
       isCleanupEntryInside(stateDir, entry),
     );
@@ -1344,79 +1383,89 @@ export async function removeAgentSessions(
   runtime: RuntimeEnv,
 ): Promise<void> {
   await withStateCleanupOwnership(cleanup, false, async () => {
-    const inventory = await prepareResetInventory(cleanup.cfg, cleanup.env);
-    await removeAgentSessionStores(inventory, runtime, false);
+    const sessions = await prepareAgentSessionCleanup(cleanup.cfg, cleanup.env);
+    await removeAgentSessionStores(sessions, runtime, false);
   });
 }
 
-async function checkResetCredentials(
+async function assertCredentialsPreserveResetData(
   credentials: CleanupPathEntry,
-  workspaceDirs: readonly string[],
-  databasePaths: readonly string[],
+  workspaces: readonly string[],
+  databases: readonly string[],
+  registryAvailable: boolean,
 ) {
-  const files = [...new Set(databasePaths)].flatMap(resolveSqliteDatabaseFilePaths);
-  const retained = await existingPaths([...workspaceDirs, ...files]);
-  const { entries, inputs } = await collectCleanupPathDependencies(retained);
-  const overlaps =
-    entries.some(({ entry }) => isCleanupEntryInside(credentials.entry, entry)) ||
-    inputs.some(({ links }) =>
+  const retained = await existingPaths([
+    ...new Set([...workspaces, ...databases.flatMap(resolveSqliteDatabaseFilePaths)]),
+  ]);
+  const dependencies = await collectCleanupPathDependencies(retained);
+  if (
+    dependencies.entries.some(({ entry }) => isCleanupEntryInside(credentials.entry, entry)) ||
+    dependencies.inputs.some(({ links }) =>
       links.some(
         (link) => link.kind === "unlisted" && cleanupEntryMayRemoveUnlistedLink(credentials, link),
       ),
-    );
-  // Retired stores and orphan sidecars need not be in the current inventory.
-  // Never follow a final credentials symlink: cleanup unlinks only the entry.
-  const suffixes = resolveSqliteDatabaseFilePaths(".sqlite");
-  const databaseName = (name: string) =>
-    suffixes.some((suffix) => name.toLowerCase().endsWith(suffix));
-  if (
-    overlaps ||
-    (credentials.stat?.isFile() && databaseName(credentials.entry)) ||
-    (credentials.stat?.isDirectory() &&
-      (await listDirectoryTreeStrict(credentials.entry)).some(
-        ({ dirent }) => dirent.isFile() && databaseName(dirent.name),
-      ))
+    )
   ) {
     throw new Error(
-      `Cannot remove credentials at ${shortenHomeInString(credentials.requested)}: this could remove a workspace or database. Set OPENCLAW_OAUTH_DIR to a separate credentials directory.`,
+      `Cannot remove credentials at ${shortenHomeInString(credentials.requested)} because a workspace or database depends on this path. Check OPENCLAW_OAUTH_DIR and select a separate credentials directory before retrying.`,
     );
+  }
+  if (!registryAvailable) {
+    const suffixes = resolveSqliteDatabaseFilePaths(".sqlite");
+    const possibleDatabase = (name: string) =>
+      suffixes.some((suffix) => name.toLowerCase().endsWith(suffix));
+    const conflict = credentials.stat?.isDirectory()
+      ? (await listDirectoryTreeStrict(credentials.entry)).some(
+          ({ dirent }) => dirent.isFile() && possibleDatabase(dirent.name),
+        )
+      : credentials.stat?.isFile() && possibleDatabase(credentials.entry);
+    if (conflict) {
+      throw new Error(
+        "Cannot verify which agent databases to keep because the registry is unavailable. Check OPENCLAW_OAUTH_DIR and select a credentials directory without SQLite files before retrying.",
+      );
+    }
   }
 }
 
 export async function removeConfigCredentialsAndSessions(
   cleanup: AgentSessionCleanup & { oauthDir: string; workspaceDirs: readonly string[] },
   runtime: RuntimeEnv,
-  {
-    dryRun,
-    skipped,
-    retainedAgentPaths,
-  }: {
+  options: {
     dryRun: boolean;
     skipped: readonly IncompatibleOpenClawDatabase[];
-    retainedAgentPaths: ReadonlySet<string>;
+    agentDatabasePaths: readonly string[];
+    registryAvailable: boolean;
   },
 ): Promise<boolean> {
+  const { dryRun, skipped, agentDatabasePaths, registryAvailable } = options;
   return withStateCleanupOwnership(cleanup, dryRun, async (lock) => {
     const lockPaths = lock ? await resolveStateCleanupLockPaths(lock) : [];
     let removed = true;
     const skippedPaths = skipped.map((db) => db.path);
-    const credentials = await resolveLinkedCleanupEntry(cleanup.oauthDir, lockPaths);
-    if (credentials && isUnsafeRemovalTarget(credentials.entry, cleanup.env)) {
-      throw new Error(`Refusing to remove unsafe path: ${shortenHomeInString(cleanup.oauthDir)}`);
-    }
-    const inventory = await prepareResetInventory(cleanup.cfg, cleanup.env);
+    const credentials = await resolveLinkedCleanupEntry(cleanup.oauthDir, []);
+    let sessions;
     if (credentials) {
-      await checkResetCredentials(credentials, cleanup.workspaceDirs, [
-        resolveOpenClawStateSqlitePath(cleanup.env),
-        ...retainedAgentPaths,
-        ...skippedPaths,
-        ...inventory.candidates.map((candidate) => candidate.path),
-        ...(inventory.recoveryExclusions?.databasePaths ?? []),
-      ]);
+      if (isUnsafeRemovalTarget(credentials.entry, cleanup.env)) {
+        throw new Error(`Refusing to remove unsafe path: ${shortenHomeInString(cleanup.oauthDir)}`);
+      }
+      sessions = await prepareAgentSessionCleanup(cleanup.cfg, cleanup.env);
+      await assertCredentialsPreserveResetData(
+        credentials,
+        cleanup.workspaceDirs,
+        [
+          resolveOpenClawStateSqlitePath(cleanup.env),
+          ...agentDatabasePaths,
+          ...sessions.candidates.map((candidate) => candidate.path),
+          ...(sessions.recoveryExclusions?.databasePaths ?? []),
+          ...skippedPaths,
+        ],
+        registryAvailable,
+      );
     }
     if (!skipped.some((db) => db.kind === "state")) {
       try {
-        await removeAgentSessionStores(inventory, runtime, dryRun, skippedPaths);
+        sessions ??= await prepareAgentSessionCleanup(cleanup.cfg, cleanup.env);
+        await removeAgentSessionStores(sessions, runtime, dryRun, skippedPaths);
       } catch (error) {
         runtime.error(`Failed to reset session history: ${String(error)}`);
         removed = false;
@@ -1432,6 +1481,7 @@ export async function removeConfigCredentialsAndSessions(
               continue;
             }
             await assertSelectedCleanupEntryCurrent(credentials);
+            assertCleanupEntryOutsideLocks(credentials.entry, target, lockPaths);
             entry = credentials.entry;
           } else {
             entry = (await resolveLinkedCleanupEntry(target, lockPaths))?.entry ?? target;
@@ -1450,7 +1500,12 @@ export async function removeConfigCredentialsAndSessions(
         }
         lock.assertCurrent();
       }
-      const result = await removePath(entry, runtime, { dryRun, label: target, env: cleanup.env });
+      const result = await removePath(entry, runtime, {
+        dryRun,
+        label: target,
+        env: cleanup.env,
+        configFile: target === cleanup.configPath,
+      });
       removed &&= result.ok;
     }
     return removed;

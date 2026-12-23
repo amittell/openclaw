@@ -99,6 +99,7 @@ export type DurableComposerDraft = {
   modelSelection?: DurableDraftModelSelection;
   permissionMode?: SessionPermissionMode;
   attachments: DurableComposerDraftAttachment[];
+  goalAttachments?: DurableComposerDraftAttachment[];
   questionDrafts?: DurableQuestionDraft[];
   selectionAnnotations?: ChatSelectionAnnotation[];
 };
@@ -244,6 +245,8 @@ export type ChatItem =
       modelChange?: { from: string; to: string };
       /** The turn after the change got a bounded history; what it was sent. */
       handoffDetail?: string;
+      /** Inline prompt sizes before the change and on its first reply ("182.4k → 24.1k tokens"). */
+      handoffMetric?: string;
       /** Visible detail under the line, such as a fallback's reason. */
       description?: string;
       sentenceCase?: true;
@@ -263,6 +266,8 @@ export type ChatItem =
         messageId: string;
         data: Record<string, unknown>;
       };
+      failure?: true;
+      files?: string;
       runError?: RunFailureNotice;
       repeatCount?: number;
       permissionMissing?: NodePermissionRequest;
@@ -271,6 +276,7 @@ export type ChatItem =
   | {
       kind: "divider";
       key: string;
+      fallback?: { phase: "active" | "restored"; source: unknown };
       systemEvent?: "info";
       label: string;
       icon?: IconName;

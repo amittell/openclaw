@@ -34,6 +34,7 @@ type GoogleLiveTranscriptionEvent = {
 function normalizeProviderConfig(
   config: RealtimeTranscriptionProviderConfig,
   cfg?: OpenClawConfig,
+  requestedModel?: string,
 ) {
   const raw = asOptionalRecord(config);
   const google =
@@ -49,7 +50,9 @@ function normalizeProviderConfig(
           ? "models.providers.google.apiKey"
           : "plugins.entries.voice-call.config.streaming.providers.google.apiKey",
     }),
-    model: normalizeOptionalString(google.model)?.replace(/^models\//u, ""),
+    model: (
+      normalizeOptionalString(requestedModel) ?? normalizeOptionalString(google.model)
+    )?.replace(/^models\//u, ""),
   };
 }
 
@@ -72,7 +75,9 @@ export function buildGoogleRealtimeTranscriptionProvider({
     label: "Gemini Live Transcription",
     defaultModel: GOOGLE_REALTIME_TRANSCRIPTION_DEFAULT_MODEL,
     autoSelectOrder: 50,
-    resolveConfig: ({ cfg, rawConfig }) => normalizeProviderConfig(rawConfig, cfg),
+    apiKeyRequired: true,
+    resolveConfig: ({ cfg, rawConfig, requestedModel }) =>
+      normalizeProviderConfig(rawConfig, cfg, requestedModel),
     isConfigured,
     isConfiguredAsync: async (ctx) =>
       isConfigured(ctx) ||

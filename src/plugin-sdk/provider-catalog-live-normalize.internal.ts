@@ -230,7 +230,7 @@ function findLiveModelTemplate(
   return bestScore >= 4 ? best : undefined;
 }
 
-function readLiveModelContextWindow(record: Record<string, unknown>): number | undefined {
+export function readLiveModelContextWindow(record: Record<string, unknown>): number | undefined {
   const records = [
     record,
     asOptionalRecord(record.capabilities),
@@ -298,7 +298,7 @@ export function readLiveModelMaxTokens(record: Record<string, unknown>) {
   );
 }
 
-type OpenAICompatibleModelDiscoveryRow = {
+export type OpenAICompatibleModelDiscoveryRow = {
   model: Record<string, unknown>;
   props?: Record<string, unknown>;
 };
@@ -311,7 +311,7 @@ type LiveCatalogCandidate = {
   peers?: Record<string, unknown>[];
 };
 
-type SelectedLiveCatalogRow = OpenAICompatibleModelDiscoveryRow &
+export type SelectedLiveCatalogRow = OpenAICompatibleModelDiscoveryRow &
   Omit<LiveCatalogCandidate, "source">;
 
 function catalogLimit({ source, servingTokens }: LiveCatalogCandidate) {
@@ -383,7 +383,10 @@ export function selectLiveCatalogRows(
   return [...selected.values()];
 }
 
-function projectLiveCatalogRow({ source, ...entry }: LiveCatalogCandidate): SelectedLiveCatalogRow {
+export function projectLiveCatalogRow({
+  source,
+  ...entry
+}: LiveCatalogCandidate): SelectedLiveCatalogRow {
   const selected = { ...source, ...entry };
   // The proxy routes by public ID. A larger context deployment can still
   // impose a smaller output limit than the row selected for input.
@@ -393,7 +396,7 @@ function projectLiveCatalogRow({ source, ...entry }: LiveCatalogCandidate): Sele
       Infinity,
     );
     if (output < (readLiveModelMaxTokens(source.model) ?? Infinity)) {
-      selected.model = { ...selected.model, max_completion_tokens: output };
+      selected.model = { ...source.model, max_completion_tokens: output };
     }
   }
   const count = asPositiveSafeInteger(source.model.parameterCount);
@@ -454,18 +457,8 @@ function buildOpenAICompatibleLiveModel(
   metadataPolicy: "account" | "configured" | undefined,
 ): ModelDefinitionConfig | undefined {
   const record = asOptionalRecord(row);
-  const id = readOpenAICompatibleLiveModelId(record);
-  if (!record || !id || !isSafeLiveModelId(id)) {
-    return undefined;
-  }
-  if (readLiveModelCatalogBooleanField(record, ["active", "enabled", "available"]) === false) {
-    return undefined;
-  }
-  if (readLiveModelCatalogBooleanField(record, ["archived", "deprecated"]) === true) {
-    return undefined;
-  }
-  const shutdownDate = readLiveModelCatalogStringField(record, ["shutdown_date", "shutdownDate"]);
-  if (shutdownDate && Date.parse(shutdownDate) <= Date.now()) {
+  const id = record && readEligibleOpenAICompatibleLiveModelId(record);
+  if (!record || !id) {
     return undefined;
   }
   const capabilities = asOptionalRecord(record.capabilities);

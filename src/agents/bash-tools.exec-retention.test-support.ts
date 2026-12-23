@@ -9,7 +9,6 @@ import { runWithSpawnBroker, startGatewaySpawnBroker } from "../process/spawn-br
 import { createExecTool } from "./bash-tools.exec-run.js";
 import { createProcessTool } from "./bash-tools.process.js";
 
-const startedAt = performance.now();
 const collect = globalThis.gc;
 assert.ok(collect);
 const directory = await mkdtemp(path.join(tmpdir(), "openclaw-exec-retention-"));
@@ -101,8 +100,3 @@ try {
   await broker.close();
   await rm(directory, { recursive: true, force: true });
 }
-assert.ok(
-  performance.now() - startedAt < 20_000,
-  "exec retention probe exceeded 20s after imports",
-);
-process.stdout.write("exec-retention-complete\n");

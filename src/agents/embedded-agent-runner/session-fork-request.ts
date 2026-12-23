@@ -1,3 +1,4 @@
+import { promptCachePrewarmRefusal } from "@openclaw/ai/internal/shared";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { SessionTranscriptTargetBinding } from "../../config/sessions/transcript-target-binding.js";
 import type { InternalSessionEntry } from "../../config/sessions/types.js";
@@ -5,9 +6,11 @@ import type { Model } from "../../llm/types.js";
 import { normalizeReservedToolNames } from "../agent-bundle-mcp-names.js";
 import { gateAgentToolExecution } from "../agent-tool-availability.js";
 import { copyAgentToolMetadata } from "../agent-tool-metadata.js";
+import { supportsModelTools } from "../model-tool-support.js";
 import type { AnyAgentTool } from "../tools/common.js";
 import { isCurrentEmbeddedRunAttachment } from "./run-state.js";
 import { resolveActiveEmbeddedRunBySessionFile } from "./runs.js";
+import { replayData } from "./session-fork-data.js";
 import {
   indexSessionTools,
   isLegacyNodeTool,
@@ -49,42 +52,6 @@ function compareItems(items: unknown[]) {
     ),
   );
   return { ids, keys };
-}
-
-const isPlainContainer = (value: unknown): value is Record<string, unknown> | unknown[] =>
-  Array.isArray(value) ||
-  (typeof value === "object" &&
-    value !== null &&
-    [Object.prototype, null].includes(Object.getPrototypeOf(value)));
-
-const isTransportHandle = (value: unknown) =>
-  typeof value === "function" ||
-  (typeof value === "object" && value !== null && !isPlainContainer(value));
-
-function replayData(sent: unknown, own: unknown): unknown {
-  if (isTransportHandle(sent)) {
-    return own;
-  }
-  if (!isPlainContainer(sent)) {
-    return sent;
-  }
-  const ownRecord: Record<string, unknown> = isPlainContainer(own) ? Object(own) : {};
-  if (Array.isArray(sent)) {
-    return sent.map((item, index) => replayData(item, ownRecord[index]));
-  }
-  const copy: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(sent)) {
-    const replayed = replayData(value, ownRecord[name]);
-    if (replayed !== undefined) {
-      copy[name] = replayed;
-    }
-  }
-  for (const [name, value] of Object.entries(ownRecord)) {
-    if (!(name in copy) && isTransportHandle(value)) {
-      copy[name] = value;
-    }
-  }
-  return copy;
 }
 
 function replayPreparedRequest(
@@ -175,7 +142,11 @@ function requestToolNames(payload: Record<string, unknown>): Set<unknown> {
   );
 }
 
+type ForkModelTarget = { id: string; api?: string; baseUrl?: string | null };
+
 export type SessionForkPin = {
+  target?: ForkModelTarget;
+  modelToolsEnabled?: boolean;
   prefix: string;
   tools: SessionToolDefinition[];
   unresolvedToolNames?: string[];
@@ -187,17 +158,73 @@ export type SessionForkPin = {
 export type SessionForkRequest = {
   cliHistorySource?: Pick<InternalSessionEntry, "sessionId" | "cliHistoryBoundary">;
   preparedRequest?: Record<string, unknown>;
+  preparedModelToolsEnabled?: boolean;
+  liveTarget?: ForkModelTarget;
+  livePromptCacheKey?: string;
   pin?: SessionForkPin;
   ownOutputLimit: boolean;
   cachePrewarm?: true;
   sourceTarget?: SessionTranscriptTargetBinding;
   cachedReply?: true;
+  /** Appended to the refusal a fork model reads when it calls a tool outside its allowlist. */
+  toolRefusalNote?: string;
+  /** Allowed tools the fork may run but the parent request need not list for replay. */
+  optionalTools?: readonly string[];
 };
+
+/** Invalidate saved instructions and wire replay together before the fork builds its tools. */
+export function selectCompatibleSessionFork(
+  fork: SessionForkRequest,
+  model: Partial<ForkModelTarget> & { compat?: unknown },
+): SessionForkRequest {
+  const enabled = supportsModelTools(model);
+  // Both a settled checkpoint and a live request may predate retargeting
+  // of the same alias. Neither can supply instructions for a different model.
+  const changed = (target?: ForkModelTarget) =>
+    target !== undefined &&
+    (target.id !== model.id ||
+      (target.api !== undefined && target.api !== model.api) ||
+      (target.baseUrl !== undefined && target.baseUrl !== (model.baseUrl ?? null)));
+  const modelChanged = changed(fork.pin?.target) || changed(fork.liveTarget);
+  const incompatible =
+    modelChanged ||
+    (fork.pin?.modelToolsEnabled !== undefined && fork.pin.modelToolsEnabled !== enabled) ||
+    (fork.preparedModelToolsEnabled !== undefined && fork.preparedModelToolsEnabled !== enabled) ||
+    (!enabled &&
+      (fork.pin?.tools.length ||
+        (fork.preparedRequest && requestTools(fork.preparedRequest).length)));
+  if (!incompatible) {
+    return fork;
+  }
+  if (fork.cachePrewarm) {
+    // This stops locally. The keep-warm loop must not back off other sessions on the provider.
+    throw promptCachePrewarmRefusal(
+      modelChanged ? "a changed model route" : "changed tool support",
+    );
+  }
+  if (fork.cachedReply) {
+    throw new Error(
+      `${modelChanged ? "Session model changed" : "Model tool support changed"}. Start a regular turn before reusing this session's cached prompt.`,
+    );
+  }
+  const {
+    pin: _pin,
+    preparedRequest: _prepared,
+    preparedModelToolsEnabled: _enabled,
+    liveTarget: _target,
+    livePromptCacheKey: _cacheKey,
+    ...current
+  } = fork;
+  return current;
+}
 
 export function listSessionForkTools(
   pin: SessionForkPin,
   builtTools: AnyAgentTool[],
-  { cachePrewarm }: Pick<SessionForkRequest, "cachePrewarm"> = {},
+  {
+    cachePrewarm,
+    toolRefusalNote,
+  }: Pick<SessionForkRequest, "cachePrewarm" | "toolRefusalNote"> = {},
 ): AnyAgentTool[] {
   const tools = cachePrewarm ? [] : builtTools;
   const built = indexSessionTools(tools);
@@ -227,7 +254,10 @@ export function listSessionForkTools(
             label: name,
             execute: async () => ({ content: [], details: {} }),
           },
-          `${name} is not available in this background run. Do not retry ${name}.`,
+          [
+            `${name} is not available in this background run. Do not retry ${name}.`,
+            ...(toolRefusalNote ? [toolRefusalNote] : []),
+          ].join(" "),
         );
       }
       return !unresolved?.has(name.toLowerCase()) && sameToolParameters(parameters, tool.parameters)
@@ -263,7 +293,9 @@ export function applySessionForkRequest(
   const prepared = fork.preparedRequest;
   const toolFree = allowedTools.length === 0;
   const listed = prepared && !toolFree ? requestToolNames(prepared) : undefined;
-  if (prepared && (toolFree || allowedTools.every((name) => listed?.has(name)))) {
+  const optional = new Set(fork.optionalTools);
+  const required = allowedTools.filter((name) => !optional.has(name));
+  if (prepared && (toolFree || required.every((name) => listed?.has(name)))) {
     const own = OUTPUT_LIMIT_KEYS.map((key) => [key, payload[key]] as const);
     replayPreparedRequest(payload, prepared);
     if (fork.ownOutputLimit) {
@@ -331,20 +363,36 @@ export function applySettledTurnRequest(
 export function readLiveSessionForkRequest(params: {
   sessionKey: string;
   model: { provider: string; model: string };
-}): { promptCacheKey?: string; preparedRequest?: Record<string, unknown> } | undefined {
+}):
+  | Pick<
+      SessionForkRequest,
+      "liveTarget" | "livePromptCacheKey" | "preparedRequest" | "preparedModelToolsEnabled"
+    >
+  | undefined {
   const attachment = resolveActiveEmbeddedRunBySessionFile(params.sessionKey);
   const live =
     attachment && isCurrentEmbeddedRunAttachment(attachment)
       ? attachment.handle.readSessionForkContext?.()
       : undefined;
-  const sameRoute = (model: Model | undefined) =>
-    model?.provider === params.model.provider && model.id === params.model.model;
-  if (!live || !sameRoute(live.model)) {
+  if (
+    !live ||
+    live.model.provider !== params.model.provider ||
+    live.modelId !== params.model.model
+  ) {
     return undefined;
   }
   const prepared = live.preparedRequest;
   return {
-    ...(live.promptCacheKey ? { promptCacheKey: live.promptCacheKey } : {}),
-    ...(prepared && sameRoute(prepared.model) ? { preparedRequest: prepared.body } : {}),
+    // The key can already exist before the first request body. Admit both against the wire ID.
+    liveTarget: { id: live.model.id, api: live.model.api, baseUrl: live.model.baseUrl ?? null },
+    livePromptCacheKey: live.promptCacheKey,
+    ...(prepared &&
+    prepared.model.provider === live.model.provider &&
+    prepared.model.id === live.model.id
+      ? {
+          preparedRequest: prepared.body,
+          preparedModelToolsEnabled: supportsModelTools(prepared.model),
+        }
+      : {}),
   };
 }

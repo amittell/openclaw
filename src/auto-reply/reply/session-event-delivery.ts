@@ -60,9 +60,11 @@ export function createSessionEventReplyDelivery(params: {
   assertCurrent: () => void;
   assertEffectCurrent: () => void;
   sourceReplyDelivered: () => boolean;
+  onDelivered?: () => void;
 }) {
   const job = params.options.scheduledAutomation?.job;
   const runStartedAt = job?.state.runningAtMs ?? Date.now();
+  let labeled = false;
   const state: {
     delivered: boolean;
     deliveryAttempted: boolean;
@@ -120,12 +122,23 @@ export function createSessionEventReplyDelivery(params: {
       };
       const replyToId =
         params.options.source === "restart" ? params.options.restartReplyToId : undefined;
-      const deliveryPayload = replyToId
+      const routedPayload = replyToId
         ? setReplyPayloadMetadata(
             copyReplyPayloadMetadata(payload, { ...payload, replyToId, replyToCurrent: undefined }),
             { replyToIdExplicit: true },
           )
         : payload;
+      let deliveryPayload = routedPayload;
+      if (job && !labeled) {
+        const { labelCronDeliveryPayloads } =
+          await import("../../cron/isolated-agent/delivery-payload-normalization.js");
+        [deliveryPayload = routedPayload] = labelCronDeliveryPayloads(
+          [routedPayload],
+          job,
+          getSessionEventRuntimeConfig(),
+        );
+        labeled = deliveryPayload !== routedPayload;
+      }
       const result = await deliverReply({
         cfg: getSessionEventRuntimeConfig(),
         agentId: params.agentId,
@@ -140,6 +153,9 @@ export function createSessionEventReplyDelivery(params: {
         assertCurrent: assertDeliveryCurrent,
       });
       state.delivered ||= result.delivered;
+      if (result.delivered) {
+        params.onDelivered?.();
+      }
       state.deliveryAmbiguous ||= result.ambiguous === true;
       if (!result.ok) {
         if (!params.options.scheduledAutomation) {

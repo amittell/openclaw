@@ -659,6 +659,7 @@ export async function createModelSelectionState(params: {
       profile?.context.providerId,
       profile?.context.canonicalModelId,
       profile?.context.wireModelId,
+      profile?.context.modelSizeClass,
       profile?.context.runtime,
       preparedModelProfile?.catalogCanonicalModelId,
       profile?.profileId,

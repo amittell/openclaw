@@ -455,7 +455,7 @@ describe("preparing the selected Git release", () => {
     expect((await getUpdateRunAsync(runId))?.before.version).toBe(servingVersion);
   });
 
-  it("requires consent before preparing an older SHA on an untracked branch", async () => {
+  it("requires consent before preparing an older SHA, with or without restart or a channel", async () => {
     const fixture = await selectedRelease();
     const newer = path.join(fixture.prefix, "releases", "newer", "openclaw");
     await fixture.git("worktree", "add", "--detach", newer, fixture.targetSha);
@@ -477,15 +477,57 @@ describe("preparing the selected Git release", () => {
         expect(rejected?.reason).toBe("no-target");
         expect(rejected?.before.version).toBeUndefined();
       }
-      await runReleaseUpdateCli({ ...options, sha: fixture.servingSha });
-      expect((await listUpdateRunsAsync())[0]).toMatchObject({
-        reason: "downgrade-confirmation-required",
-        before: { version: targetVersion },
-      });
-      expect(await readTrial()).toBeNull();
+      const routes = [
+        { restart: false },
+        { restart: true },
+        { restart: true, channel: "dev" },
+      ] as const;
+      for (const route of routes) {
+        await runReleaseUpdateCli({ ...options, ...route, sha: fixture.servingSha });
+        expect((await listUpdateRunsAsync())[0]).toMatchObject({
+          reason: "downgrade-confirmation-required",
+          before: { version: targetVersion },
+        });
+        expect(await readTrial()).toBeNull();
+      }
     } finally {
       process.exitCode = previousExit;
     }
+  });
+
+  it("updates from the selected release when a finished trial names another one", async () => {
+    const fixture = await selectedRelease();
+    const previous = await createUpdateRunAsync({ trigger: "cli" });
+    await writeTrial({
+      v: 2,
+      runId: previous.runId,
+      phase: "rolled-back",
+      target: path.relative(fixture.prefix, fixture.updater),
+      previous: path.relative(fixture.prefix, fixture.updater),
+      version: targetVersion,
+      buildId: "candidate-build",
+      createdAt: 0,
+      attempts: 2,
+      reported: true,
+      outcome: { status: "rolled-back", reason: "candidate failed to start", at: Date.now() },
+    });
+    const run = await createUpdateRunAsync({ trigger: "cli" });
+
+    expect(
+      await prepareUpdate({
+        runId: run.runId,
+        runningRoot: fixture.updater,
+        runningVersion: targetVersion,
+        channel: "dev",
+        sha: fixture.targetSha,
+        node,
+      }),
+    ).toMatchObject({ status: "pending" });
+    expect(await readTrial()).toMatchObject({
+      runId: run.runId,
+      phase: "pending",
+      previous: fixture.serving,
+    });
   });
 
   it.each(["committed", "rolled-back"] as const)(

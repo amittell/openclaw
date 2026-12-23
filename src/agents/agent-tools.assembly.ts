@@ -6,6 +6,7 @@ import { mergeGatewayAgentCliPath } from "../infra/openclaw-cli-shim.js";
 import { appendRuntimePluginToolGrant } from "../plugins/tool-grant-allowlist.js";
 import { getPluginToolMeta } from "../plugins/tool-metadata.js";
 import { readSessionForkSource } from "../sessions/input-provenance.js";
+import { createExactToolMatcher, exactToolGrant } from "../shared/tool-grant.js";
 import type { SkillReadResources } from "../skills/runtime/skill-read-index.js";
 import { resolveGatewayMessageChannel } from "../utils/message-channel.js";
 import { resolveSessionAgentId } from "./agent-scope.js";
@@ -61,9 +62,10 @@ import { resolveExecToolConfig } from "./lazy-exec-tool.js";
 import { resolveLocalModelLeanPreserveToolNames } from "./local-model-lean.js";
 import { createMemoryWriteProvenanceObserver } from "./memory-write-provenance.js";
 import { gateToolsByClientCaps } from "./openclaw-tools.client-caps.js";
-import { filterParticipationTools, gateParticipationTool } from "./participation-ceiling.js";
+import { holdParticipationTool } from "./participation-access-hold.js";
+import { filterParticipationTools } from "./participation-ceiling.js";
 import { prepareCoreToolPolicy } from "./prepared-tool-surface.js";
-import { resolveSandboxFileIdentity } from "./sandbox/file-mutation-identity.js";
+import { resolveSandboxHostFileIdentity } from "./sandbox/file-mutation-identity.js";
 import { createEmbeddedMessageInvocationPolicy } from "./scheduled-message-invocation.js";
 import { resolveScheduledToolCallerContext } from "./scheduled-tool-policy.js";
 import { resolveSessionPlacementComputer } from "./session-placement-computer.js";
@@ -179,14 +181,37 @@ export function* assembleOpenClawCodingTools(
   const memoryWriteProvenance = createMemoryWriteProvenanceObserver({
     mutationRoot: sandboxRoot ?? workspaceRoot,
     workspaceDir: sandboxRoot ?? workspaceRoot,
-    resolvePath: sandboxFsBridge
+    resolveHostPath: sandboxFsBridge
       ? (filePath) =>
-          resolveSandboxFileIdentity({
+          resolveSandboxHostFileIdentity({
             bridge: sandboxFsBridge,
             filePath,
             cwd: sandboxRoot,
             signal: options?.abortSignal,
           })
+      : undefined,
+    resolveMemoryResource: sandboxFsBridge?.resolveMemoryResource
+      ? (filePath) =>
+          sandboxFsBridge.resolveMemoryResource!({
+            filePath,
+            cwd: sandboxRoot,
+            signal: options?.abortSignal,
+          })
+      : undefined,
+    withMutation: sandboxFsBridge?.withMemoryMutation
+      ? (operation) => sandboxFsBridge.withMemoryMutation!(operation, options?.abortSignal)
+      : undefined,
+    readMutationContent: sandboxFsBridge
+      ? (filePath) => {
+          const request = {
+            filePath,
+            cwd: sandboxRoot,
+            signal: options?.abortSignal,
+          };
+          return sandboxFsBridge.readMemoryResource
+            ? sandboxFsBridge.readMemoryResource(request)
+            : sandboxFsBridge.readFile(request);
+        }
       : undefined,
     resolveOriginClass: () =>
       options?.senderIsOwner === false || options?.isTurnTainted?.() === true
@@ -643,7 +668,11 @@ export function* assembleOpenClawCodingTools(
     exportedTools,
   } = resolveTurnToolSurface({
     turnTools: participatingTools.filter(
-      (tool) => tool.name !== "message" || options?.disableMessageTool !== true,
+      (tool) =>
+        (tool.name !== "message" || options?.disableMessageTool !== true) &&
+        (tool.name !== AUTOMATIONS_TOOL_NAME ||
+          !automationsScope.denied ||
+          fixedListing !== undefined),
     ),
     sessionTools:
       participationCeiling || handoff || fixedListing
@@ -662,7 +691,7 @@ export function* assembleOpenClawCodingTools(
           toolsBeforeParticipation: completeTurnTools(
             messageInvocationPolicy.filter(capabilityProfile, undefined, "turn", undefined, false),
           ).filter((tool) => tool.name !== "message" || options?.disableMessageTool !== true),
-          gate: (tool) => gateParticipationTool(tool, participationCeiling),
+          gate: (tool, admitted) => holdParticipationTool(tool, participationCeiling, admitted),
         }
       : undefined,
     outsideTurnReason: handoff
@@ -747,6 +776,20 @@ export function* assembleOpenClawCodingTools(
     hookContext,
     ...(options?.swarmCollector ? { approvalMode: "deny" as const } : {}),
   });
+  const sourceNames = () => [
+    ...finalizedTools.filter(turnAuthorized).flatMap(toolPolicyNames),
+    // Provider-hosted search has no function tool; keep this turn's decision for it.
+    ...(!finalizedTools.some((tool) => tool.name === "web_search") &&
+    isConversationToolAllowed(capabilityProfile, "web_search")
+      ? ["web_search"]
+      : []),
+  ];
+  const runGrant = options?.exactToolGrant;
+  const sessionEventSourcePolicy = options?.sessionEventSourcePolicy ?? {
+    toolsAllow: runGrant
+      ? exactToolGrant(sourceNames().filter(createExactToolMatcher(runGrant)))
+      : sourceNames(),
+  };
   return finalizedTools.map(
     createCodingToolsGatewayCaller({
       options,
@@ -756,15 +799,7 @@ export function* assembleOpenClawCodingTools(
       capabilityProfile,
       readOnly: coreToolPolicy.readOnly,
       tools: finalizedTools,
-      sessionEventSourcePolicy: options?.sessionEventSourcePolicy ?? {
-        toolsAllow: [
-          ...finalizedTools.filter(turnAuthorized).flatMap(toolPolicyNames),
-          ...(!finalizedTools.some((tool) => tool.name === "web_search") &&
-          isConversationToolAllowed(capabilityProfile, "web_search")
-            ? ["web_search"]
-            : []),
-        ],
-      },
+      sessionEventSourcePolicy,
     }),
   );
 }

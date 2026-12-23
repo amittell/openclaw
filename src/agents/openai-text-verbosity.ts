@@ -18,8 +18,7 @@ export function resolveOpenAITextVerbosity(
 ): OpenAITextVerbosity | undefined {
   const raw = extraParams?.textVerbosity ?? extraParams?.text_verbosity;
   const normalized = normalizeOpenAITextVerbosity(raw);
-  // Explicit null suppresses a profile default without setting a wire value.
-  if (raw !== undefined && raw !== null && normalized === undefined) {
+  if (raw !== undefined && normalized === undefined) {
     const rawSummary = typeof raw === "string" ? raw : typeof raw;
     log.warn(`ignoring invalid OpenAI text verbosity param: ${rawSummary}`);
   }

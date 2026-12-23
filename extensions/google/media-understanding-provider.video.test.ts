@@ -10,14 +10,6 @@ import { describeGeminiVideo, transcribeGeminiAudio } from "./media-understandin
 
 installPinnedHostnameTestHooks();
 
-it("registers Gemini Live transcription through the Google plugin", () => {
-  const captured = createCapturedPluginRegistration({ id: "google" });
-  googlePlugin.register(captured.api);
-  expect(captured.realtimeTranscriptionProviders).toMatchObject([
-    { id: "google", defaultModel: "gemini-transcribe-live-1" },
-  ]);
-});
-
 const mediaRequest = {
   buffer: Buffer.from("video-bytes"),
   fileName: "clip.mp4",

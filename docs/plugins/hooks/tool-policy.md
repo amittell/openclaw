@@ -265,7 +265,11 @@ After editing the file itself, run `openclaw plugins reload maintenance-access`.
 Discord, a guild or channel `users`/`roles` allowlist can authorize the
 maintenance audience. Other channels can use stable sender ids. The hook then
 applies the finer per-tool decision on every tool call in the run, including
-Codex native `PreToolUse` calls. It can veto a tool the model sees, but cannot
+Codex native `PreToolUse` calls. Codex runs no `PreToolUse` for input typed into
+a command that is already running (`write_stdin`), so on a Codex agent a
+maintainer can type into a terminal an earlier turn left open; add
+`tools.deny: ["process"]` to that agent to close it
+([Codex hook boundaries](/plugins/codex-harness-runtime#hook-boundaries)). It can veto a tool the model sees, but cannot
 add a tool omitted by the host. Existing sandbox, exec approval, owner-only
 core-tool, and channel policies still apply; the hook cannot grant past them.
 
@@ -457,6 +461,14 @@ Each handler receives the message returned by the previous handler.
 `tool_result_persist` returns `{ message }` to replace a tool result;
 `before_message_write` can return `{ message }` or `{ block: true }` to prevent
 that transcript write. Blocking persistence is not a tool-execution veto.
+
+`before_message_write` also receives custom prompt-context messages, including
+runtime context. Their `content` and `details` can both contain sensitive text;
+redact both when returning a replacement. OpenClaw preserves its message-type and
+replay-order metadata when details are replaced. Hooks affect new writes, not
+previously stored transcripts. Blocked writes are skipped without throwing. Both
+`appendCustomMessageEntryAsync` and the deprecated `appendCustomMessageEntry`
+return an empty string, not an entry ID. Accepted writes return the new entry ID.
 
 These hooks operate on OpenClaw-owned transcript writes. They do not rewrite
 Codex-native tool records; see

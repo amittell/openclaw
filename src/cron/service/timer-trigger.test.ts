@@ -108,7 +108,7 @@ describe("resolveTransientCronRetryDecision", () => {
         {
           kind: "failure-alert",
           plainOnly: true,
-          payload: { text: expect.stringContaining("Ask an administrator to review the owner") },
+          payload: { text: expect.stringContaining("Cause: automation-owner-removed") },
         },
       ]);
     });

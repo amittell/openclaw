@@ -80,10 +80,10 @@ function sharedValue(database: DatabaseSync, key: string) {
 
 const noExternal = { syncExternalCli: false };
 
-function upsert(agentDir: string, key: string, profileId = "openai:default") {
+function upsert(agentDir: string, key: string) {
   return upsertAuthProfileWithLockOrThrow({
     agentDir,
-    profileId,
+    profileId: "openai:default",
     credential: apiKeyCredential(key),
   });
 }

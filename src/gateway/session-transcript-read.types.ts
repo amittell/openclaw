@@ -27,6 +27,8 @@ export type SubagentCoordinationDisplayResolver = {
 };
 
 export type ReadRecentSessionMessagesOptions = {
+  /** Limit the usage sample to messages after the last reset or compaction. */
+  sinceUsageBoundary?: boolean;
   maxMessages: number;
   maxBytes?: number;
   maxLines?: number;
@@ -165,6 +167,7 @@ export type SessionTranscriptVisitor = {
   visitSessionMessagesAsync(
     scope: SessionTranscriptReadScope,
     visit: (message: unknown, seq: number) => void,
+    isDone?: () => boolean,
   ): Promise<number>;
 };
 

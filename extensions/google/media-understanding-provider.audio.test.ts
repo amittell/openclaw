@@ -2,19 +2,24 @@ import {
   createRequestCaptureJsonFetch,
   installPinnedHostnameTestHooks,
 } from "openclaw/plugin-sdk/test-media-understanding";
-import { assert, expect, it } from "vitest";
+import { assert, expect, it, vi } from "vitest";
 import { googleMediaUnderstandingProvider } from "./media-understanding-provider.js";
+
+vi.mock("./model-profiles/batch-transcription.generated.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./model-profiles/batch-transcription.generated.js")>()),
+  GOOGLE_BATCH_TRANSCRIPTION_DEFAULTS: { prompt: { text: "Write the spoken words." } },
+}));
 
 installPinnedHostnameTestHooks();
 
 it.each([
-  { method: "transcribeAudio", expected: "Transcribe the audio." },
+  { method: "transcribeAudio", expected: "Write the spoken words." },
   {
     method: "transcribeAudio",
     prompt: "   ",
     language: " pt-BR ",
     model: "gemini-transcribe-1",
-    expected: "Transcribe the audio.",
+    expected: "Write the spoken words.",
     generationConfig: { audioTranscriptionConfig: { languageCodes: ["pt-BR"] } },
   },
   {
@@ -24,7 +29,7 @@ it.each([
     expected: "Keep speaker labels.",
   },
   { method: "describeVideo", expected: "Describe the video." },
-] as const)("sends $expected for $method with the baseline default prompt", async (row) => {
+] as const)("sends $expected for $method after an audio profile change", async (row) => {
   const { fetchFn, getRequest } = createRequestCaptureJsonFetch({
     candidates: [{ content: { parts: [{ text: "Answer" }] } }],
   });

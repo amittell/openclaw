@@ -104,10 +104,10 @@ export type PackageInstallCommonParams = InstallSafetyOverrides &
   };
 
 export type InternalPackageInstallCommonParams = PackageInstallCommonParams & {
-  sourceInputPath?: string;
   onEffectiveMode?: (mode: "install" | "update") => void;
   prepareOnly?: boolean;
   repairDependencies?: Record<string, string>;
+  sourceArchivePath?: string;
 };
 
 export function isUnavailableNpmTarget(result: { ok: false; code?: string }): boolean {

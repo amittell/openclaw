@@ -16,13 +16,7 @@ await definePluginReloadProductTest(
     testFile: "src/gateway/server.plugin-reload-send-continuation.product.test.ts",
     loadScenarios: async () => {
       process.stderr.write("RELOAD_PRODUCT_STAGE importing-scenarios\n");
-      // The child has verified its private handoff. Load the cold first-turn
-      // graph alongside scenario registration, not serially on the first send.
-      await Promise.all([
-        import("./server.plugin-reload-send-continuation.product.test-support.js"),
-        import("./server-start.js"),
-        import("./server-methods/chat-send-external-entry.js"),
-      ]);
+      await import("./server.plugin-reload-send-continuation.product.test-support.js");
       process.stderr.write("RELOAD_PRODUCT_STAGE scenarios-imported\n");
     },
     relayOutput: true,

@@ -13,6 +13,7 @@ import { runInDetachedAsyncContext } from "../../../shared/detached-async-contex
 import { reconcileRetiredSubagentCancellation } from "../completion/subagent-completion-admission.store.js";
 import { hasSubagentKill } from "./subagent-control-kill-intent.js";
 import { isDeliverySuspended } from "./subagent-delivery-state.js";
+import { deliverLateExecCompletion } from "./subagent-late-exec-completion.js";
 import { SUBAGENT_ENDED_REASON_ERROR } from "./subagent-lifecycle-events.js";
 import { createSubagentRegistryCompletionRuntime } from "./subagent-registry-completion-runtime.js";
 import { emitSubagentProgressEndedHook } from "./subagent-registry-completion.js";
@@ -437,6 +438,10 @@ const subagentSweeper = createSubagentRegistrySweeper({
   retireSupersededRun: retireSupersededSubagentRun,
   retireObligations: retireKilledSubagentObligations,
   detachRequester: detachAnsweredMessageWaitRequester,
+  deliverLateExecCompletion: (entry) =>
+    activeGatewayContextResolver
+      ? deliverLateExecCompletion(entry, activeGatewayContextResolver)
+      : Promise.resolve(),
   getRunsForChildSession: getSubagentRunsForChildSession,
   getRunsForCollectorGroup: getSubagentRunsForCollectorGroup,
   warn,

@@ -195,13 +195,13 @@ export function readPluginSdkSurfaceBudgets(env: NodeJS.ProcessEnv = process.env
       // +3: findTruncatedSecret, getLongestRegisteredSecretLength and hasConfiguredRedactPatterns bound diagnostics-otel content-capture redaction (#158145).
       // +1: INGRESS_SESSION_RESTART_REQUIRED_REASON, so a channel can tell an operator that a session
       // needs a Gateway restart (pending owner approval).
-      3983,
+      3989,
       env,
     ),
     publicFunctionExports: readPluginSdkSurfaceBudgetEnv(
       "OPENCLAW_PLUGIN_SDK_MAX_PUBLIC_FUNCTION_EXPORTS",
       // +3: findTruncatedSecret, getLongestRegisteredSecretLength and hasConfiguredRedactPatterns bound diagnostics-otel content-capture redaction (#158145).
-      2293,
+      2297,
       env,
     ),
     publicDeprecatedExports: readPluginSdkSurfaceBudgetEnv(

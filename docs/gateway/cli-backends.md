@@ -245,13 +245,24 @@ Managed turns also load no user or project settings, so `Agent` offers Claude
 Code's built-in subagent types only; custom subagents in `~/.claude/agents/` or
 a project's `.claude/agents/` are not loaded.
 
+When a native agent or workflow requests a worktree, OpenClaw uses the task's
+existing file-write and worktree permissions. An authorized task can create and
+reuse a source-only checkout in its repository without another prompt, including
+unattended runs. The child's inherited OpenClaw tools use its admitted checkout,
+and an active worktree lease protects it from automatic eviction. OpenClaw creates and cleans up the checkout through its
+[managed worktree owner](/concepts/managed-worktrees), retaining dirty or
+unpushed work. Native worktree creation does not run repository hooks, filters,
+setup scripts, or Git transports. If the clone lacks required objects, fetch them
+through an authorized Git action and retry. A request for another repository or
+execution environment needs a task admitted for that scope.
+
 - The same list applies to ordinary turns, verified child completions, and cron
   turns in a session, so the tool definitions and cached prefix stay stable.
   Changing only the native list keeps the native session while the OpenClaw MCP
   tool names used for session reuse stay unchanged; its next turn uses the updated
   tool definitions.
 - An upgrade that restores native search can start one fresh Claude Code session
-  for an existing optional-sandbox chat. For example, if the chat advertised
+  for an existing optional-sandbox or workspace-only chat. For example, if the chat advertised
   managed `web_search` through an automatically detected provider such as Brave,
   with no `tools.web.search.provider` pin, selecting native `WebSearch` removes
   that MCP tool. This changes the tool names used for session reuse. If the other
@@ -264,8 +275,8 @@ a project's `.claude/agents/` are not loaded.
   commands, Chrome, and Claude-only MCP servers remain excluded, and scheduled
   wake-ups, cron creation, background shell commands, and monitors stay blocked.
 - Restricted senders, delegated execution, turns with an explicit tool cap,
-  guarded permissions, node-command routing, and `tools.fs.workspaceOnly` still
-  receive no native execution tools. Optional sandboxed Claude turns can retain
+  guarded permissions, and node-command routing still receive no native execution
+  tools. Workspace-only and optional sandboxed Claude turns can retain
   only the server-side `WebSearch`, subject to the search policy below; native
   file, shell, and orchestration tools remain excluded. Required sandboxes still
   cannot launch a host CLI. Read-only
@@ -629,7 +640,7 @@ This handoff applies only to an actual resume of the same native session, includ
 opaque native logins. It never accompanies a fresh recovery attempt. A Claude CLI
 conversation fork stays pinned to the parent's recorded checkpoint. If that checkpoint
 is present in the copied chat history and the history account boundary permits replay,
-the fork also receives stopped replies after it and their matching chat prompts.
+the fork also receives stopped replies after it, their matching chat prompts, and every accepted correction for those stopped turns. Each stopped exchange stays together within the replay budget.
 If Claude rejects the checkpoint or cannot find the parent conversation on the child's
 opening turn, a fresh retry can still receive the spawning request's saved images.
 If a Claude child forks again during its opening turn, the next child receives the
@@ -709,7 +720,7 @@ imageMode: "repeat"
 
 For path-based input, OpenClaw writes base64 images to temp files. If `imageArg` is set, those paths are passed as CLI args. If not, OpenClaw appends the file paths to the prompt (path injection), which works for CLIs that auto-load local files from plain paths.
 
-On the Gateway host, a Claude CLI fork can receive up to eight saved requester images as native image blocks, with or without a caption. If the child starts without a compatible native checkpoint, its first turn can still receive images from the spawning message and from steering the parent accepted during that turn. If a child delegates again during its first turn, the next child can receive the requester images it actually received, whether the first child resumed a checkpoint or started fresh. The child’s own images take priority. Numbered captions identify which requester images belong to each message, and the handoff lists the images actually attached so a missing image cannot shift a later correction. Recovered image messages keep their place among text turns, including when a saved checkpoint expires. Captions remain available even if none of their image files can be loaded. Requester images that do not fit are omitted; file paths mentioned in history are not reopened.
+On the Gateway host, a Claude CLI fork can receive up to eight saved requester images as native image blocks, with or without a caption. If the child starts without a compatible native checkpoint, its first turn can still receive images from the spawning message and from steering the parent accepted during that turn. If a child delegates again during its first turn, the next child can receive the requester images it actually received, whether the first child resumed a checkpoint or started fresh. A fork can also recover saved images from stopped turns with a partial reply. The child’s own images take priority, followed by images from the spawning request. Numbered captions identify which requester images belong to each message, and the handoff lists the images actually attached so a missing image cannot shift a later correction. Recovered image messages keep their place among text turns, including when a saved checkpoint expires. Captions remain available even if none of their image files can be loaded. Requester images that do not fit are omitted; file paths mentioned in history are not reopened.
 
 Images come from the current turn's attachments and explicit image references, including reply-to media supplied by the channel. Image paths in injected conversation history or runtime context do not become new attachments on later text-only turns. Starting a new session with `/new` still clears the native conversation binding.
 

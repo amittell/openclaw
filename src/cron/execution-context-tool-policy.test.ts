@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/users.js";
 import { AUTOMATIONS_TOOL_NAME } from "../agents/tools/automations-tool-name.js";
 import type { AnyAgentTool } from "../agents/tools/common.js";
 import { useWidgetHarness } from "../canvas/widget-tool.test-support.js";
 import { setRuntimeConfigSnapshot } from "../config/config.js";
 import { replaceSessionEntrySync } from "../config/sessions/session-accessor.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import { prepareUserProfileCatalog } from "../state/user-profile-list.js";
+import { ensureGatewayOwnerProfile } from "../state/user-profiles.js";
 import type { CronStoredJob } from "./types.js";
 
 const gateway = vi.hoisted(() => ({
@@ -34,25 +37,12 @@ vi.mock("../agents/tools/gateway.js", async (importOriginal) => ({
   },
 }));
 
-vi.mock("../state/user-profile-list.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../state/user-profile-list.js")>()),
-  captureResidentUserProfileAccess: (profileId: string) => ({
-    assertCurrent: () => {},
-    readCurrentFacts: () => ({
-      profileId,
-      emails: [],
-      assignedRole: null,
-      githubLogin: null,
-      openclawIdAccountIds: [],
-    }),
-  }),
-}));
-
 const { consumeCronNextCheckProposal } = await import("../infra/agent-run-registry.automation.js");
 const { claimAgentRunContext, releaseAgentRunContext } =
   await import("../infra/agent-run-registry.js");
 const { resolveAdmittedRunActiveAssertion } = await import("../agents/admitted-run-context.js");
 const { createOpenClawCodingToolsInternalAsync } = await import("../agents/agent-tools.js");
+const { resolveMcpLoopbackScopedTools } = await import("../gateway/mcp-http.runtime.js");
 const { resolveGatewayScopedTools } = await import("../gateway/tool-resolution.js");
 const { admitScheduledOccurrence } = await import("./execution-context-admission.js");
 const { resolveScheduledSenderBit } = await import("./execution-context-registry.js");
@@ -60,7 +50,7 @@ const { prepareCronRunAdmission } = await import("./run-admission.js");
 
 const PARENT_KEY = "agent:main:dashboard:parent";
 const RUN_KEY = "agent:main:cron:job-1:run:s1";
-const PROFILE = { type: "human", source: "profile", id: "profile-requester" } as const;
+const PROFILE = { type: "human", source: "profile", id: GATEWAY_OWNER_PROFILE_ID } as const;
 const CFG: OpenClawConfig = {};
 const SCOPE_ERROR = "Automations tool is restricted to the current automation.";
 const dispatched = () => gateway.dispatches.map((call) => call.method);
@@ -121,8 +111,12 @@ const RUNS = [
 
 useWidgetHarness();
 
-beforeEach(() => {
+let releaseProfiles: (() => void) | undefined;
+
+beforeEach(async () => {
   setRuntimeConfigSnapshot(CFG);
+  ensureGatewayOwnerProfile(null);
+  releaseProfiles = (await prepareUserProfileCatalog()).release;
   gateway.dispatches.length = 0;
   gateway.holdGet = undefined;
   replaceSessionEntrySync(
@@ -133,6 +127,11 @@ beforeEach(() => {
     { sessionKey: RUN_KEY },
     { sessionId: "run-session", updatedAt: Date.now() },
   );
+});
+
+afterEach(() => {
+  releaseProfiles?.();
+  releaseProfiles = undefined;
 });
 
 const settles: (() => void)[] = [];
@@ -330,16 +329,53 @@ describe("scheduled automations scope", () => {
     });
   });
 
-  it("a run whose tool cap excludes automations cannot call it on either runtime", async () => {
-    const run = await admitRun(job({ ...linked, createdActor: PROFILE }), RUN_KEY, [
-      "sessions_list",
-    ]);
-    for (const tools of [await embeddedTools(run), await cliTools(run)]) {
-      const automations = tools.find((tool) => tool.name === AUTOMATIONS_TOOL_NAME);
-      if (automations) {
-        const result = await automations.execute("probe", { action: "status" });
-        expect((result.details as { gated?: boolean } | undefined)?.gated).toBe(true);
-      }
+  async function cliCatalog(run: Run) {
+    return resolveMcpLoopbackScopedTools({
+      cfg: CFG,
+      admittedRunContext: run.admitted,
+      context: {
+        sessionKey: run.runKey,
+        sessionId: run.runKey === PARENT_KEY ? "parent-session" : "run-session",
+        runId: "run-1",
+        senderIsOwner: false,
+        toolsAllow: run.toolsAllow,
+      },
+    });
+  }
+
+  const checkTools = ["web_search", "web_fetch", "read", "exec"];
+
+  it.each([
+    { cap: checkTools, expected: "read" },
+    { cap: ["exec"], expected: "exec" },
+  ])("omits automations from both isolated catalogs for $cap", async ({ cap, expected }) => {
+    const run = await admitRun(job({ ...linked, createdActor: PROFILE }), RUN_KEY, cap);
+    claimAutomationRun(run);
+    expect((await embeddedTools(run)).map((tool) => tool.name)).not.toContain(
+      AUTOMATIONS_TOOL_NAME,
+    );
+    const { toolSchema } = await cliCatalog(run);
+    const names = toolSchema.map((tool) => tool.name);
+    expect(names).toContain(expected);
+    expect(names).not.toContain(AUTOMATIONS_TOOL_NAME);
+    expect(dispatched()).toEqual([]);
+  });
+
+  it("keeps automations in a shared CLI catalog and refuses calls outside the cap", async () => {
+    const run = await admitRun(
+      job({ sessionTarget: `session:${PARENT_KEY}` }),
+      PARENT_KEY,
+      checkTools,
+    );
+    claimAutomationRun(run);
+    const { toolSchema, tools } = await cliCatalog(run);
+    expect(toolSchema.map((tool) => tool.name)).toContain(AUTOMATIONS_TOOL_NAME);
+    const automations = tools.find((tool) => tool.name === AUTOMATIONS_TOOL_NAME);
+    expect(automations).toBeDefined();
+    for (const args of [{ action: "status" }, { action: "record_result", outcome: "no_change" }]) {
+      await expect(automations!.execute("probe", args)).resolves.toMatchObject({
+        details: { gated: true },
+      });
     }
     expect(dispatched()).toEqual([]);
   });

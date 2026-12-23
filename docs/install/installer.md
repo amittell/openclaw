@@ -248,9 +248,9 @@ can still start a stopped Gateway.
     - npm-prefix and daemon-status checks use a default five-second timeout; completed checks return without waiting for that deadline.
     - For an unconfigured install, starts onboarding before doctor or gateway checks. With `--no-onboard` or no TTY, it prints the command to finish setup later.
     - Uses the installed CLI’s active config path, including trusted runtime `.env` overrides, to distinguish a configured install from a fresh one. When a custom configuration leaves native service management to its owner, the installer reports that the service was left unchanged and nothing needs fixing.
-    - For a configured install, runs repair Doctor and refreshes the Gateway service when the install owns it, keeping its recorded `--port`. On Linux, an enabled but inactive service stays stopped. If the installed CLI supports refreshing its files without starting, the installer refreshes them; otherwise it leaves them unchanged. An enabled, running service still restarts, and an enabled, failed service can still start after repair. Upgrade repair failures are fatal; plugin update failures remain warnings.
+    - For configured installs, refreshes the owned Gateway service on its saved port and runs Doctor. On Linux, inactive services stay stopped, including when the CLI cannot refresh files without starting. Enabled running services restart; enabled failed services can start after repair. Doctor failures are fatal; plugin-update failures are warnings.
     - On macOS, refreshing a loaded Gateway keeps its settings for starting at login and restarting after exit (`RunAtLoad` and `KeepAlive`).
-    - After refreshing a running macOS or Linux service, the installer uses `openclaw gateway start` to wait for readiness before Doctor. This does not add another restart. Doctor and the final restart keep their normal maintenance waits.
+    - After service refresh, waits for readiness before Doctor. Linux npm installs converted by `openclaw update` use the release updater for new versions instead: prepare, activate once, verify the serving build. Stopped Gateways stage the installed version for their next start. This skips duplicate Doctor/plugin maintenance. Same-build reinstalls retain normal maintenance; downgrades, different builds at the same version, and rolled-back builds require an explicit update.
     - When `--verify` runs, it checks the installed version. If a config exists, it checks Gateway health only when that config selects the service. On Linux this includes running and failed services, and services waiting for systemd to restart them, even if they are disabled. The check does not enable or restart the service.
 
   </Step>
@@ -517,6 +517,8 @@ install unless Git already ignores them.
   <Step title="Refresh loaded gateway service">
     If a Gateway service is already loaded from that same prefix, the script runs
     `openclaw gateway install --force` with the service's recorded `--port`, if present.
+    For a converted npm install, an eligible newer installed package is prepared
+    through the release updater before activation, keeping the resident launcher.
     On Linux, a cleanly stopped service stays stopped and enabled: only its files are
     refreshed. Older CLIs that cannot refresh the files without starting the service
     leave its definition alone. Running services still restart, and a failed service

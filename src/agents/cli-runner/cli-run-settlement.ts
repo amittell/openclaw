@@ -3,6 +3,7 @@ import type { CliSessionBinding } from "../../config/sessions.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { resolveCompatibleCyberAccessProgram } from "../../shared/model-access-program.js";
+import { isInternalMessageChannel } from "../../utils/message-channel.js";
 import {
   hasAcceptedSessionSpawn,
   hasCompletionMessageSessionSpawn,
@@ -391,6 +392,7 @@ export function buildBlockedCliRunResult(params: {
       finalAssistantVisibleText: message,
       finalAssistantRawText: message,
       livenessState: "blocked",
+      providerStarted: false,
       terminalReply: sanitizeAgentRunTerminalReply(message),
       error: {
         kind: "hook_block",
@@ -462,6 +464,7 @@ export function buildCliDeliveredFailure(params: {
       durationMs: Date.now() - context.started,
       systemPromptReport: context.systemPromptReport,
       terminalReply,
+      providerStarted: true,
       stopReason: "error",
       error: { kind: "incomplete_turn", message, fallbackSafe: false },
       ...buildCliExecutionMetadata(context, { result: "error", reason: message }),
@@ -536,13 +539,26 @@ export function buildCliRunResult(params: {
   const { sourceReplyMirror } = preparedReply;
   const text = preparedReply.text;
   const finalAssistantVisibleText = preparedReply.finalMessageText ?? text;
+  let textParts = preparedReply.textParts ?? [text];
+  if (
+    assistantTranscriptOwned &&
+    assistantTranscriptIdempotencyKey &&
+    effectiveCliSessionId &&
+    output.resumeCheckpointId &&
+    !output.terminalInterruption &&
+    !output.yielded &&
+    preparedReply.finalMessageText !== undefined &&
+    isInternalMessageChannel(runParams.messageChannel ?? runParams.messageProvider)
+  ) {
+    textParts = textParts.with(textParts.length - 1, preparedReply.finalMessageText);
+  }
   const payloads =
     sourceReplyMirror.payloads.length > 0
       ? sourceReplyMirror.payloads
       : shouldSuppressCliAutomaticFinal(output, runParams, sourceReplyMirror.delivered)
         ? undefined
         : text
-          ? (preparedReply.textParts ?? [text]).flatMap((partText, assistantMessageIndex) =>
+          ? textParts.flatMap((partText, assistantMessageIndex) =>
               !partText
                 ? []
                 : assistantTranscriptOwned || output.textParts
@@ -718,6 +734,7 @@ export function buildCliRunResult(params: {
           }
         : {}),
       ...(output.toolSummary ? { toolSummary: output.toolSummary } : {}),
+      providerStarted: true,
       agentMeta: {
         sessionId: agentSessionId,
         provider: runParams.modelProvider ?? runParams.provider,

@@ -709,66 +709,14 @@ it("keeps namespace URLs in one immutable locale generation across rebuilds", as
   expect(changed.every((file) => !first.includes(file))).toBe(true);
 });
 
-async function buildLazyLocaleFixture() {
-  const { load } = await localeHooks([], true);
-  const assets = new Map<string, { fileName: string; source: string }>();
-  const result = await load.call(
-    {
-      addWatchFile: vi.fn(),
-      emitFile(asset: { fileName: string; source: string }) {
-        const ref = `asset${assets.size}`;
-        assets.set(ref, asset);
-        return ref;
-      },
-    } as never,
-    baseLocaleId,
-    {} as never,
-  );
-  if (typeof result !== "string") {
-    throw new Error("Expected generated locale source");
-  }
-  let executable = result;
-  for (const [ref, asset] of assets) {
-    executable = executable.replaceAll(
-      `import.meta.ROLLUP_FILE_URL_${ref}`,
-      JSON.stringify(dataModuleUrl(asset.source)),
-    );
-  }
-  return { assets, ...(await executeLocale(load, executable, true)) };
-}
-
-it("shares deferred page assets without eagerly registering sibling translations", async () => {
-  const source = {
-    common: { health: "Ready" },
-    chat: { title: "Chat".repeat(1000) },
-    activity: { title: "Activity".repeat(1000) },
-    devices: { title: "Devices".repeat(1000) },
-    channels: { title: "Channels".repeat(3500) },
-  };
-  await withSourceImport(
-    async () => catalogImport(source),
-    async () => {
-      const { assets, catalog, loadNamespace, loadAll } = await buildLazyLocaleFixture();
-      expect(assets.size).toBe(3);
-      const groups = [...assets.values()].filter((asset) => asset.fileName.includes("-group-"));
-      expect(groups).toHaveLength(1);
-      expect(Buffer.byteLength(groups[0]!.source)).toBeLessThanOrEqual(32 * 1024);
-      expect(catalog).toEqual({ common: source.common });
-      await loadNamespace("activity");
-      expect(catalog).toEqual({ common: source.common, activity: source.activity });
-      await loadNamespace("devices");
-      expect(catalog.devices).toEqual(source.devices);
-      await loadAll();
-      expect(catalog).toEqual(source);
-    },
-  );
-});
-
 it("packs small optional dictionaries without installing their siblings", async () => {
   const source = {
     common: { health: "Ready" },
     chat: { title: "Chat" },
     activity: { title: "Activity ".repeat(500) },
+    usage: { title: "Usage ".repeat(950) },
+    agents: { title: "Agents ".repeat(8000) },
+    channels: { title: "Channels ".repeat(6300) },
     skillGroups: { title: "Groups ".repeat(300) },
     skillStatus: { title: "Status ".repeat(300) },
     nativeLinkMenu: { title: "Links ".repeat(400) },
@@ -777,19 +725,57 @@ it("packs small optional dictionaries without installing their siblings", async 
   await withSourceImport(
     async () => catalogImport(source),
     async () => {
-      const { assets, catalog, loadNamespace, loadAll } = await buildLazyLocaleFixture();
-      expect(assets.size).toBe(4);
-      for (const asset of assets.values()) {
-        if (asset.fileName.includes("-group-")) {
-          expect(Buffer.byteLength(asset.source)).toBeLessThanOrEqual(8 * 1024);
-        }
+      const { load } = await localeHooks([], true);
+      const assets = new Map<string, { fileName: string; source: string }>();
+      const result = await load.call(
+        {
+          addWatchFile: vi.fn(),
+          emitFile(asset: { fileName: string; source: string }) {
+            const ref = `asset${assets.size}`;
+            assets.set(ref, asset);
+            return ref;
+          },
+        } as never,
+        baseLocaleId,
+        {} as never,
+      );
+      if (typeof result !== "string") {
+        throw new Error("Expected generated locale source");
       }
+      expect(assets.size).toBe(5);
+      let executable = result;
+      for (const [ref, asset] of assets) {
+        if (asset.fileName.includes("-group-")) {
+          const medium = asset.source.includes("export const activity =");
+          const large = asset.source.includes("export const agents =");
+          expect(Buffer.byteLength(asset.source)).toBeLessThanOrEqual(
+            (large ? 120 : medium ? 32 : 8) * 1024,
+          );
+          if (large) {
+            expect(asset.source).toContain("export const channels =");
+          }
+          if (medium) {
+            expect(asset.source).toContain("export const usage =");
+          }
+        }
+        executable = executable.replaceAll(
+          `import.meta.ROLLUP_FILE_URL_${ref}`,
+          JSON.stringify(dataModuleUrl(asset.source)),
+        );
+      }
+      const { catalog, loadNamespace, loadAll } = await executeLocale(load, executable, true);
       expect(catalog).toEqual({ common: source.common });
       await loadNamespace("skillGroups");
       expect(catalog.skillGroups).toEqual(source.skillGroups);
       expect(catalog.skillStatus).toBeUndefined();
       expect(catalog.chat).toBeUndefined();
       expect(catalog.activity).toBeUndefined();
+      await loadNamespace("activity");
+      expect(catalog.activity).toEqual(source.activity);
+      expect(catalog.usage).toBeUndefined();
+      await loadNamespace("agents");
+      expect(catalog.agents).toEqual(source.agents);
+      expect(catalog.channels).toBeUndefined();
       await loadAll();
       expect(catalog).toEqual(source);
     },

@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1381,15 +1382,28 @@ async function findPublicationArtifactSource(
               : "full-release-artifact-receipt-" + producer.id + "-" + producer.run_attempt;
           const artifacts = client.getRunArtifacts(String(producer.id));
           const matches = artifacts.filter((artifact) => artifact.name === name);
-          return (
-            matches.length === 1 &&
-            matches[0].expired === false &&
-            Date.parse(matches[0].expires_at) > Date.now()
-          );
+          if (
+            matches.length !== 1 ||
+            matches[0].expired !== false ||
+            !(Date.parse(matches[0].expires_at) > Date.now())
+          ) {
+            return undefined;
+          }
+          const digest = matches[0].digest;
+          return {
+            name,
+            digest:
+              typeof digest === "string" && /^sha256:[a-f0-9]{64}$/u.test(digest)
+                ? digest
+                : "unavailable",
+          };
         }),
       );
-      if (available.every((result) => result.status === "fulfilled" && result.value)) {
-        return { runId, runAttempt: Number(parent.run_attempt) };
+      const archives = available.flatMap((result) =>
+        result.status === "fulfilled" && result.value ? [result.value] : [],
+      );
+      if (archives.length === producers.length) {
+        return { pin: { runId, runAttempt: Number(parent.run_attempt) }, archives };
       }
     } catch (error) {
       console.warn(
@@ -2437,6 +2451,25 @@ function previewEvidenceReuse({
   }
 }
 
+// Retained artifact discovery parses the frozen workflow in a detached checkout without dependencies.
+function prepareReleaseVerifierYaml(worktree: string) {
+  const manifest = JSON.parse(readFileSync(join(worktree, "package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+  };
+  const pinned = manifest.dependencies?.yaml;
+  if (!pinned) {
+    return;
+  }
+  const yamlManifest = fileURLToPath(import.meta.resolve("yaml/package.json"));
+  const { version } = JSON.parse(readFileSync(yamlManifest, "utf8")) as { version: string };
+  if (pinned !== version) {
+    throw new Error(`Release verifier requires yaml ${pinned}, but the controller has ${version}.`);
+  }
+  const modules = join(worktree, "node_modules");
+  mkdirSync(modules);
+  symlinkSync(dirname(yamlManifest), join(modules, "yaml"), "junction");
+}
+
 function verifyReleaseEvidence(
   parentRunId: string,
   workflowSha: string,
@@ -2448,6 +2481,7 @@ function verifyReleaseEvidence(
     run("git", ["worktree", "add", "--detach", verifierWorktree, workflowSha], {
       stdio: ["ignore", "ignore", "inherit"],
     });
+    prepareReleaseVerifierYaml(verifierWorktree);
     const verifier = releaseEvidenceVerifierPath(verifierWorktree);
     const evidence: unknown = JSON.parse(
       run(process.execPath, [
@@ -2788,15 +2822,19 @@ async function main() {
           aggregatePreview ?? "",
         )
       ) {
-        const pinned = JSON.stringify(source);
+        const pinned = JSON.stringify(source.pin);
         selection = resolveDispatchSelection(workflowSha, {
           ...dispatchInputs,
           publication_artifact_source_json: pinned,
         });
         dispatchInputs.publication_artifact_source_json = pinned;
         console.log(
-          `Pinned publication artifacts: https://github.com/${REPOSITORY}/actions/runs/${source.runId} (attempt ${source.runAttempt})`,
+          `Pinned publication artifacts: https://github.com/${REPOSITORY}/actions/runs/${source.pin.runId} (attempt ${source.pin.runAttempt})`,
         );
+        console.log(`Pinned upgrade baselines: ${JSON.stringify(baselines)}`);
+        for (const { name, digest } of source.archives) {
+          console.log(`Producer metadata (pending hosted verification): ${name} archive=${digest}`);
+        }
       }
     } catch (error) {
       console.warn(

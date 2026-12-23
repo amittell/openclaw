@@ -16,6 +16,7 @@ import type {
   ModelFallbackRouteResolution,
 } from "../model-fallback.types.js";
 import type { ModelManifestNormalizationContext } from "../model-ref-shared.js";
+import type { RunEntryGoalUsage } from "./run-entry-goal-usage.js";
 import type {
   RunEntryCandidatePlan,
   RunEntryCandidateRoute,
@@ -44,6 +45,7 @@ export type ResolvedRunEntryModelSelection = {
 } & Pick<PluginHookBeforeModelResolveResult, "fallbacksOverride">;
 
 export type RunEntryCandidateOptions = ModelFallbackProbeOptions & {
+  previousAttempts?: readonly FallbackAttempt[];
   resolvedModelSelection?: ResolvedRunEntryModelSelection;
   modelFallbacksOverride?: string[];
   agentHarnessRuntimeOverride: string | undefined;
@@ -53,6 +55,7 @@ export type RunEntryCandidateOptions = ModelFallbackProbeOptions & {
   authProfileFailurePolicy?: AuthProfileFailurePolicy;
   cyberAccessProgram?: "daybreak_blue";
   authProfileId?: string;
+  observeMeteredPhase?: (phase: string) => void;
   classifyResult: (result: EmbeddedAgentRunResult) => ModelFallbackResultClassification;
   isFinalFallbackAttempt?: boolean;
   isFallbackRetry: boolean;
@@ -61,7 +64,7 @@ export type RunEntryCandidateOptions = ModelFallbackProbeOptions & {
   onContextEngineTurnCandidate: (facts: ContextEngineTurnAttemptFacts) => void;
 };
 
-export type EmbeddedAgentRunEntryResult<T extends EmbeddedAgentRunResult> = {
+export type EmbeddedAgentRunEntryResult<T extends EmbeddedAgentRunResult> = RunEntryGoalUsage & {
   outcome: "completed" | "exhausted";
   result: T;
   provider: string;
@@ -72,6 +75,7 @@ export type EmbeddedAgentRunEntryResult<T extends EmbeddedAgentRunResult> = {
 };
 
 export type EmbeddedAgentRunEntryParams<T extends EmbeddedAgentRunResult> = {
+  goalUsage?: RunEntryGoalUsage;
   preparedRunAdmission?: PreparedAgentRunAdmission;
   implicitChildSettlement?: "turn-end";
   modelResolve?: RunEntryModelResolve;
@@ -121,6 +125,8 @@ export type EmbeddedAgentRunEntryParams<T extends EmbeddedAgentRunResult> = {
         reconcile: (candidate: { provider: string; model: string }) => Promise<void>;
       };
   abortSignal?: AbortSignal;
+  /** Private completion exchanges stay in the model transcript but out of user-facing history. */
+  privateCompletion?: true;
   onFallbackStep?: (step: ModelFallbackStepFields) => void | Promise<void>;
   onAcceptedTerminal?: () => void | (() => void) | Promise<void | (() => void)>;
   runCandidate: (provider: string, model: string, options: RunEntryCandidateOptions) => Promise<T>;

@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import type { AgentRunTerminalOutcome } from "../../agents/agent-run-terminal-outcome.types.js";
 import { decodeRequesterOrigin, type RequesterOrigin } from "../../agents/requester-origin.js";
+import type { ScriptWakeOrigin } from "../../auto-reply/reply/session-event-contract.js";
 import {
   normalizeMessageClientSources,
   readMessageClientSources,
@@ -13,6 +15,7 @@ import {
   assertAgentRunLifecycleGenerationCurrent,
 } from "../../infra/agent-events.js";
 import { observeDiagnosticsTimelinePhases } from "../../infra/diagnostics-timeline.js";
+import { scheduledNoticeWrites } from "../../infra/scheduled-notice.js";
 import { hasSqliteWorkerOutcomeUnknown } from "../../infra/sqlite-worker-contract.js";
 import { cancelSelfSnoozeForUserInput } from "../../sessions/session-self-snooze.js";
 import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
@@ -27,6 +30,7 @@ import {
   resolveCommittedPendingInputRequestHash,
   resolvePendingInputReplayRequest,
   matchesSessionPendingInputRequest,
+  sourceTurnMediaRequestHash,
   type PendingInputRequest,
 } from "./session-accessor.pending-input-request.js";
 import {
@@ -77,6 +81,7 @@ import {
   isRetryableSessionPendingInputEndCause,
   parseSessionPendingInputMessage,
 } from "./session-pending-input-value.js";
+import type { SessionPendingInputRow } from "./session-pending-input.types.js";
 import type { PreparedSessionMentionInvitation } from "./session-sharing-authority.types.js";
 import {
   runWithSessionSourceScope,
@@ -123,7 +128,7 @@ function ownerReceipt(
   queuedReplay?: true,
   requestHash?: string,
 ): SessionPendingInputReceipt {
-  const message = parseSessionPendingInputMessage(owner.messageJson);
+  const message = parseSessionPendingInputMessage(owner.messageJson, owner.redeliveredMedia);
   owner.requesterOrigin ??= decodeRequesterOrigin(message["__openclaw"]?.requesterOrigin);
   const receipt: SessionPendingInputReceipt = {
     get state() {
@@ -211,6 +216,7 @@ export function bindSessionPendingInputSources(
   const aggregateInputId = randomUUID();
   const aggregateOwner: SessionPendingInputOwner = {
     ...first,
+    redeliveredMedia: undefined,
     assertCurrent: assertSessionPendingInputLifetimeCurrent.bind(undefined, first),
     assertMentionInvitationCurrent: undefined,
     authority: undefined,
@@ -239,10 +245,17 @@ type PendingInputStageOptions = PendingInputRequest & {
   onCommitted?: (receipt: SessionPendingInputReceipt) => void;
   authority?: SessionPendingInputAuthority;
   recoverySource?: origin.QueuedOperatorRecoverySource;
+  scriptWakeOrigin?: ScriptWakeOrigin;
+  recoverQueuedInput?: Pick<SessionPendingInputRow, "input_id" | "request_hash" | "message_json">;
   trackCompletion?: boolean;
   retryCancelled?: boolean;
   reattachInputId?: string;
   reclaimCancelledSourceTurn?: boolean;
+  sourceMedia?: {
+    identities: unknown[];
+    legacyIdentities?: unknown[];
+    locations: NonNullable<SessionPendingInputOwner["redeliveredMedia"]>;
+  };
   assertCurrent: () => void;
   assertFreshInputCurrent?: SessionSourceAssertion;
   assertAdmittedCurrent?: () => void;
@@ -428,9 +441,22 @@ async function stagePreparedPendingInput(
     if (!current) {
       return undefined;
     }
+    const recovery = options.recoverQueuedInput;
+    if (
+      recovery &&
+      (existing?.state !== "queued" ||
+        existing.input_id !== recovery.input_id ||
+        existing.request_hash !== recovery.request_hash ||
+        existing.message_json !== recovery.message_json ||
+        existing.consumed_event_id != null ||
+        previous ||
+        committed)
+    ) {
+      return undefined;
+    }
     const replayRequest = resolvePendingInputReplayRequest(preparedRequest, previous ?? existing);
     const { message, stableMessage, owed } = replayRequest;
-    let requestHash = replayRequest.requestHash;
+    let requestHash = recovery?.request_hash ?? replayRequest.requestHash;
     if (previous && (previous.request_hash !== requestHash || previous.run_id !== options.runId)) {
       throw new Error("Input completion idempotency key conflicts with the accepted input");
     }
@@ -451,13 +477,47 @@ async function stagePreparedPendingInput(
         );
       }
     };
-    const reclaimsCancelledSourceTurn =
+    const cancelledSourceTurn =
       options.reclaimCancelledSourceTurn === true &&
       !previous &&
       existing?.state === "cancelled" &&
       isRetryableSessionPendingInputEndCause(existing.end_cause) &&
-      existing.consumed_event_id == null &&
-      existing.request_hash === requestHash;
+      existing.consumed_event_id == null
+        ? existing
+        : undefined;
+    let redeliveredMedia: SessionPendingInputOwner["redeliveredMedia"];
+    if (
+      options.reclaimCancelledSourceTurn &&
+      options.sourceMedia &&
+      !options.requestFingerprint &&
+      !previous &&
+      (fresh ||
+        cancelledSourceTurn ||
+        (existing?.run_id === options.runId &&
+          isDeepStrictEqual(
+            parseSessionPendingInputMessage(existing.message_json)["__openclaw"]?.media,
+            message["__openclaw"]?.media,
+          )))
+    ) {
+      let sourceHash = sourceTurnMediaRequestHash(message, options.sourceMedia.identities);
+      // Older mixed-media receipts hashed host-staged entries as exact facts.
+      if (!fresh && sourceHash !== existing?.request_hash && options.sourceMedia.legacyIdentities) {
+        const legacyHash = sourceTurnMediaRequestHash(
+          message,
+          options.sourceMedia.legacyIdentities,
+        );
+        if (legacyHash === existing?.request_hash) {
+          sourceHash = legacyHash;
+        }
+      }
+      if (fresh || sourceHash === existing?.request_hash) {
+        requestHash = sourceHash;
+        if (cancelledSourceTurn) {
+          redeliveredMedia = options.sourceMedia.locations;
+        }
+      }
+    }
+    const reclaimsCancelledSourceTurn = cancelledSourceTurn?.request_hash === requestHash;
     const reopensCancelled =
       existing?.state === "cancelled" &&
       ((options.retryCancelled === true && existing.end_cause !== "user-stop") ||
@@ -476,6 +536,7 @@ async function stagePreparedPendingInput(
       const canRetry =
         options.trackCompletion ||
         owed ||
+        recovery !== undefined ||
         (existing.state === "queued" && options.reattachInputId === existing.input_id);
       if (
         (!options.requestFingerprint && !canRetry && !reclaimsCancelledSourceTurn) ||
@@ -674,9 +735,23 @@ async function stagePreparedPendingInput(
       existing && !owed ? undefined : options.assertFreshInputCurrent,
       async () => {
         phase.mark("persist.stage.message");
-        const prepareMessage = () => {
+        const assertMessageCurrent = () => {
           options.assertCurrent();
           options.assertFreshInputCurrent?.();
+        };
+        const beforeWrite =
+          fresh && options.prepareMessageAfterIdempotencyCheck
+            ? scheduledNoticeWrites.get(options.assertCurrent)
+            : undefined;
+        if (beforeWrite) {
+          assertMessageCurrent();
+          const pending = beforeWrite();
+          if (pending) {
+            await pending;
+          }
+        }
+        const prepareMessage = () => {
+          assertMessageCurrent();
           return options.prepareMessageAfterIdempotencyCheck!(message);
         };
         const prepared =
@@ -709,6 +784,7 @@ async function stagePreparedPendingInput(
             messageJson,
             originSourceJson:
               existing?.origin_source_json ??
+              (options.scriptWakeOrigin ? JSON.stringify(options.scriptWakeOrigin) : undefined) ??
               (options.recoverySource && options.recoverySource.kind !== "unavailable"
                 ? JSON.stringify(origin.decodeQueuedOperatorRecoverySource(options.recoverySource))
                 : undefined),
@@ -736,6 +812,7 @@ async function stagePreparedPendingInput(
               inputId: staged.input_id,
               transcriptInputId: staged.input_id,
               messageJson: staged.message_json,
+              redeliveredMedia,
               assertCurrent: () => {
                 store.assertCurrent();
                 assertAdmittedCurrent();

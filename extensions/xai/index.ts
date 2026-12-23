@@ -7,7 +7,10 @@ import type {
 } from "openclaw/plugin-sdk/plugin-entry";
 import { isProviderApiKeyConfiguredAsync } from "openclaw/plugin-sdk/provider-auth";
 import { runLiveProviderCatalog } from "openclaw/plugin-sdk/provider-catalog-live-runtime";
-import type { ProviderCatalogContext } from "openclaw/plugin-sdk/provider-catalog-shared";
+import {
+  applyProviderManifestModelDefaults,
+  type ProviderCatalogContext,
+} from "openclaw/plugin-sdk/provider-catalog-shared";
 import { defineSingleProviderPluginEntry } from "openclaw/plugin-sdk/provider-entry";
 import { readProviderJsonResponse } from "openclaw/plugin-sdk/provider-http";
 import {
@@ -339,23 +342,18 @@ function createLazyXSearchTool(ctx: OpenClawPluginToolContext) {
 }
 
 function xaiCatalogResult(provider: ModelProviderConfig, ctx: ProviderCatalogContext) {
-  const defaults = ctx.manifestModelDefaults?.models;
-  if (!defaults?.length) {
-    return { provider };
-  }
-  const models = provider.models.map((row, index) => {
-    const match = defaults.find(({ id }) => id === row.id);
-    if (
-      !match ||
-      row.inference?.chat === false ||
-      !row.compat?.thinkingLevels?.length ||
-      provider.models.some((other, i) => i !== index && other.id === row.id)
-    ) {
-      return row;
-    }
-    return { ...row, compat: { ...row.compat, ...match.compat } };
+  const models = ctx.manifestModelDefaults?.models.filter(({ id }) => {
+    const rows = provider.models.filter((row) => row.id === id);
+    const [row] = rows;
+    return (
+      rows.length === 1 &&
+      row?.inference?.chat !== false &&
+      Boolean(row?.compat?.thinkingLevels?.length)
+    );
   });
-  return { provider: { ...provider, models } };
+  return {
+    provider: models?.length ? applyProviderManifestModelDefaults(provider, { models }) : provider,
+  };
 }
 
 export default defineSingleProviderPluginEntry({

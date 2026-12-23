@@ -161,7 +161,6 @@ function expectAuthOverride(
   entry: SessionEntry,
   expected: {
     profile: string | undefined;
-    source?: string;
     compactionCount?: number;
   },
 ) {
@@ -171,7 +170,7 @@ function expectAuthOverride(
     entry.authProfileOverrideCompactionCount,
   ]).toEqual([
     expected.profile,
-    expected.profile === undefined ? undefined : (expected.source ?? "user"),
+    expected.profile === undefined ? undefined : "user",
     expected.profile === undefined ? undefined : expected.compactionCount,
   ]);
 }
@@ -1118,6 +1117,18 @@ describe("gateway sessions patch", () => {
     });
 
     expectPatchError(result, 'thinkingLevel "medium" is not supported');
+  });
+
+  test("accepts a thinking level supported only by the active fallback", async () => {
+    const selectedModel = "gmn/gpt-5.4";
+    const activeModel = "openai/gpt-5.5";
+    const entry = await patchOk({
+      cfg: modelConfig(selectedModel),
+      mainEntry: { fallbackNotice: { kind: "active", selectedModel, activeModel } },
+      thinkingLevel: "xhigh",
+      loadGatewayModelCatalog: loadCatalog(selectedModel, activeModel),
+    });
+    expect(entry.thinkingLevel).toBe("xhigh");
   });
 
   test("validates global patches against the selected agent", async () => {

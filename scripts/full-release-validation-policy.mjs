@@ -65,7 +65,7 @@ function validateReleaseAdvisoryJobs(value, expected = []) {
 
 export function validateReleaseManifestAdvisoryJobs(
   manifest,
-  { deferWaiverPolicy = false, waiverPolicy } = {},
+  { deferWaiverPolicy = false, waiverPolicy, authenticatedEvidence } = {},
 ) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
     throw new Error("Release advisory manifest is invalid");
@@ -77,6 +77,23 @@ export function validateReleaseManifestAdvisoryJobs(
       Array.isArray(manifest.childEvidence))
   ) {
     throw new Error("Release advisory child evidence is invalid");
+  }
+  if (manifest.receiptRecovery !== undefined) {
+    if (
+      manifest.childEvidence !== undefined ||
+      !manifest.receiptRecovery ||
+      authenticatedEvidence?.current?.workflowRefProof !== "receipt-backed-recovery-v1" ||
+      !isDeepStrictEqual(authenticatedEvidence.current.manifest, manifest) ||
+      !Array.isArray(manifest.advisoryJobs)
+    ) {
+      throw new Error(
+        "Release advisories require matching authenticated receipt recovery evidence",
+      );
+    }
+    return validateReleaseAdvisoryJobs(
+      manifest.advisoryJobs,
+      authenticatedEvidence.children.flatMap((child) => child.advisoryJobs),
+    );
   }
   const normalCi = manifest.childEvidence?.normalCi;
   if (normalCi !== undefined) {
@@ -1622,6 +1639,9 @@ function validatePlanSourceAdmission(plan, expected) {
 
 function validateCandidatePlanBinding(plan, expectedCandidateRequest) {
   const request = validateRecordedFullReleaseCandidateRequest(plan.candidateRequest);
+  if (request.packageOnly && plan.rerunGroup !== "build-only") {
+    throw new Error("Package-only release candidate requires a build-only execution plan");
+  }
   if (plan.qualificationCoverage) {
     const baselines = validateQualificationBaselines(
       JSON.parse(plan.sourceAdmission.coverage.qualification_baselines_json),
@@ -1890,8 +1910,20 @@ export function planReleaseChildRerun({ childKey, jobs }) {
     return { failed, jobName: npmLeaf[0], mode: "single-job" };
   }
   if (failed.length !== 1) {
+    const gate = "openclaw/ci-gate";
+    const primary = failed.filter(
+      (name) => name !== gate && name !== FULL_RELEASE_CHILD_EVIDENCE_JOB,
+    );
+    const dependency =
+      childKey === "normalCi" &&
+      failed.length === 2 &&
+      failed.includes(gate) &&
+      primary.length === 1 &&
+      blockingJobs.every((job) => job.conclusion === "failure")
+        ? `1 primary failure: ${primary[0]} -> ${gate} must be recomputed; `
+        : "";
     throw new Error(
-      `${childKey} has ${failed.length} blocking failed jobs; refusing a multi-job rerun because GitHub can create persistent duplicate jobs. Start a fresh all-group FRV instead`,
+      `${childKey} has ${failed.length} blocking failed jobs; ${dependency}refusing a multi-job rerun because GitHub can create persistent duplicate jobs. Start a fresh all-group FRV instead`,
     );
   }
   return { failed, jobName: failed[0], mode: "single-job" };

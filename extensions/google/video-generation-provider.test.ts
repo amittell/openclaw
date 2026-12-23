@@ -153,9 +153,7 @@ describe("google video generation provider", () => {
     await expect(run("other/video", "first_frame")).rejects.toThrow(
       "No video-generation provider registered for other",
     );
-    await expect(run(omni, "last_frame")).rejects.toThrow(
-      "does not support the last_frame image role",
-    );
+    await expect(run(omni, "last_frame")).rejects.toThrow("does not support image role last_frame");
     expect(calls).toEqual([]);
 
     await expect(run(omni, "first_frame")).resolves.toMatchObject({ provider: "google" });
@@ -170,6 +168,9 @@ describe("google video generation provider", () => {
     const provider = googleVideoGenerationProvider;
     expectExplicitVideoGenerationCapabilities(provider);
     expect(provider.defaultModel).toBeUndefined();
+    expect(provider.capabilities.imageToVideo).toMatchObject({
+      supportedImageRoles: ["first_frame", "reference_image"],
+    });
     expect(provider.models).toEqual(["gemini-omni-1.2-flash"]);
     expect(provider.capabilities.generate).toMatchObject({
       maxDurationSeconds: 15,

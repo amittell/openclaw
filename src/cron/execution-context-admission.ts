@@ -253,6 +253,7 @@ export async function admitScheduledOccurrence(
       try {
         const requesterAdmission =
           !operatorSourceRequester &&
+          !run.operatorAuthority &&
           (requester?.kind === "channel" || requester?.kind === "profile")
             ? await admitScheduledRequesterGrant(
                 await captureRuntimeConfigAsyncReader()(),
@@ -284,7 +285,10 @@ export async function admitScheduledOccurrence(
             : requesterAdmission?.grant.owner,
         );
         requesterCeiling = requesterAdmission?.ceiling;
-        result = buildScheduledExecutionContext(job, facts);
+        result = buildScheduledExecutionContext(
+          job,
+          run.operatorAuthority ? { ...facts, operatorGrant: run.operatorAuthority.grant } : facts,
+        );
         if (
           result.status === "ready" &&
           (params.trigger === "cron" ||

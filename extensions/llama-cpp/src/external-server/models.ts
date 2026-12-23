@@ -94,6 +94,9 @@ function buildCompat(
 ): NonNullable<ModelDefinitionConfig["compat"]> {
   const caps = props?.chat_template_caps;
   return {
+    // Code Mode can add tools after provider normalization. Carry the server's
+    // grammar requirements through to the final request serializer.
+    toolSchemaProfile: "llamacpp",
     supportsStore: false,
     supportsDeveloperRole: false,
     supportsReasoningEffort: caps?.supports_reasoning_effort === true,
@@ -193,7 +196,7 @@ function readLlamaServerParameterCount(row: LlamaServerModelWire) {
     : undefined;
 }
 
-function isLlamaServerCatalogModel(
+export function isLlamaServerCatalogModel(
   row: LlamaServerModelWire,
 ): row is LlamaServerModelWire & { id: string } {
   return (

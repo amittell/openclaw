@@ -167,7 +167,7 @@ export async function resolveUpdateCommandAdmissionEnv(params: {
         invocationCwd: params.invocationCwd,
       });
       if (resolveGatewayNativeServiceIdentityConflict(env)) {
-        assertGatewayServiceManagementAllowedForUpdate(env);
+        assertGatewayServiceManagementAllowedForUpdate(env, inspected);
       }
     }
   }
@@ -393,7 +393,7 @@ export function createUpdateRunProgress(
 export function completeUpdateCommandRun(
   input: UpdateRunResult,
   run: UpdateCommandOptions["run"],
-  completion: { rolledBack?: boolean; downtimeMs?: number } = {},
+  completion: { rolledBack?: boolean; downtimeMs?: number; refusedPreview?: boolean } = {},
 ): UpdateRunResult {
   const result = normalizeUpdateFailureResult(normalizeControlPlaneUpdateResult(input));
   if (!run) {
@@ -469,12 +469,12 @@ export function completeUpdateCommandRun(
           ? "rolled-back"
           : result.status === "ok"
             ? "succeeded"
-            : result.status === "error"
+            : result.status === "error" && !completion.refusedPreview
               ? "failed"
               : "skipped",
         diagnostics: result,
         before: result.before,
-        reason: result.reason,
+        reason: completion.refusedPreview ? "dry-run" : result.reason,
         after: result.after,
         downtimeMs: completion.downtimeMs,
       },
@@ -558,8 +558,16 @@ export async function prepareUpdateCommand(opts: UpdateCommandOptions) {
       "Immutable installations require the native immutable openclaw update entry point.",
     );
   }
-  if (opts.sha !== undefined && installKind !== "git") {
-    throw new Error("--sha requires a Git checkout or an adopted immutable installation.");
+  if (opts.sha !== undefined) {
+    if (installKind !== "git") {
+      throw new Error("--sha requires a Git checkout or an adopted immutable installation.");
+    }
+    const { resolveTargetKind } = await import("../../update/target.js");
+    if (resolveTargetKind(installKind, requestedChannel ?? undefined) === "package") {
+      throw new Error(
+        `--sha cannot be used with --channel ${requestedChannel} because it switches to a package install.`,
+      );
+    }
   }
   if (!postCoreUpdateResume && opts.dryRun !== true && isGatewayExternallySupervised()) {
     throw new Error(formatExternalSupervisorUpdateRequired());

@@ -187,8 +187,6 @@ describe("Gateway catalog worker pool", () => {
   it.skipIf(Boolean(process.versions.bun))(
     "removes live nested worker routes on catalog retirement",
     async () => {
-      // Keep the source loader's persistent esbuild helper out of the catalog fleet.
-      // Every nested route created by the fixture must still be joined on retirement.
       vi.stubEnv("ESBUILD_WORKER_THREADS", "0");
       const probe = installCatalogWorkerProbe(`
       const { getEnvironmentData, setEnvironmentData, threadId, workerData, isInternalThread } = require("node:worker_threads");
@@ -289,7 +287,7 @@ describe("Gateway catalog worker pool", () => {
       });
       try {
         await refresh();
-        expect(process.env[envKey]).toBe(value);
+        expect(process.env[envKey]).toBeUndefined();
       } finally {
         restore();
       }

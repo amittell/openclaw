@@ -49,7 +49,12 @@ owner's time zone).
    progress. If an entry is ambiguous, verify its original time and normalize
    only that entry before continuing.
 2. **List.** `sessions_list` with `agentId` from Runtime, `archived: false` for
-   active only or `"all"` to include archived, and `excludeSubagents: true`. Follow
+   active only or `"all"` to include archived, and `excludeSubagents: true`.
+   Omit `activeOnly`: it filters for runs in progress, not unarchived chats.
+   Include idle conversations and completed cron sessions in the time window.
+   List across channels without `relationship`, `ownerId`, or `creatorId`:
+   an authorized chat need not be linked to the dashboard profile. If `visibility.mode`
+   is `self` or `tree`, report that limit with the final counts. Follow
    `nextOffset` and keep only rows whose `agentId` matches this agent and whose
    activity is inside the prompt's window. Exclude this run, sessions whose
    `displayName` or `label` starts with `Scribe · `. For each page, send all eligible keys
@@ -125,7 +130,29 @@ completed path with the same hash is already covered. Leave all originals intact
    If the workspace cannot be listed here, use `ls` and supply the selected
    paths in `files` in batches of up to 100. A sandbox can supply observed hashes.
 2. Read each pending file through its final page with `read`, following each
-   continuation. A daily note’s date dates its facts unless the text gives another.
+   continuation. A daily note’s filename dates the note and anchors relative
+   expressions in its text, not undated facts. Resolve relative dates against
+   that source date, never the import date, and preserve their precision.
+   For each resolved field, include `sourceRelativeDates` on its item, keyed
+   by that field (`occurred_at`, `due_at`, `valid_from`, or `expires_at`), with
+   the verbatim supporting phrase as `quote` and its exact relative
+   `expression`. Quote only the relevant event, not surrounding calendar dates
+   or other events. This applies in any source language. Only `occurred_at`
+   supports year/month precision. A commitment’s `due_at` needs a calendar day
+   or offset timestamp. Put resolved month/year-only deadlines in the claim
+   text and retain the original excerpt. Omit `due_at` and
+   `sourceRelativeDates.due_at`; do not invent a day or move the deadline to
+   `occurred_at`. Do not invent a time or time zone. `valid_from` and
+   `expires_at` still require source-supported UTC timestamps; omit them if
+   only a day is known.
+   Explicit event dates take precedence:
+   remembering an older event today does not date that event today.
+   When an explicit date matches the filename, quote it with the claim it
+   describes. Omit unstated dates, not supported relative dates. If a date is
+   unresolved, reread the file before completing it and retain the original
+   claim wording and supporting passage when correcting its date evidence.
+   Invalid relative evidence saves nothing from that call. Correct it and
+   resubmit the whole batch, not only the affected claim.
 3. Finish one source at a time. Call `knowledge_memory_import_progress` with
    `operation: "complete"`, the returned `file: {path, sha256}`, the final page’s
    `readReceipt`, and `result: {excerpt, items}`. Quote a verbatim passage from
@@ -142,5 +169,9 @@ completed path with the same hash is already covered. Leave all originals intact
    `end_line`. For previously retained files, use `evidence.source` as `source`
    in place of `filePath`.
    In both cases, complete with the original path and hash and the final page’s `readReceipt`.
-5. Follow each `nextAction`. Finish the other files if a source cannot be read
+5. Follow each `nextAction`. When it requests a saved-memory import, call
+   `knowledge_memory_import_progress` with `{"operation":"import_lancedb"}`.
+   Knowledge copies the selected agent’s saved rows directly. Do not supply claims,
+   excerpts or workspace files in that call. Keep any recovery instructions in the final report.
+   Finish the other files if a source cannot be read
    and report the gap. End with `done` only when all selected files are accounted for.

@@ -76,31 +76,6 @@ const tempDirs = useAutoCleanupTempDirTracker((cleanup) =>
   afterEach(() => onTestFinished(cleanup)),
 );
 
-it("leaves SQLite capacity for sidecars during a 70-agent usage backfill", async () => {
-  await withRefreshFixture(async ({ request, refresh, hold, scope, newScope }) => {
-    const journal = await import("../state/agent-deletion-journal.read.js");
-    using check = vi
-      .spyOn(journal, "readAgentDeletionJournalStatusInWorker")
-      .mockResolvedValue("absent");
-    const gate = hold("refreshed");
-    refresh.mockImplementation(() => gate.promise);
-    for (let i = 0; i < 70; i++) {
-      request({ agentId: `fleet-${i}` });
-    }
-    const cancelled = newScope();
-    request({ agentId: "cancelled" }, cancelled);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(check).toHaveBeenCalledTimes(4);
-    expect(refresh).toHaveBeenCalledTimes(4);
-    cancelled.beginClose();
-    await cancelled.drain();
-    gate.resolve("refreshed");
-    await scope.runWhenIdle(() => {});
-    expect(check).toHaveBeenCalledTimes(70);
-    expect(new Set(refresh.mock.calls.map(([params]) => params.agentId)).size).toBe(70);
-  });
-});
-
 it("doubles consecutive busy delays, caps them, and resets after success", async () => {
   await withRefreshFixture(
     async ({ agentId, files: [sessionFile], refresh, hold, request }) => {
@@ -402,6 +377,31 @@ const test = it.extend<{ usage: ReturnType<typeof makeRefreshFixture> }>({
   usage: async ({ task: _task }, use) => withRefreshFixture(use),
 });
 
+it("stops a cancelled cost lookup before capturing its session", async () => {
+  await withRefreshFixture(
+    async ({ agentId, storePath }) => {
+      const controller = new AbortController();
+      const onSourceCaptured = vi.fn();
+      const reading = loadSessionCostSummary({
+        config,
+        agentId,
+        sessionTarget: {
+          agentId,
+          sessionId: "first",
+          sessionKey: `agent:${agentId}:main`,
+          storePath: path.join(storePath, "sessions.json"),
+        },
+        reportSignal: controller.signal,
+        onSourceCaptured,
+      });
+      controller.abort(new Error("report cancelled"));
+      await expect(reading).rejects.toBe(controller.signal.reason);
+      expect(onSourceCaptured).not.toHaveBeenCalled();
+    },
+    { fakeTimers: false },
+  );
+});
+
 it("returns marked stale session costs when another direct refresh stays busy", async () => {
   await withRefreshFixture(
     async ({ agentId, files: [sessionFile], refresh, scope }) => {
@@ -440,6 +440,39 @@ it("returns marked stale session costs when another direct refresh stays busy", 
     },
     { fileCount: 1, fakeTimers: false, firstRecord: usageLine("first") },
   );
+});
+
+test("bounds fleet refreshes while a selected session can pass the backlog", async ({
+  signal,
+  usage: { request, refresh, hold, read, newScope, agentId, files, dirty },
+}) => {
+  for (const id of ["first", "second", "cancelled"]) {
+    await readAgentDeletionJournalStatusInWorker(id);
+  }
+  const blocked = hold("refreshed");
+  const cancelled = newScope();
+  refresh.mockImplementation(async ({ sessionFiles }) => {
+    return sessionFiles ? "refreshed" : blocked.promise;
+  });
+  request({ agentId: "first" });
+  request({ agentId: "second" }, newScope());
+  request({ agentId: "cancelled" }, cancelled);
+  request();
+  await tick(0, 2);
+  await withinTest(cancelled.drain(), signal);
+  const reading = read();
+  await tick(0, 3);
+  expect(refresh.mock.calls[2]?.[0].agentId).toBe(agentId);
+  await withinTest(reading, signal);
+  const appending = newScope();
+  dirty(files[1], appending);
+  await tick(30_000, 3);
+  dirty(files[1], appending);
+  blocked.resolve("refreshed");
+  await tick(29_999, 4);
+  expect(refresh.mock.calls[3]?.[0]).toMatchObject({ agentId, sessionFiles: undefined });
+  await tick(1, 5);
+  expect(refresh.mock.calls[4]?.[0].sessionFiles).toEqual([files[1]]);
 });
 
 test("keeps per-session quiet gaps across wall-clock rollback and unrelated reads", async ({

@@ -292,7 +292,7 @@ export async function runInstallSourceScan(params: {
 
 export async function installPluginDirectoryIntoExtensions(params: {
   sourceDir: string;
-  sourceInputPath?: string;
+  sourceArchivePath?: string;
   pluginId: string;
   manifestName?: string;
   version?: string;
@@ -381,7 +381,7 @@ export async function installPluginDirectoryIntoExtensions(params: {
   };
   const packageInstallParams = {
     sourceDir: params.sourceDir,
-    sourceInputPath: params.sourceInputPath,
+    sourceArchivePath: params.sourceArchivePath,
     targetDir: params.publishDependenciesOnly ? path.join(targetDir, "node_modules") : targetDir,
     publishDependenciesOnly: params.publishDependenciesOnly,
     mode: params.mode,

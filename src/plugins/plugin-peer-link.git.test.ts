@@ -5,19 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { refreshStartupPluginQuarantine } from "../commands/doctor-config-preflight-plugin-verification.js";
 import { maybeRepairPluginOpenClawHostLinks } from "../commands/doctor-plugin-host-links.js";
 import { repairInstalledOpenClawHostLinks } from "./plugin-peer-link.js";
-import { cleanupTrackedTempDirs, makeTrackedTempDir } from "./test-helpers/fs-fixtures.js";
+import { usePluginTempDir } from "./test-helpers/fs-fixtures.js";
 import { seedInstalledPluginIndex } from "./test-helpers/installed-plugin-index.js";
 
-const tempDirs: string[] = [];
-
-afterEach(() => {
+const makeTempDir = usePluginTempDir(afterEach, "openclaw-plugin-peer-link-git", () => {
   vi.unstubAllGlobals();
-  cleanupTrackedTempDirs(tempDirs);
 });
-
-function makeTempDir() {
-  return makeTrackedTempDir("openclaw-plugin-peer-link-git", tempDirs);
-}
 
 function writePackage(packageDir: string, manifest: Record<string, unknown>) {
   fs.mkdirSync(packageDir, { recursive: true });

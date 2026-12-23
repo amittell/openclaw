@@ -896,6 +896,19 @@ describe("FRV continuation preflight", () => {
     },
   );
 
+  it("explains the failed CI workload and required gate without admitting a narrow retry", () => {
+    const jobs = [job("checks-ui (3/3)", "failure"), job("openclaw/ci-gate", "failure")];
+    expect(() => planReleaseChildRerun({ childKey: "normalCi", jobs })).toThrow(
+      /1 primary failure: checks-ui \(3\/3\) -> openclaw\/ci-gate must be recomputed.*refusing a multi-job rerun.*fresh all-group FRV/,
+    );
+    expect(() =>
+      planReleaseChildRerun({
+        childKey: "normalCi",
+        jobs: [jobs[0]!, job("checks-ui (1/3)", "failure")],
+      }),
+    ).toThrow("2 blocking failed jobs; refusing a multi-job rerun");
+  });
+
   it("still refuses multiple independent npm failures plus their seal", () => {
     expect(() =>
       planReleaseChildRerun({
@@ -2017,6 +2030,7 @@ describe("FRV same-parent recovery", () => {
   );
 
   it("returns an accepted targeted-job receipt without following the new attempt", async () => {
+    const warning = vi.fn();
     const selected = child("normalCi", "101");
     const childRuns = new Map([["101", { attempt: 1, conclusion: "failure" }]]);
     const parent = { attempt: 1, conclusion: "failure" };
@@ -2042,6 +2056,11 @@ describe("FRV same-parent recovery", () => {
       continueFailed(plan([selected]), "77", client, {
         job: "normalCi:selected",
         noFollow: true,
+        log: (line: string) => {
+          if (line.includes("cancelling the rerun")) {
+            warning(line);
+          }
+        },
       }),
     ).resolves.toMatchObject({
       action: "rerun-accepted",
@@ -2058,6 +2077,8 @@ describe("FRV same-parent recovery", () => {
         sourceRunAttempt: 1,
       },
     });
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("normalCi run 101 attempt 1"));
+    expect(warning).toHaveBeenCalledBefore(client.rerunJob);
     expect(client.rerunJob).toHaveBeenCalledExactlyOnceWith(11);
     expect(client.rerunParent).not.toHaveBeenCalled();
     expect(client.verify).not.toHaveBeenCalled();

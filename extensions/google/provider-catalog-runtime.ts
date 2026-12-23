@@ -12,7 +12,6 @@ import {
   GOOGLE_GEMINI_MANIFEST_PROVIDER,
   GOOGLE_GEMINI_TEXT_MODEL_BY_ID,
   GOOGLE_GEMINI_TEXT_MODEL_IDS,
-  GOOGLE_GEMINI_COST,
   buildGoogleStaticCatalogProvider,
 } from "./provider-catalog.js";
 import {
@@ -66,8 +65,7 @@ function buildGoogleLiveModel(row: unknown): ModelDefinitionConfig | undefined {
     reasoning:
       typeof record.thinking === "boolean" ? record.thinking : (staticModel?.reasoning ?? false),
     input: googleLiveModelInput(id),
-    cost:
-      staticId === "gemini-helium" ? (staticModel?.cost ?? GOOGLE_GEMINI_COST) : GOOGLE_GEMINI_COST,
+    cost: staticModel?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow,
     maxTokens,
     ...(staticModel?.compat ? { compat: staticModel.compat } : {}),

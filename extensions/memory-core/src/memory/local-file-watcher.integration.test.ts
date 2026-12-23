@@ -49,7 +49,6 @@ it("restores shared subscriptions after a worker crash and joins its final exit"
     const recovered = [createDeferred<void>(), createDeferred<void>()];
     const gapEdits = [createDeferred<void>(), createDeferred<void>()];
     const extraEdits = [createDeferred<void>(), createDeferred<void>()];
-    const reconciled = new Map<number, () => void>();
     const sawFailure = [false, false];
     const survivingEdit = createDeferred<void>();
     const observed: string[][] = [[], []];
@@ -68,9 +67,6 @@ it("restores shared subscriptions after a worker crash and joins its final exit"
           onDirty: dirty[index],
           onUnavailable: unavailable,
           onState: (facts) => {
-            if (!facts.health.some((entry) => entry.state === "reconciling")) {
-              reconciled.get(index)?.();
-            }
             sawFailure[index] ||= facts.health.some((entry) => entry.state === "unavailable");
             if (
               sawFailure[index] &&
@@ -107,17 +103,13 @@ it("restores shared subscriptions after a worker crash and joins its final exit"
     await wait(Promise.all(owners.map((owner) => owner.start())));
     expect(workers).toHaveLength(1);
     expect(workers[0]!.threadId).toBeGreaterThan(0);
-    for (const [index, owner] of owners.entries()) {
-      if (owner.health().some((entry) => entry.state === "reconciling")) {
-        const settled = createDeferred<void>();
-        reconciled.set(index, settled.resolve);
-        await wait(settled.promise);
-        reconciled.delete(index);
-      }
-      expect(owner.health().length).toBeGreaterThan(0);
-      expect(owner.health().every((entry) => entry.state === "ready" && entry.mode === mode)).toBe(
-        true,
-      );
+    for (const owner of owners) {
+      const health = owner.health();
+      expect(health.length).toBeGreaterThan(0);
+      expect(
+        health.every((entry) => entry.state === "ready" && entry.mode === mode),
+        JSON.stringify({ health, capacityDegraded: owner.capacityDegraded }),
+      ).toBe(true);
       expect(owner.capacityDegraded).toBe(false);
     }
     await fs.writeFile(note, "first");

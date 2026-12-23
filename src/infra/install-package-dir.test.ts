@@ -91,13 +91,16 @@ describe("installPackageDir", () => {
     return { fixtureRoot, sourceDir, targetDir };
   }
 
-  it.each(["nested", "alias", "outbound link", "archive"])(
+  it.each(["alias", "outbound link", "aliased parent", "archive"])(
     "preserves install input: %s",
     async (kind) => {
       const { fixtureRoot, sourceDir, targetDir } = await createFixture("overlap");
       const inner = path.join(targetDir, "input");
       const alias = path.join(fixtureRoot, "alias");
-      if (kind === "outbound link") {
+      if (kind === "outbound link" || kind === "aliased parent") {
+        if (kind === "aliased parent") {
+          await fs.symlink(targetDir, alias, "junction");
+        }
         await fs.symlink(sourceDir, inner, "junction");
       } else if (kind === "archive") {
         await fs.writeFile(inner, "archive");
@@ -107,7 +110,8 @@ describe("installPackageDir", () => {
           await fs.symlink(inner, alias, "junction");
         }
       }
-      const input = kind === "alias" ? alias : inner;
+      const input =
+        kind === "alias" ? alias : kind === "aliased parent" ? path.join(alias, "input") : inner;
       const result = await installPackageDir({
         ...updateOptions(kind === "archive" ? sourceDir : input, targetDir),
         sourceInputPath: kind === "archive" ? inner : undefined,
@@ -128,7 +132,10 @@ describe("installPackageDir", () => {
     const result = await installPackageDir(
       updateOptions(sourceDir, path.join(alias, "new", "demo")),
     );
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("staging") });
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("where the install is staged"),
+    });
     expect(await fs.readdir(sourceDir)).toEqual([]);
   });
 
@@ -275,6 +282,81 @@ describe("installPackageDir", () => {
       }
     },
   );
+
+  it("keeps a source directory that lives inside the update target", async () => {
+    const { installBaseDir, sourceDir, targetDir } = await createFixture("case");
+    const nestedSource = path.join(targetDir, "next");
+    await fs.cp(sourceDir, nestedSource, { recursive: true });
+
+    expect(await installPackageDir(updateOptions(nestedSource, targetDir))).toEqual({
+      ok: false,
+      error: `failed to copy plugin: source ${nestedSource} is inside the install directory ${targetDir}`,
+    });
+    await expectText(targetDir, "old");
+    await expectText(nestedSource, "new");
+    await expect(fs.readdir(installBaseDir)).resolves.toEqual(["demo"]);
+  });
+
+  it("keeps a source archive that lives inside the update target", async () => {
+    const { installBaseDir, sourceDir, targetDir } = await createFixture("case");
+    const archivePath = path.join(targetDir, "release.tgz");
+    await fs.writeFile(archivePath, "archive");
+
+    const result = await installPackageDir({
+      ...updateOptions(sourceDir, targetDir),
+      sourceArchivePath: archivePath,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: `failed to copy plugin: source ${archivePath} is inside the install directory ${targetDir}`,
+    });
+    await expectText(targetDir, "old");
+    await expectText(targetDir, "archive", "release.tgz");
+    await expect(fs.readdir(installBaseDir)).resolves.toEqual(["demo"]);
+  });
+
+  it("refuses a source that contains the staging directory before creating it", async () => {
+    const { sourceDir } = await createSourceFixture();
+    const targetDir = path.join(sourceDir, "state", "extensions", "demo");
+
+    expect(await installPackageDir(updateOptions(sourceDir, targetDir))).toEqual({
+      ok: false,
+      error: `failed to copy plugin: source ${sourceDir} contains ${path.dirname(targetDir)}, where the install is staged`,
+    });
+    await expectMissingPath(path.join(sourceDir, "state"));
+  });
+
+  it("reinstalls from the target directory itself", async () => {
+    const { targetDir } = await createFixture("case");
+
+    expect(await installPackageDir(updateOptions(targetDir, targetDir))).toEqual({ ok: true });
+    await expectText(targetDir, "old");
+  });
+
+  it("allows a dependency-only publish into node_modules inside the source", async () => {
+    const { fixtureRoot } = await createSourceFixture();
+    const packageDir = path.join(fixtureRoot, "plugins", "demo");
+    await fs.mkdir(packageDir, { recursive: true });
+    await writeManifest(packageDir);
+    vi.mocked(runCommandWithTimeout).mockImplementation(async (_argv, optionsOrTimeout) => {
+      const cwd = typeof optionsOrTimeout === "number" ? undefined : optionsOrTimeout.cwd;
+      if (cwd === undefined) {
+        throw new Error("expected package install cwd");
+      }
+      await fs.mkdir(path.join(cwd, "node_modules", "zod"), { recursive: true });
+      return npmSuccess;
+    });
+
+    const result = await installPackageDir({
+      ...updateOptions(packageDir, path.join(packageDir, "node_modules")),
+      mode: "install",
+      hasDeps: true,
+      publishDependenciesOnly: true,
+    });
+    expect(result).toEqual({ ok: true });
+    await expect(fs.stat(path.join(packageDir, "node_modules", "zod"))).resolves.toBeDefined();
+    await expect(fs.stat(path.join(packageDir, "package.json"))).resolves.toBeDefined();
+  });
 
   it("checks update authority before displacing the existing install", async () => {
     const { sourceDir, targetDir } = await createFixture("case");

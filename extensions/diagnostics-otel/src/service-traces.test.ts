@@ -1,9 +1,9 @@
 import { trace } from "@opentelemetry/api";
 import {
-  BasicTracerProvider,
   InMemorySpanExporter,
   SimpleSpanProcessor,
-} from "@opentelemetry/sdk-trace-base";
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
 import { afterEach, expect, test, vi } from "vitest";
 import { createDiagnosticsTraceRuntime } from "./service-traces.js";
 
@@ -18,7 +18,9 @@ afterEach(() => {
 test("releases a materialized scope span once the watchdog ends it and keeps it as a parent", () => {
   vi.useFakeTimers();
   const exporter = new InMemorySpanExporter();
-  const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+  const provider = new TracerProvider({
+    spanProcessors: [new SimpleSpanProcessor({ exporter })],
+  });
   const runtime = createDiagnosticsTraceRuntime(provider.getTracer("test"));
   const childOfScope = (runId: string, spanId: string) =>
     runtime.activeTrustedParentContext(

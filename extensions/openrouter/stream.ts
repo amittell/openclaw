@@ -10,6 +10,7 @@ import {
 } from "openclaw/plugin-sdk/provider-stream-shared";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
 import { asNonArrayRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
+import { OPENROUTER_DEEPSEEK_V4_DEFAULT_THINKING_LEVEL } from "./model-profiles/deepseek-v4.generated.js";
 import { isOpenRouterDeepSeekV4ModelId, resolveOpenRouterModelFamilyId } from "./models.js";
 import {
   isOpenRouterProxyReasoningUnsupportedModel,
@@ -155,7 +156,8 @@ export function wrapOpenRouterProviderStream(
           delete payload.reasoning_effort;
           const compat = asNonArrayRecord(model.compat);
           if (compat.supportsReasoningEffort !== false && !compat.supportedReasoningEfforts) {
-            const requestedLevel = options?.reasoning ?? thinkingLevel;
+            const requestedLevel =
+              options?.reasoning ?? thinkingLevel ?? OPENROUTER_DEEPSEEK_V4_DEFAULT_THINKING_LEVEL;
             payload.reasoning = {
               ...asNonArrayRecord(payload.reasoning),
               effort:

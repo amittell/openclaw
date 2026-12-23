@@ -36,6 +36,7 @@ import { restoreLegacyTimedEnds } from "./legacy-one-shot-receipts.worker.js";
 import { updateCronRuntimeRow } from "./row-codec.js";
 import { recordSkippedCronRequestInDatabase } from "./run-history.kernel.js";
 import {
+  activateCronRunReceiptInDatabase,
   findActiveCronRunReceiptInDatabase,
   finishCronRunReceiptInDatabase,
 } from "./run-receipt-store.js";
@@ -161,7 +162,7 @@ function applyCronReceiptMutation(
   }
 }
 
-function cancelChangedQueuedRuns(
+function reconcileChangedCronRuns(
   db: EngineConnection,
   input: MutationInput,
   changes: PreparedCronStoreChanges,
@@ -171,7 +172,11 @@ function cancelChangedQueuedRuns(
 ): void {
   const currentJobs = new Map(currentStore.jobs.map((job) => [job.id, job]));
   for (const previous of previousJobs) {
-    if (previous.state.queuedAtMs === undefined || !changes.changedIds.has(previous.id)) {
+    const resume = previous.state.restartResume;
+    if (
+      (!resume && previous.state.queuedAtMs === undefined) ||
+      !changes.changedIds.has(previous.id)
+    ) {
       continue;
     }
     const current = currentJobs.get(previous.id);
@@ -181,7 +186,8 @@ function cancelChangedQueuedRuns(
       !previous.enabled &&
       current.enabled &&
       cronSchedulingInputsEqual({ ...previous, enabled: true }, current);
-    if (current && (cronSchedulingInputsEqual(previous, current) || rearmedExit)) {
+    const keepsSchedule = current && (cronSchedulingInputsEqual(previous, current) || rearmedExit);
+    if (keepsSchedule && !resume) {
       continue;
     }
     const receipt = findActiveCronRunReceiptInDatabase({
@@ -189,11 +195,52 @@ function cancelChangedQueuedRuns(
       storePath: input.storeKey,
       jobId: previous.id,
     });
-    const error = current
-      ? current.enabled
-        ? CRON_QUEUED_JOB_RESCHEDULED
-        : "cron: queued job schedule changed or was disabled"
-      : CRON_QUEUED_JOB_REMOVED;
+    const ownsResume = resume && receipt?.receiptId === resume.receiptId;
+    if (
+      keepsSchedule &&
+      ownsResume &&
+      current.state.restartResume?.receiptId === receipt.receiptId
+    ) {
+      const revision = resolveCronJobConfigRevision(previous);
+      if (
+        receipt.configRevision === revision &&
+        revision ===
+          resolveCronJobConfigRevision({
+            ...current,
+            name: previous.name,
+            displayName: previous.displayName,
+            description: previous.description,
+          })
+      ) {
+        activateCronRunReceiptInDatabase({
+          database: db,
+          handle: { ...receipt, configRevision: resolveCronJobConfigRevision(current) },
+          startedAtMs: receipt.startedAtMs,
+        });
+        continue;
+      }
+    }
+    if (previous.state.queuedAtMs === undefined) {
+      if (
+        ownsResume &&
+        resume.phase === "pending" &&
+        current?.state.restartResume?.receiptId === receipt.receiptId
+      ) {
+        delete current.state.restartResume;
+        updateCronRuntimeRow(db, input.storeKey, current);
+      }
+      continue;
+    }
+    if (keepsSchedule && !ownsResume) {
+      continue;
+    }
+    const error = keepsSchedule
+      ? "cron: interrupted job is no longer eligible to resume"
+      : current
+        ? current.enabled
+          ? CRON_QUEUED_JOB_RESCHEDULED
+          : "cron: queued job schedule changed or was disabled"
+        : CRON_QUEUED_JOB_REMOVED;
     if (receipt && receipt.startedAtMs === previous.state.queuedAtMs) {
       finishCronRunReceiptInDatabase({
         database: db,
@@ -218,8 +265,14 @@ function cancelChangedQueuedRuns(
         nextRunAtMs: current?.state.nextRunAtMs,
       });
     }
-    if (current?.state.queuedAtMs === previous.state.queuedAtMs) {
-      delete current.state.queuedAtMs;
+    const cancelResume = receipt && current?.state.restartResume?.receiptId === receipt.receiptId;
+    if (current && (cancelResume || current.state.queuedAtMs === previous.state.queuedAtMs)) {
+      if (cancelResume) {
+        delete current.state.restartResume;
+      }
+      if (current.state.queuedAtMs === previous.state.queuedAtMs) {
+        delete current.state.queuedAtMs;
+      }
       updateCronRuntimeRow(db, input.storeKey, current);
     }
   }
@@ -330,7 +383,7 @@ export function mutateCronJobsInWorker(
             undefined,
             hooks,
           );
-          cancelChangedQueuedRuns(db, input, changes, previous.jobs, store, receiptSchema);
+          reconcileChangedCronRuns(db, input, changes, previous.jobs, store, receiptSchema);
           const approval = streamSecurity
             ? operatorApprovalPublication.capture(db, () => {
                 if (

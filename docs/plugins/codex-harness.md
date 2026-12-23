@@ -38,14 +38,18 @@ changes that would release it without trying fallback models. Wait for that work
 to finish or stop it before retrying. The original thread and its configuration
 remain available.
 
-To diagnose a blocked reply after context refresh, set the existing
-[log file level](/gateway/logging) to `debug`. The
-`codex app-server context-engine binding changed; starting a new thread` record
+When a changed runtime identity, tool catalog, MCP, web search, network proxy,
+plugin app or context-engine configuration requires a new native thread, the
+Gateway logs an info record such as
+`codex app-server context-engine binding changed; starting a new thread` before
+the replacement. The new thread starts without the previous prompt cache. To
+diagnose a blocked reply after context refresh, read the context-engine record. It
 includes `backgroundRetentionReason`: `retained`, `client-mismatch`,
 `engine-policy-mismatch`, `tool-mismatch`, `not-background-only`,
 `plugin-policy-mismatch`, or `immutable-config-mismatch`. It reports the first
 failed check; later checks have not run. `retained` means preparation qualified,
-not that a successor has committed. A subsequent
+not that a successor has committed. With the
+[log file level](/gateway/logging) set to `debug`, a subsequent
 `codex app-server retained thread release blocked` record reports whether the
 physical owner still has a claim, protection, or background-only custody, and
 whether it differs from the requesting client. These diagnostic fields contain
@@ -118,11 +122,12 @@ keep native work from appearing stalled. Terminal interaction also informs proce
 cleanup. These notifications remain enabled. Older app-servers that do not recognize
 the optional capability ignore it; the normal minimum-version check still applies.
 
-Local app-server process creation and stdio forwarding run in a dedicated worker
-thread. A slow executable launch therefore leaves the Gateway event loop available
-for other requests. The worker preserves the Gateway's parent-process identity,
-so existing orphan registration and descendant cleanup still apply. Each retained
-app-server has one transport worker; shared-client idle retirement closes both.
+On unhosted Linux Gateways, the spawn broker starts local app-servers in their own
+process groups and hands their stdio sockets directly to the transport. Orphan
+registration tracks both the Gateway and the broker process that started the
+app-server. Hosted Gateways, macOS, Windows, and Linux runtimes without broker
+socket handoff use the dedicated stdio worker. Shared-client idle retirement
+closes the transport and its app-server.
 
 The native session catalog keeps one resident index per Codex home, shared across
 agents, working-directory filters, searches, and pages. After a config reload,
@@ -643,19 +648,22 @@ disable interruption guidance globally or rewrite the native rollout.
 
 ### Stop and cancellation
 
-Stopping an active Codex run interrupts its turn. After a parent yields to native
-children, Stop waits for its admitted descendants to reach real terminal events
-and finish completion settlement. A child that completes successfully during
-Stop keeps its result. Stop does not cancel a sibling run or a replacement
-session generation. After Stop settles, you can send another message in the same
-chat without reconnecting.
-Stop also retires an already-interrupted child without interrupting its finished
-turn again, so that child cannot keep its parent session blocked.
-Before retiring a canceled native child, Stop also waits for its owned process
-cleanup. An interrupted turn alone does not prove its commands stopped. This
-includes children whose parent has yielded and children interrupted before Stop.
-If its previous native process is already closing, Stop cancels the waiting run
-without waiting for physical exit. A replacement writer still waits for that exit.
+Stop interrupts the active Codex turn, not sibling runs or a replacement
+session. After Stop finishes, you can send another message in the same chat
+without reconnecting.
+
+If a parent yielded to native children, Stop waits for its admitted descendants
+to finish and record their results. Children that finish successfully keep their
+results. Stop waits for each canceled child's processes to exit, even if the
+turn was already interrupted. It doesn't interrupt a finished turn again.
+
+Stop cancels a pending handoff without waiting for the old process to exit.
+Before resuming, the next turn still needs confirmation that the old process
+exited or the thread unloaded. If it misses the shutdown notice, it checks the
+old thread again without interrupting other chats. It waits up to ten seconds
+for confirmation, less if startup times out first. If it times out, retry in the
+same chat after a few seconds. Other sessions can keep using the replacement client.
+
 Session-wide Stop preserves the caller's request ownership, protected-run, and
 side-run restrictions. Native descendants retain host-captured request custody
 after their foreground parent finishes; restored observations without that

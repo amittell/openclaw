@@ -296,43 +296,40 @@ export function controlUiLocaleModulesPlugin(buildInputs?: Set<string>): Plugin 
               .digest("base64url")
               .slice(0, 8);
             const groups: Array<Array<readonly [string, string]>> = [];
-            // Pack deferred page dictionaries separately so they never enlarge a small
-            // dictionary request or change the Chat preload and error catalog contracts.
-            const pages: Array<{ bytes: number; members: Array<readonly [string, string]> }> = [];
-            let small: Array<readonly [string, string]> = [];
-            let smallBytes = 0;
+            // Keep tiny and medium pages separate; pack larger optional peers below the deferred script threshold.
+            const buckets = (
+              [
+                [3, 8],
+                [12, 32],
+                [60, 120],
+              ] as const
+            ).map(([kib, limit]) => ({
+              maxSourceBytes: kib * 1024,
+              limit: limit * 1024,
+              bins: new Array<{ entries: (typeof groups)[number]; bytes: number }>(),
+            }));
             for (const [namespace, source] of sources) {
+              const size = Buffer.byteLength(source);
+              const bucket = buckets.find((item) => size <= item.maxSourceBytes);
               if (
                 CONTROL_UI_CHAT_LOCALE_PRELOAD_NAMESPACES.includes(namespace) ||
-                controlUiLocaleErrorNamespaces.includes(namespace)
+                controlUiLocaleErrorNamespaces.includes(namespace) ||
+                !bucket
               ) {
                 groups.push([[namespace, source]]);
                 continue;
               }
               const namedSource = namespaceSource(partition, namespace, true);
               const bytes = Buffer.byteLength(namedSource);
-              if (Buffer.byteLength(source) > 3 * 1024) {
-                const page = pages.find((group) => group.bytes + bytes <= 32 * 1024);
-                if (page) {
-                  page.members.push([namespace, namedSource]);
-                  page.bytes += bytes;
-                } else {
-                  pages.push({ bytes, members: [[namespace, namedSource]] });
-                }
-                continue;
+              let bin = bucket.bins.find((item) => item.bytes + bytes <= bucket.limit);
+              if (!bin) {
+                bin = { entries: [], bytes: 0 };
+                bucket.bins.push(bin);
+                groups.push(bin.entries);
               }
-              if (smallBytes + bytes > 8 * 1024) {
-                groups.push(small);
-                small = [];
-                smallBytes = 0;
-              }
-              small.push([namespace, namedSource]);
-              smallBytes += bytes;
+              bin.entries.push([namespace, namedSource]);
+              bin.bytes += bytes;
             }
-            if (small.length > 0) {
-              groups.push(small);
-            }
-            groups.push(...pages.map((page) => page.members));
             for (const group of groups) {
               const namespace = group[0]![0];
               const grouped = group.length > 1;

@@ -33,6 +33,7 @@ import { normalizeDeliveryContext } from "../../utils/delivery-context.shared.js
 import { resolveSessionAgentId } from "../agent-scope.js";
 import { bindRequesterYieldCronAuthority } from "../cron-creator-authority-context.js";
 import { RESTART_RECOVERY_INTERRUPTION_NOTE } from "../restart-recovery-prompt.js";
+import { resolveSenderPermissionCeiling } from "../session-permission-mode.js";
 import { CollectorContinuationError } from "../subagents/collector-input-contract.js";
 import { visibleParentInputProvenance } from "../subagents/spawn/subagent-capabilities.js";
 import { isSubagentSessionFromEntry } from "../subagents/spawn/subagent-depth-policy.js";
@@ -511,6 +512,27 @@ export async function executeSessionsSend(
       ) {
         dispatchMessage = `${formatSystemTurnPrompt(RESTART_RECOVERY_INTERRUPTION_NOTE)}\n\n${dispatchMessage}`;
       }
+      // A restricted sender's request runs as its own turn in a broader target, never folded
+      // into a running turn. Own children are unchanged. Placed-worker sends carry no prepared
+      // policy, so they use the sender session's stored mode, as worker spawns do.
+      const senderMode =
+        opts?.sessionPermissionPolicy?.mode ?? requesterSessionEntry?.permissionMode;
+      // A child's report to its completion owner keeps its own delivery and carries no ceiling.
+      const senderCeiling =
+        targetSessionEntry?.spawnedBy === requesterSession.canonicalKey ||
+        requesterSessionEntry?.completionOwnerSessionKey === targetSession.canonicalKey ||
+        mode === "resume"
+          ? undefined
+          : resolveSenderPermissionCeiling(senderMode, targetSessionEntry?.permissionMode);
+      const senderLabel = senderCeiling && senderMode && PERMISSION_MODE_LABELS[senderMode];
+      const senderNote =
+        senderLabel &&
+        formatSystemTurnPrompt(
+          `This request came from session ${requesterSession.canonicalKey}, which runs in ${senderLabel}. For this request, tools are limited to what ${senderLabel} allows; the user can ask you directly.`,
+        );
+      if (senderNote) {
+        dispatchMessage = `${senderNote}\n\n${dispatchMessage}`;
+      }
       const source = {
         agentId: requesterSession.agentId,
         sessionKey: requesterSession.canonicalKey,
@@ -599,9 +621,17 @@ export async function executeSessionsSend(
           targetSessionEntry,
           targetAcpMeta,
         );
-        if (mode === "notify") {
+        const ownChild = targetSessionEntry?.spawnedBy === requesterSession.canonicalKey;
+        // Notify stays passive (labeled context for the next turn); steer runs as its own turn.
+        const deliveryMode = senderCeiling && mode === "steer" ? "followup" : mode;
+        if (deliveryMode === "notify") {
           return await notifySessionsSendSession({
-            message,
+            // A passive notice changes no turn's tools, so it names only its origin.
+            message: senderLabel
+              ? `${formatSystemTurnPrompt(
+                  `This notice came from session ${requesterSession.canonicalKey}, which runs in ${senderLabel}.`,
+                )}\n\n${message}`
+              : message,
             inputProvenance,
             sessionKey: deliveryKey,
             targetAgentId,
@@ -617,6 +647,7 @@ export async function executeSessionsSend(
           idempotencyKey: runId,
           nativeChild: targetIsSubagent && !targetAcpMeta,
           inputProvenance,
+          replyDestination: opts.replyDestination,
         });
         if (requesterSessionEntry?.completionOwnerSessionKey === targetSession.canonicalKey) {
           return await recordSessionsSendForRequester({
@@ -632,7 +663,7 @@ export async function executeSessionsSend(
           });
         }
         if (
-          mode === "resume" ||
+          deliveryMode === "resume" ||
           (mode === undefined &&
             resumeCaller &&
             !targetAcpMeta &&
@@ -661,19 +692,20 @@ export async function executeSessionsSend(
           }
           return attempt.result;
         }
-        const ownChild = targetSessionEntry?.spawnedBy === requesterSession.canonicalKey;
         const startParams: Parameters<typeof dispatchSessionsSendFollowup>[0] = {
           cfg,
           callGateway: communication.callGateway,
           runId,
-          mode,
+          mode: deliveryMode,
+          ...(senderCeiling ? { senderPermissionMode: senderMode } : {}),
           sendParams,
           sourceOrigin: sameSession ? requesterOrigin : undefined,
           currentConversationOrigin: opts.currentConversationOrigin,
           sessionKey: deliveryKey,
-          requestedSessionKey: resolvedKey,
           sessionStoreTarget: targetSession,
-          allowActiveRunQueueDelivery: !sameSession && (timeoutSeconds === 0 || ownChild),
+          requestedSessionKey: resolvedKey,
+          allowActiveRunQueueDelivery:
+            !senderCeiling && !sameSession && (timeoutSeconds === 0 || ownChild),
           ...targetScope,
           preparedTargetSessionId: targetSessionEntry?.sessionId,
           assertSendCurrent: communication.assertCurrent,
@@ -794,3 +826,10 @@ export async function executeSessionsSend(
     },
   });
 }
+
+const PERMISSION_MODE_LABELS = {
+  "read-only": "Read only",
+  guarded: "Guarded",
+  workspace: "Workspace",
+  full: "Full access",
+} as const;

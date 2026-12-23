@@ -24,7 +24,10 @@ import {
 } from "../embedded-agent-runner/tool-schema-runtime.js";
 import { resolveModelCyberAccessProgramDefault } from "../model-catalog-access-programs.js";
 import { prepareModelProfilePrompt, resolveModelProfilePrompt } from "../model-profile-prompt.js";
-import { prepareCandidateModelProfile } from "../model-profile-selection.js";
+import {
+  createModelProfileCacheResolver,
+  prepareCandidateModelProfile,
+} from "../model-profile-selection.js";
 import type { AgentTool } from "../runtime/index.js";
 import { formatNativeModelProfilePrompt } from "../system-prompt-contribution.js";
 import { resolveTranscriptPolicy } from "../transcript-policy.js";
@@ -119,6 +122,7 @@ export function buildAgentRuntimePlan(params: BuildAgentRuntimePlanParams): Agen
   const config = asOpenClawConfig(params.config);
   const model = asProviderRuntimeModel(params.model);
   const modelApi = params.modelApi ?? params.model?.api ?? undefined;
+  const wireModelId = params.model?.id;
   const transport = params.resolvedTransport;
   const harness = params.harnessRuntime ?? params.harnessId ?? "openclaw";
   const toolPlanningMetadataSnapshot = resolvePreparedMetadataSnapshot(params);
@@ -144,12 +148,18 @@ export function buildAgentRuntimePlan(params: BuildAgentRuntimePlanParams): Agen
             agentId: params.agentId,
             provider: params.provider,
             modelId: params.modelId,
-            wireModelId: params.model?.id,
-            modelParams: params.model?.params,
+            wireModelId,
+            selectedModel: model,
+            modelParams: model?.params,
             runtime: harness,
             policy: profilePolicy,
             previous: params.preparedModelProfile,
           }).modelProfile);
+  const resolveTransportCachePreference = createModelProfileCacheResolver(
+    params,
+    resolveTransportProfile,
+    harness,
+  );
   const modelProfile = Object.hasOwn(params, "modelProfile")
     ? params.modelProfile
     : resolveTransportProfile();
@@ -347,6 +357,7 @@ export function buildAgentRuntimePlan(params: BuildAgentRuntimePlanParams): Agen
     }),
     outcome: { classifyRunResult: classifyEmbeddedAgentRunResultForModelFallback },
     transport: {
+      resolveCachePreference: resolveTransportCachePreference,
       get extraParams() {
         return (memoizedTransportExtraParams ??= resolveTransportExtraParams());
       },

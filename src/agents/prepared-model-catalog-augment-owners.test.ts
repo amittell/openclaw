@@ -9,6 +9,7 @@ import { createOpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import { registerProviderPlugin } from "../test-utils/plugin-registration.js";
 import { discoverAuthStorageFacts } from "./agent-model-discovery.js";
 import { modelDefinition } from "./model-auth.fixtures.test-support.js";
+import { providerConfig } from "./model-catalog-fixtures.test-support.js";
 import { buildPreparedModelCatalogSnapshot } from "./model-catalog.js";
 import { createProviderApiKeyResolver } from "./models-config.providers.secrets.js";
 import { listCatalogAugmentPluginIds } from "./prepared-model-catalog-augment-owners.js";
@@ -38,13 +39,12 @@ describe("catalog augment owners", () => {
 
   it("loads rerank for a configured reranker row", () => {
     expect(
-      augmenters({
-        models: {
-          providers: {
-            rerank: { baseUrl: "http://127.0.0.1:9/v1", models: [modelDefinition("bge-reranker")] },
-          },
-        },
-      }),
+      augmenters(
+        providerConfig("rerank", {
+          baseUrl: "http://127.0.0.1:9/v1",
+          models: [modelDefinition("bge-reranker")],
+        }),
+      ),
     ).toEqual(["rerank"]);
   });
 
@@ -57,16 +57,12 @@ describe("catalog augment owners", () => {
 
   it("loads clawrouter for a configured row or a credentialed provider", () => {
     expect(
-      augmenters({
-        models: {
-          providers: {
-            clawrouter: {
-              baseUrl: "https://clawrouter.invalid/v1",
-              models: [modelDefinition("openai/gpt-6-luna")],
-            },
-          },
-        },
-      }),
+      augmenters(
+        providerConfig("clawrouter", {
+          baseUrl: "https://clawrouter.invalid/v1",
+          models: [modelDefinition("openai/gpt-6-luna")],
+        }),
+      ),
     ).toEqual(["clawrouter"]);
     expect(augmenters({}, ["clawrouter"])).toEqual(["clawrouter"]);
   });

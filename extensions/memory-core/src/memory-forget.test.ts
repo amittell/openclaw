@@ -96,6 +96,140 @@ describe("memory forget line ending properties", () => {
       });
     },
   );
+
+  it.each([
+    "- Keep bullet",
+    "* Keep star",
+    "+ Keep plus",
+    "1. Keep numbered",
+    "23) Keep ordered",
+    "<!-- openclaw-memory-promotion:keep -->\r\n- Keep promoted note",
+    "<!-- openclaw-memory-lineage:keep -->\r\n<!-- openclaw-memory-promotion:keep -->\r\n- Keep lineage",
+  ])("keeps an adjacent entry after a plain session: %s", (entry) => {
+    const content = [
+      "Session ID: target",
+      "Forget prose",
+      "  - Forget nested detail",
+      entry,
+      "",
+    ].join("\r\n");
+    expect(
+      scrubMemoryContent({
+        content,
+        sessionIds: new Set(["target"]),
+        entryKeys: new Set(),
+        corpusSnippets: new Set(),
+        agentId: "main",
+      }),
+    ).toEqual({ content: `${entry}\r\n`, removedEntries: 1, removedLines: 0 });
+  });
+
+  it("processes a selected promotion separately after a plain session", () => {
+    const content = [
+      "Session ID: target",
+      "<!-- openclaw-memory-lineage:old -->",
+      "<!-- openclaw-memory-promotion:old -->",
+      "- Forget promoted note",
+      "  More detail",
+      "Keep prose",
+    ].join("\n");
+    expect(
+      scrubMemoryContent({
+        content,
+        sessionIds: new Set(["target"]),
+        entryKeys: new Set(["old"]),
+        corpusSnippets: new Set(),
+        agentId: "main",
+      }),
+    ).toEqual({ content: "Keep prose", removedEntries: 2, removedLines: 0 });
+  });
+
+  it("stops scrubbing plain Session ID blocks at blank lines and thematic breaks", () => {
+    const content = [
+      "# Long-Term Memory",
+      "",
+      "Session: 2026-12-17 10:00:00 UTC; Session Key: agent:main:main; Session ID: target; Source: cli",
+      "Temporary note from forgotten session.",
+      "",
+      "Important unrelated fact that must be preserved.",
+      "- Critical project detail",
+      "",
+      "Session ID: target",
+      "Another forgotten note.",
+      "---",
+      "Unrelated note after thematic break.",
+      "",
+      "Session ID: target",
+      "Spaced separator note.",
+      "* * *",
+      "Keep after spaced asterisks.",
+      "",
+      "Session ID: target",
+      "Indented separator note.",
+      "  ***",
+      "Keep after indented asterisks.",
+      "",
+    ].join("\n");
+
+    const result = scrubMemoryContent({
+      content,
+      entryKeys: new Set(),
+      sessionIds: new Set(["target"]),
+      corpusSnippets: new Set(),
+      agentId: "main",
+    });
+
+    expect(result.removedEntries).toBe(4);
+    expect(result.content).toContain("Important unrelated fact that must be preserved.");
+    expect(result.content).toContain("- Critical project detail");
+    expect(result.content).toContain("---\nUnrelated note after thematic break.");
+    expect(result.content).toContain("* * *\nKeep after spaced asterisks.");
+    expect(result.content).toContain("  ***\nKeep after indented asterisks.");
+    expect(result.content).not.toContain("Session ID: target");
+    expect(result.content).not.toContain("Temporary note from forgotten session.");
+    expect(result.content).not.toContain("Another forgotten note.");
+    expect(result.content).not.toContain("Spaced separator note.");
+    expect(result.content).not.toContain("Indented separator note.");
+  });
+
+  it("preserves heading-scoped and bullet-scoped Session ID removal", () => {
+    const content = [
+      "# Long-Term Memory",
+      "",
+      "## Session ID: target",
+      "Heading note to forget.",
+      "",
+      "Still inside heading to forget.",
+      "",
+      "## Keep Heading",
+      "Unrelated heading content.",
+      "- Session ID: target",
+      "  Indented continuation to forget.",
+      "- Keep unrelated bullet.",
+      "",
+    ].join("\n");
+
+    const result = scrubMemoryContent({
+      content,
+      entryKeys: new Set(),
+      sessionIds: new Set(["target"]),
+      corpusSnippets: new Set(),
+      agentId: "main",
+    });
+
+    expect(result).toEqual({
+      content: [
+        "# Long-Term Memory",
+        "",
+        "## Keep Heading",
+        "Unrelated heading content.",
+        "- Keep unrelated bullet.",
+        "",
+      ].join("\n"),
+      removedEntries: 2,
+      removedLines: 0,
+    });
+  });
 });
 
 describe("memory forget", () => {
@@ -105,32 +239,6 @@ describe("memory forget", () => {
     h.forget({ sessionIds: [sessionId], dryRun });
 
   const archivedOrigin = memoryOrigin("archived-entry", "archived");
-
-  it.each(["", "  ", "---", "* * *", "___", "## Other"])(
-    "preserves unrelated notes after a plain session boundary %j",
-    (boundary) => {
-      const retained = `${boundary}\r\nKeep this note.\r\n`;
-      const result = scrubMemoryContent({
-        content: `Session ID: target\r\nRemove this note.\r\n${retained}`,
-        sessionIds: new Set(["target"]),
-        entryKeys: new Set(),
-        corpusSnippets: new Set(),
-        agentId: "main",
-      });
-      expect(result.content).toBe(retained);
-      expect(result.removedEntries).toBe(1);
-    },
-  );
-
-  it("retains the next paragraph when rewriting a plain session block", async () => {
-    const file = h.path("MEMORY.md");
-    const original = "Session ID: target\nRemove this note.\n\nKeep this note.\n";
-    await fs.writeFile(file, original);
-    await forget("target", true);
-    expect(await readText(file)).toBe(original);
-    await forget("target");
-    expect(await readText(file)).toBe("\nKeep this note.\n");
-  });
 
   it("previews an unresolved session without creating the absent agent store", async () => {
     const databasePath = resolveOpenClawAgentSqlitePath({ agentId: "main" });

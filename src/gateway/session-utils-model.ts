@@ -179,6 +179,7 @@ function resolveGatewayModelThinkingFacts(
               provider: params.provider,
               modelId: params.model,
               wireModelId: catalogEntry?.id,
+              selectedModel: catalogEntry,
               modelParams: catalogEntry?.params,
               runtime: agentRuntime,
             })

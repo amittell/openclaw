@@ -3,7 +3,7 @@ import { collectConfiguredModelRefs } from "@openclaw/model-catalog-core/configu
 import { resolveChannelConfigActivationFacts } from "../config/channel-config-activation.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { diffConfigPaths } from "./config-diff.js";
-import { isPluginInstallTimestampPath, type GatewayReloadPlan } from "./config-reload-plan.js";
+import type { GatewayReloadPlan } from "./config-reload-plan.js";
 
 export function shouldRefreshContextWindowCache(plan: GatewayReloadPlan): boolean {
   return (
@@ -58,10 +58,17 @@ export function resolveModelRuntimeReloadPaths(
   previousConfig: OpenClawConfig,
   nextConfig: OpenClawConfig,
 ): string[] {
-  const noopTimestamps = new Set(plan.noopPaths.filter(isPluginInstallTimestampPath));
-  return [...plan.changedPaths, ...diffConfigPaths(previousConfig, nextConfig)].filter(
-    (path) => !noopTimestamps.has(path),
+  return resolveRuntimeReloadPaths(plan, diffConfigPaths(previousConfig, nextConfig));
+}
+
+export function resolveRuntimeReloadPaths(
+  plan: GatewayReloadPlan,
+  additionalPaths: string[] = [],
+): string[] {
+  const noopPluginMetadata = new Set(
+    plan.noopPaths.filter((path) => path.startsWith("plugins.installs.")),
   );
+  return [...plan.changedPaths, ...additionalPaths].filter((path) => !noopPluginMetadata.has(path));
 }
 
 const PROVIDER_AUTH_RELEVANT_CONFIG_ROOTS = new Set([

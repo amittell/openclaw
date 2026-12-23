@@ -3,7 +3,7 @@ import type { RuntimeEnv } from "../runtime.js";
 import { isSameOpenClawAgentDatabasePath } from "../state/openclaw-agent-db.paths.js";
 import { shortenHomePath } from "../utils.js";
 
-export async function prepareResetInventory(
+export async function prepareAgentSessionCleanup(
   cfg: OpenClawConfig,
   env: NodeJS.ProcessEnv = process.env,
 ) {
@@ -20,7 +20,7 @@ export async function prepareResetInventory(
 }
 
 export async function removeAgentSessionStores(
-  request: Awaited<ReturnType<typeof prepareResetInventory>>,
+  request: Awaited<ReturnType<typeof prepareAgentSessionCleanup>>,
   runtime: RuntimeEnv,
   dryRun: boolean,
   skippedPaths: readonly string[] = [],
