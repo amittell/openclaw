@@ -8808,3 +8808,133 @@ the 12.16 deploy, and open an upstream PR with an issue. The investigation is th
   `deliver-queue.ts` at `5e2eb9d7bbb4` (restored byte-identical) it fails on the leftover `outbound-preparing-v1` /
   `pending` owner. The same 121 files: 121 passed, 1,623 tests passed, 0 failed (8 Vitest shards, 426 s).
 - Drop the carry when upstream lands a fix for this.
+
+## 12.18: the carry moves to the v2026.12.18 tag (2026-12-22)
+
+Upstream v2026.12.18 (`1cb84450d50a`, tag object `6bf33e45c755`, both matching `git ls-remote` of `openclaw/openclaw`;
+the commit is dated 2026-12-22 13:23Z and the tag 15:37Z) is GitHub's latest release, published 2026-12-22T17:47:28Z
+(read 2026-12-23 00:55Z; `v2026.12.21-beta.1` is a prerelease). It is a new release line, not a patch: neither
+v2026.12.16 nor v2026.12.17 is its ancestor (12.16 is 12.17's). Their merge base is `13f30ffd8e4d` (2026-12-15), with
+3,088 commits on 12.18's side (no merges) and 719 on 12.16's; the two tags differ in 9,390 files (+456,298/-238,896).
+Both bots run the 12.16 carry `15aa0f2a8c79`, which is the base. The new branch is `upgrade-v2026.12.18`, in
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1218`. Alex's ruling (alexm/openclaw room #1066): prepare,
+don't deploy. Everything here is local to the M4: no push, no PR comment, no kit, nothing changed on the bots.
+
+**Census: 12.18 ships two carried items.** The carry's 280 non-merge commits against the 3,088 commits of
+`15aa0f2a8c79..v2026.12.18`, by PR number, `-x` source, patch-id, blob and reverse-apply, each with a positive control:
+
+- #223423 (completion turns without a count cap): `b7d571e55a6b` is an ancestor. **Dropped.** `session-event-batch.ts`
+  and its test are 12.18's, which also has the later #226387, #227865, #227893 and #228527.
+- #217128 (an interrupted subagent's result reaches its parent): backported as `3a51a2d7a982`. **Dropped.**
+  `agent-run-user-turn.ts` is byte-identical in 12.18 and in the 12.16 carry; the test is 12.18's.
+- Nothing else: no patch-id matches, and #217128 is the only one of Alex's 132 PRs named in 12.18's messages.
+  #222904 merged to main on 12-22 as `47a3f5678e64`, after the release line was cut; 12.18 still has the unguarded read.
+
+**The merge** (`d8fbc48c5793`, first parent `15aa0f2a8c79`, second the tag, with the `mergetag` header). Same method as
+12.10, 12.12 and 12.15: the fork's delta (12.16 to the carry, 672 paths) applied onto 12.18 with
+`git merge-tree --write-tree --merge-base v2026.12.16`. A plain merge has 776 conflicts; this had 33. Every carry path is
+in the merge except the two dropped items. `deltacmp.py` compared each path's added and removed lines before and after:
+10 paths differ, all listed here, and the other clean auto-merges carry exactly the same lines.
+
+| Resolution             | Files                                                                                                                                                                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 12.18's                | `session-event-batch.ts` and test, `agent-run-user-turn.ts` and `agent-run-settle-continuation.native.test.ts` (dropped items), and the count-limit sentence in `background-process.md`                                                                                                                                        |
+| #190572's own merge    | `outbound-policy.ts` and Telegram `channel-actions.ts`: 12.18's #224753 (topic `chatId`) and `6274598c3dd` (Discord sticker threads) fix two cases #190572 also judged. Taken from the PR's merge of both (`0720e434c591`), which keeps main's alias rule as Alex ruled on 12-16. The fork's `forumTopicTargetAliases` is gone |
+| Interaction first      | `session-event-context.ts`: 12.18's captured channel interaction (#228504, plugin buttons) sets the sender; the carry's #190472 exec requester applies when there is none. `session-event-target.ts` keeps both facts                                                                                                          |
+| Moved code             | `attempt-prompt-build.ts` and `get-reply-run-context.ts`: `carrierText` moves onto 12.18's `inboundFragments` and `conversationData`. `session-accessor.sqlite-raw-delta-read.ts`: #223522 moved the display delta read here, and the carry's shared position query with it                                                    |
+| Both sides             | `request-error-facts.ts` (12.18's runtime failure kind, #191301's named connections), `config-reload.ts` (drain retry facts, the reload observation), `session-manager-entries.ts`, `memory-policy.ts`, `plugins/tools.ts`, `models/shared.ts`, the other imports, three docs, six test files                                  |
+| Summed and regenerated | `plugin-sdk-surface-report.mts`: exports 3,989 (12.18's 3,985 + 4), functions 2,297 (2,294 + 3), and the check passes. The config baseline (core 2,714, channel 4,034, plugin 5,671: 12.18's +6/+12/+2) and the Codex prompt snapshots                                                                                         |
+
+Three fork tests follow 12.18's fixtures: `session-event-exec-requester.test.ts` (`ToolGrant`),
+`service-traces.test.ts` (sdk-trace's `TracerProvider`) and `server-close.exit-watchdog.test.ts` (the shared mocks lost
+their logger spies). The pre-commit hook was skipped for the merge; oxfmt passes on the carry's files.
+
+**#190572 moves to its current head** (`f9001b96ad5e`). The 12.16 carry stopped at `2e5722ff2ab6`. The PR's later
+commits adapt to the two main fixes that 12.18 now ships, so the carry takes them: `a4a16366b22b`, `7dbeecb28cea`,
+`5e59b7ba2a9a` and `73ac90534d53`. `outbound-policy.ts`, `message-action-routing.ts`, the Telegram and Feishu files and
+the PR's tests equal the PR head. It is one commit, so it can be reverted alone. Neither bot set `confineChatTypes`
+when last read (2026-12-15).
+
+**A clash the merge did not show** (`6698cc2c1c2b`). 12.18's #223074 lets a Telegram DM that waits behind a busy reply
+take the sender's edit, by updating the `conversation-data` fragment in place. Version-3 sessions read the carry's
+`carrierText` instead, a rendered copy, so a quoted reply would have shown the model the old body next to the edited
+prompt. The refresh now returns the block before and after the edit and the queued turn applies it. The new case in
+`get-reply-run.media-only.test.ts` fails with the call disabled. New sessions are version 4 and are not affected.
+
+**Read after the merge.** 202 paths changed on both sides, 33 of them conflicted. The fork-over-12.18 diffs of the
+runtime files whose hunks sit nearest to a 12.18 hunk were read with 12.18's side. `refs.py` counted references to the
+747 names the carry introduces: none has fewer than on `15aa0f2a8c79`, except the five of the replaced Telegram alias
+code. No function in a carry-changed file lost its last caller (`refs2.py`, 12,086 definitions). The answered-turn
+replay rule holds with #204591's media request hash: channel turns are keyed `channel-user:v1:`, which is terminal by key.
+`maybeBackoffBeforeOverloadFailover` still has no production caller, as noted since 10.8.
+
+**Database: versions unchanged; restart-only.** `openclaw-schema-versions.ts` still reads agent 48, state 42, strict
+floor 43, reader floor 45, and no `.sql` file changes. 12.18 adds four indexes at the same version, installed on the
+first usage index refresh, not at start (#224535, #223078): `session_usage_models_by_time`, `session_usage_tools_by_time`,
+`idx_agent_session_nodes_usage_restricted` and `idx_agent_session_windows_transcript_updated_at`. On mac-mini's 5.9 GiB
+agent database that build takes time and space that were not measured.
+
+Rollback was run with real Gateways on one isolated state directory (`gwsim.sh`): the 12.16 carry's build, the 12.18
+carry's, the 12.16 carry's, then 12.18's again. Each reached `/readyz` in 5 to 8 s, created a session, listed the
+sessions the other build made, and answered `sessions.usage` and `usage.cost`. After 12.18 the agent database stays at
+48 (`min_reader` 45) with 138 objects instead of 134, and the 12.16 carry's writable and read-only owners open it. So a
+rollback to `15aa0f2a8c79` needs no database restore. Two limits:
+
+- **The config file can block it.** Any 12.18 write to `openclaw.json` stamps `meta.lastTouchedVersion` 2026.12.18, and
+  the 12.16 Gateway then exits 1 ("this OpenClaw binary (2026.12.16) is older than the config last written by OpenClaw
+  2026.12.18"). Measured both ways: with the pre-deploy file restored it starts, and with
+  `OPENCLAW_ALLOW_OLDER_BINARY_DESTRUCTIVE_ACTIONS=1` it starts. Back up `openclaw.json` before the cutover. The guard
+  is not new in 12.18.
+- A queued or interrupted turn that 12.18 saves with a `permissionCeiling` (#225208, a request from a restricted
+  session) fails 12.16's strict decoder, so that one turn is not resumed.
+
+**Config:** against the live carry's baseline, 0 paths removed, 0 changed in type, required or deprecated, 16 added, all
+optional: `messages.providerErrorDetails` (and four children) and `messages.groupChat.providerErrorDetails`,
+`cron.labelResults`, `logging.audit.profileChanges`, `agents.defaults.contextHandoff` (and two), `publicCard` (and two),
+and two plugin keys. The bots' configs were not validated under 12.18.
+
+**Node:** floors unchanged (`>=24.16.0 <25 || >=26.1.0`); both bots run 26.15.1. **Native:** no new native dependency;
+`libdeflate` is gone, koffi 3.3.6 -> 3.3.8, grammY 1.46.0 -> 1.48.0. **launchd:** only uninstall and plist-repair code changed.
+
+**What the bots will see**, from the commits:
+
+- **Cron access (#215545, #223174): check before a deploy.** 12.15 and 12.16 shipped with #215545 reverted
+  (`c444a33c8de5`), because it "restricts scheduled automations in ways that break existing jobs". 12.18 has it, with the
+  #223174 fix. A scheduled job saved with a channel requester now runs with owner tools only while that sender is a
+  configured channel owner; before, a detached one ran as owner. Jobs with no recorded requester, or a profile requester
+  on a Gateway without named roles, keep owner access. #227876 also requires admin scope to change a host-command job.
+- Provider errors (#222923, #223443): a failed reply in a direct chat adds the provider's reason. Groups do not, by default.
+- Exec (#227820): a background command's completion must produce a visible reply when the user's request has had none.
+- Delivery: #218867 and #201525 stop two duplicate-reply cases.
+- Telegram: a waiting DM takes the sender's edit (#223074), topic targets are checked (#224753), and a cron failure alert
+  no longer goes to the topic that refused the report (#228800).
+- Restart: a resumed turn keeps the requester's sender id (#224532), and queued automation follow-ups are recovered
+  (#226071). This overlaps #228110, which is still open and not carried.
+- Sessions: a request from a restricted session runs within the sender's mode (#225208).
+- memory-lancedb: auto-capture needs `memory_store` among the turn's tools (#229067).
+- Knowledge can import LanceDB memories (#215320, #223912), only when a user starts it. That import does not read the
+  fork's owner visibility, so owner-only rows would lose it. Do not run it on the bots.
+
+**What 12.16 had that 12.18 does not.** Of 719 commits, 439 match by patch-id, 39 by `-x` source and 77 by PR number.
+Of the 35 left that touch runtime code, 8 have a 12.18 commit with the same subject; the rest are release plumbing,
+tests, Codex pins and small fixes. The cron revert above is the one that matters here.
+
+**Qualification** on the M4 Pro (Node 26.15.1, pnpm 12.15.0), 2026-12-23 01:07-02:50Z, with
+`TMPDIR=/Volumes/m4-store/alex/t1218` and its own worker directory. The tests ran at `6698cc2c1c2b`; `6360cee70850`
+after it changes two test files only. Bare 12.18 ran in `c68acf-t1218`, the negative controls in `c68acf-n1218`.
+
+| Check                              | Result                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install, generated outputs         | `pnpm install --frozen-lockfile` rc 0. Config, prompt snapshot, docs format, SQLite, validator and SDK surface checks pass. `deps:ownership-surface:check` fails for `pg`, as on 12.16                                                                                                                                                                                                 |
+| tsgo                               | 7 lanes, 0 errors. A planted TS2322 is reported in its file in every lane, and each file restores byte-identical                                                                                                                                                                                                                                                                       |
+| `check:changed --base v2026.12.18` | 27 lanes, 26 ok. The failure is the dead-export scan, the same 20 names as the 12.16 carry's log                                                                                                                                                                                                                                                                                       |
+| `check:schema-reader-floor`        | Base `15aa0f2a8c79`: 1 finding, that 12.18 edits the classifier files. The agent simulation passes                                                                                                                                                                                                                                                                                     |
+| Overlap tests                      | 1,325 files (the 12.16 list, both-sides files and their importers, the carry's own tests) in groups of 20: 21,522 tests passed, 8 failed. 10 live-tier files were not run                                                                                                                                                                                                              |
+| Cron and Telegram, the rest        | 334 and 134 more files: 3,823 and 1,650 passed, 0 failed                                                                                                                                                                                                                                                                                                                               |
+| Reds                               | Merge-caused, tests only, fixed in `6360cee70850`: `owner-only-tool-stubs` (3, #223852's wording) and `session-event-conversation-context` (1, the fork's group prompt). Inherited, same on bare 12.18: `message-tool.sandbox-attachments` (2, GNU `stat -c` on macOS) and `knowledge-tool-policy.integration` (1). `doctor-auth.profile-health` (1) fails under load and passes alone |
+| Negative controls                  | With 12.18's version of the file the carry's test fails, and passes at the head: resume notice key (1 of 7), retention check (1 of 28), #191301 (4 of 46), #190472 (2 of 8), #222904 (1 of 6), #226407 and the silent-stop nudge (8 of 113). #190572 with the merge's policy files: 8 of 112                                                                                           |
+| Restart-resume, real Gateway       | The #228333 Telegram harness on built trees. Bare 12.18: 3 ack-failure log lines, the row ends `failed`, health reports 1 failed delivery after every restart. This carry: 0 lines, `completed_bounded`, nothing failed. 12.16 carry upgraded in place to this one: the same clean result, old row included, no resend                                                                 |
+
+**Not done:** no full suite; no live Telegram or provider run; no run on the bots' configs or a copy of their databases,
+so index build time and config validation are open; the cron access change was read in source and covered by 12.18's
+tests, not checked against the bots' jobs; #190572's Feishu and Discord paths are covered by tests only.
