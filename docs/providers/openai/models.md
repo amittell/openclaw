@@ -23,9 +23,10 @@ described in [setup](/providers/openai/setup#context-window-defaults-and-long-co
 Account-reported subscription budgets remain authoritative.
 
 Reasoning cannot be disabled. Use `low`, `medium` (the starting default),
-`high`, `xhigh`, or `max`; `minimal` maps to `low`. Tool-bearing turns require
-the Responses API, including when an official Chat Completions adapter was
-configured. Do not send temperature, top-p, or log-probability controls.
+`high`, `xhigh`, or `max`; `minimal` maps to `low`. Official Chat Completions
+rejects `max`, so OpenClaw sends `xhigh` instead. Tool-bearing turns require
+the Responses API, which keeps `max` even when an official Chat Completions
+adapter was configured. Do not send temperature, top-p, or log-probability controls.
 Standard, Fast, and Ultrafast use the existing speed controls; account and
 workspace policy can restrict a tier. Ultrafast requires Pro 200 for Sol,
 Pro 500 for both models, or eligible workspace access.
@@ -124,6 +125,10 @@ OpenClaw preserves explicit references and never picks a successor from an alias
 4. Select an explicit access program in the chat Access control, or use Codex's
    own Daybreak controls with an approved specific model. Selecting a model or
    access program does not grant account access.
+
+`openai/gpt-6.2-cyber` needs an API key from a project with Daybreak Red and OpenAI's
+approval for the model. A ChatGPT sign-in cannot run it. Turn on Daybreak in the chat, or
+set `params.accessPrograms.cyber` to `daybreak_red` for the model.
 
 When no explicit session Access choice is saved, automatic cyber recovery retries
 a replay-safe cyber refusal once on the same model and account with authorized

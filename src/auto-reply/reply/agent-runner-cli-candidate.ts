@@ -27,6 +27,7 @@ import { resolveCollapsedSessionAuthPinSource } from "../../config/sessions/auth
 import { scheduledNoticePrompt } from "../../infra/scheduled-notice.js";
 import { shouldPreserveUserFacingSessionStateForInputProvenance } from "../../sessions/input-provenance.js";
 import { readToolGrant } from "../../shared/tool-grant.js";
+import { isInternalMessageChannel } from "../../utils/message-channel.js";
 import { createAgentLifecycleTerminalBackstop } from "./agent-lifecycle-terminal.js";
 import { resolveRunAuthProfile } from "./agent-runner-auth-profile.js";
 import {
@@ -54,6 +55,7 @@ import {
 import { shouldBridgePreambleEvents } from "./get-reply.types.js";
 import { hasInboundAudio } from "./inbound-media.js";
 import { resolveOriginMessageProvider } from "./origin-routing.js";
+import { resolveSessionReplyMessageId } from "./reply-message-id.js";
 import { resolveReplyOperationTerminationFields } from "./reply-operation-abort.js";
 import { resolveReplyRunTrigger } from "./reply-turn-kind.js";
 import { readSourceReplyDeliveryRuntime } from "./source-reply-delivery-runtime.js";
@@ -80,7 +82,7 @@ export async function runCliFallbackCandidate(
     await deliverCompactionNoticePayload(
       createCompactionNoticePayload({
         phase,
-        currentMessageId: turn.sessionCtx.MessageSidFull ?? turn.sessionCtx.MessageSid,
+        currentMessageId: resolveSessionReplyMessageId(turn.sessionCtx),
         applyReplyToMode: turn.applyReplyToMode,
       }),
       turn.opts?.onBlockReply ?? turn.onCompactionNoticePayload,
@@ -496,6 +498,10 @@ export async function runCliFallbackCandidate(
             toolAuthorityFingerprint,
             onBlockReply: onNativeBlockReply,
             onPartialReply: turn.opts?.onPartialReply,
+            omitPreToolText:
+              !turn.blockStreamingEnabled &&
+              !turn.opts?.onPartialReply &&
+              !isInternalMessageChannel(hookMessageProvider),
             onExecutionPhase: params.signalExecutionPhaseForTyping,
           },
         });

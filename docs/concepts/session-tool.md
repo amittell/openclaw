@@ -140,6 +140,9 @@ checking eligibility. Other agents can still finish inspection in the background
 openclaw gateway run --dangerously-allow-sessions-as-user research
 ```
 
+The Gateway refuses to delete this agent while the option names it. To delete it,
+restart the Gateway without the option first.
+
 As an administrator, start from a top-level chat you created with that agent.
 It must have no parent or spawning session. A chat an agent started on your
 behalf cannot grant this permission again, even if it has no parent. A new

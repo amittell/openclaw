@@ -44,7 +44,11 @@ import {
   formatTelegramGroupThreadReply,
 } from "./bot-message-dispatch-payload.js";
 import { pushToolProgress, retainProgressDraft } from "./bot-message-dispatch-progress.js";
-import { deduplicateBlockSentMedia, trackBlockMedia } from "./bot-message-dispatch.media-dedup.js";
+import {
+  deduplicateBlockSentMedia,
+  recognizeBlockSentMedia,
+  trackBlockMedia,
+} from "./bot-message-dispatch.media-dedup.js";
 import type {
   TelegramDispatchTurn as Turn,
   TelegramReplyStateSlice,
@@ -141,6 +145,7 @@ export function createReplyState(): TelegramReplyStateSlice {
     reasoningStepState: createTelegramReasoningStepState(),
     bufferedFinalSettlement: undefined,
     sentBlockMediaUrls: new Set<string>(),
+    sentBlockMediaCopies: new Map<string, string[]>(),
     splitReasoningOnNextStream: false,
   };
 }
@@ -303,6 +308,9 @@ async function deliverReplyWithNormalization(
   if (!normalizedPayload) {
     return await settleTerminalNoVisibleDelivery(turn, info);
   }
+  if (info.kind === "final") {
+    await recognizeBlockSentMedia(turn, normalizedPayload);
+  }
   const deduped =
     info.kind === "final"
       ? deduplicateBlockSentMedia(normalizedPayload, turn.sentBlockMediaUrls)
@@ -332,8 +340,7 @@ async function deliverReplyWithNormalization(
   }
   const onMediaAccepted =
     info.kind === "block"
-      ? (mediaUrls: readonly string[]) =>
-          trackBlockMedia(turn.sentBlockMediaUrls, effectivePayload, mediaUrls)
+      ? (mediaUrls: readonly string[]) => trackBlockMedia(turn, effectivePayload, mediaUrls)
       : undefined;
   if (
     shouldSuppressLocalTelegramExecApprovalPrompt({

@@ -536,7 +536,7 @@ The event is `{ runtime, requestKind, payload, provider, model, messages, contex
 - `runtime` is `"embedded"` or `"cli"`.
 - `requestKind` is `"turn"` for an agent turn (including steered CLI input),
   `"compaction"` for an embedded compaction request, or `"side_question"` for a side
-  question or session fork. More kinds may be added; treat an unknown kind like `"turn"`.
+  question or session fork. OpenClaw uses `"background"` for background completions such as spoken-reply summaries, PDF text, exec auto-review, and plugin `llm.complete`. More kinds may be added; treat an unknown kind like `"turn"`.
 - On embedded runs, `payload` is the provider-specific request body. Return
   `{ payload }` to replace it, or return nothing to send it unchanged. Handlers
   run in priority order and each one sees the previous replacement.
@@ -588,10 +588,10 @@ The event is `{ runtime, requestKind, payload, provider, model, messages, contex
 
 The hook context carries the usual agent fields (`agentId`, `sessionKey`,
 `sessionId`, `runId`, channel and sender fields when known) plus
-`modelProviderId` and `modelId`.
+`modelProviderId` and `modelId`. Background calls supply the provider and model IDs and, when known, `agentId`, but no session or sender context. Initialize handlers in `register`: background instances may run without services. Background calls made from a handler skip screening to avoid recursion. Starting another agent run invokes the hook again.
 
 A thrown error or a timeout (10 seconds by default) fails the model request;
-the original payload is never sent. On CLI runs the CLI is not started for that
+the original payload is never sent. For chat and background requests, OpenClaw stops without trying a [fallback model](/concepts/model-failover). On CLI runs the CLI is not started for that
 turn, and a steered input is refused. A scanner that wants outage passthrough
 must catch its own failures and return nothing. If the turn is aborted while a
 handler runs, the request is not sent.
@@ -622,18 +622,19 @@ access and prompt modification, like `before_prompt_build`. It still runs for in
 hooks do; `llm_input` and `llm_output` observations stay suppressed there. With
 no handler registered, messages are not copied and nothing is awaited.
 
-This hook changes only the outgoing request. It does not rewrite stored history:
+Blocking or masking a request does not remove the original text from chat history.
+If your scanner blocks follow-ups, start a new session. This hook changes only the outgoing request:
 `messages` is a copy, and a value redacted in `payload` stays in the transcript, so it
 reaches every later request that is not gated. To keep a value out of history, redact it
 when it is written with `tool_result_persist` or `before_message_write`, and use this hook
 as the last gate on what leaves.
 
 Scope: embedded agent attempts, embedded compaction, side questions and session forks,
-and CLI-backed agent turns. External harnesses such as Codex (including their side
+background completions sent by OpenClaw, and CLI-backed agent turns. External harnesses such as Codex (including their side
 questions), turns that run on cloud workers, compaction a CLI runtime runs itself,
-isolated completions, other control operations, tool results a CLI reads inside its own
+embeddings, decision model evaluations, other control operations, tool results a CLI reads inside its own
 loop, custom provider transports that bypass both `onPayload` and host encoding, and
-provider-hosted tool results that never return to the client are not intercepted.
+provider-hosted tool results that never return to the client are not intercepted. If a masked request fails, a fallback on an excluded route can receive the original text.
 
 ### Session extensions and next-turn injections
 

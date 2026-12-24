@@ -75,6 +75,7 @@ import {
 import {
   DEFAULT_EMPTY_RESPONSE_RETRY_LIMIT,
   DEFAULT_REASONING_ONLY_RETRY_LIMIT,
+  hasRecordedCollectorResult,
   isRejectedBeforeDispatch,
   resolveNonVisibleTurnRetryInstructions,
   resolveSettledToolBatchEvidence,
@@ -194,41 +195,38 @@ export async function resolveEmbeddedRunTerminal(input: {
     timedOut: terminalTimedOut,
     attempt: completionAttempt,
   };
-  const intentionalTerminalCompletion =
-    !terminalAborted &&
-    !terminalTimedOut &&
-    resolveSettledToolBatchEvidence(attempt).intentionalTermination;
+  const settledBatch =
+    !terminalAborted && !terminalTimedOut ? resolveSettledToolBatchEvidence(attempt) : undefined;
+  const intentionalTerminalCompletion = settledBatch?.intentionalTermination === true;
+  const terminalPendingYield =
+    !attempt.yieldDetected && settledBatch?.terminatedAtPendingYield === true;
   const settledTurnFinalizationAttempted = input.settledTurnFinalizationOutcome !== "not-attempted";
-  // installMessageToolTerminalHook ended the turn at a resuming already_pending yield: an
-  // earlier turn's armed child wake resumes this session.
-  const endedAtPendingYield =
-    intentionalTerminalCompletion &&
-    !attempt.yieldDetected &&
-    attempt.toolMetas.some(
-      (entry) => entry.toolName === "sessions_yield" && entry.terminate === true,
-    );
   const quietSettleWake =
     isOptionalTopLevelSettleWake(runParams) &&
-    (endsWithSilentReplyLine(input.prepared.finalAssistantRawText) || endedAtPendingYield);
+    (endsWithSilentReplyLine(input.prepared.finalAssistantRawText) || terminalPendingYield);
   const emptyAssistantReplyIsSilent =
     quietSettleWake ||
     shouldTreatEmptyAssistantReplyAsSilent({
       terminalReplyExpectation: replyExpectation,
       ...terminalFacts,
     });
+  const collectorResultRecorded = hasRecordedCollectorResult(attempt.toolMetas);
   const authoredSilenceRequiresResult =
-    replyExpectation === "result-required" && classifyAssistantTurn(terminalFacts).silent;
+    replyExpectation === "result-required" &&
+    !collectorResultRecorded &&
+    classifyAssistantTurn(terminalFacts).silent;
   const continuationPending =
     hasPendingSessionToolHandoff(runParams.replyOperation) ||
     shouldContinueInteractiveAcceptedSessionSpawns({ attempt, run: runParams });
   const replyRecoverySuppressed =
     continuationPending ||
+    collectorResultRecorded ||
+    input.prepared.replyDeliveryState !== "missing" ||
     (!authoredSilenceRequiresResult &&
       ((replyExpectation === "optional" &&
         !textToolCallAttempt &&
         !isRejectedBeforeDispatch(attempt)) ||
-        emptyAssistantReplyIsSilent ||
-        input.prepared.replyDeliveryState !== "missing"));
+        emptyAssistantReplyIsSilent));
   const replyRecoveryAllowed = !replyRecoverySuppressed && !settledTurnFinalizationAttempted;
   const [nextReasoningOnlyRetryInstruction, nextEmptyResponseRetryInstruction] =
     replyRecoveryAllowed
@@ -457,8 +455,11 @@ export async function resolveEmbeddedRunTerminal(input: {
     payloadCount: terminalFacts.payloadCount,
     payloadsForTerminalPath,
     emptyAssistantReplyIsSilent,
-    intentionalTerminalCompletion,
-    endedAtPendingYield,
+    intentionalTerminalCompletion: intentionalTerminalCompletion
+      ? terminalPendingYield && !quietSettleWake
+        ? "pending-yield"
+        : "tool-batch"
+      : undefined,
   });
 }
 
@@ -469,8 +470,7 @@ async function completeEmbeddedRun(
     payloadCount: number;
     payloadsForTerminalPath?: EmbeddedAgentRunResult["payloads"];
     emptyAssistantReplyIsSilent?: boolean;
-    intentionalTerminalCompletion?: boolean;
-    endedAtPendingYield?: boolean;
+    intentionalTerminalCompletion?: EmbeddedAgentRunResult["meta"]["intentionalTerminalCompletion"];
     incompleteTurnText?: string;
     incompleteTurnFallbackSafe?: boolean;
     terminalToolPresentation?: string;
@@ -731,16 +731,6 @@ async function completeEmbeddedRun(
       input.prepared.agentMeta.terminalReceipt.sourceReplyDelivered = true;
     }
   }
-  // The turn ended at the yield without an answer of its own; at most a non-final send reached
-  // the source. The armed wake owes the reply, so it stays pending: neither missing nor
-  // delivered. A quiet settle wake's reply is silent, not empty, and keeps its state.
-  if (
-    input.endedAtPendingYield &&
-    terminalReply.disposition === "empty" &&
-    sourceReplyDeliveryState === "missing"
-  ) {
-    sourceReplyDeliveryState = "pending";
-  }
   return {
     action: "complete",
     result: attachEmbeddedFinalPresentation(input, {
@@ -788,7 +778,7 @@ async function completeEmbeddedRun(
                 : {}),
               ...(continuationPending ? { continuationPending: true as const } : {}),
               ...(input.intentionalTerminalCompletion
-                ? { intentionalTerminalCompletion: "tool-batch" as const }
+                ? { intentionalTerminalCompletion: input.intentionalTerminalCompletion }
                 : {}),
               pendingToolCalls: input.attempt.clientToolCalls?.map((call) => ({
                 id: randomBytes(5).toString("hex").slice(0, 9),

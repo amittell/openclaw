@@ -18,7 +18,11 @@ import {
 import { runAgentHarnessSettledTurnFinalization } from "../../harness/selection.js";
 import { RejectedToolCallSettledTurnFinalizationError } from "../../harness/settled-turn-finalization-outcome.js";
 import type { AgentHarnessImplementation } from "../../harness/types.js";
-import { observeReplyDelivery, resolveReplyExpectation } from "../../reply-completion.js";
+import {
+  CUT_OFF_SUMMARY_NOTICE_TEXT,
+  observeReplyDelivery,
+  resolveReplyExpectation,
+} from "../../reply-completion.js";
 import { withSessionManagerWriteAssertion } from "../../sessions/session-manager-write-admission.js";
 import { resolveAgentTimeoutMs } from "../../timeout.js";
 import {
@@ -40,7 +44,6 @@ import {
   SETTLED_FINALIZATION_TOOL_CALL_RETRY_INSTRUCTION,
   shouldTreatEmptyAssistantReplyAsSilent,
 } from "./incomplete-turn-recovery.js";
-import { CUT_OFF_SUMMARY_NOTICE_TEXT } from "./incomplete-turn-resolution.js";
 import type { createEmbeddedRunLaneController } from "./lane-controller.js";
 import { resolveAnswerOnlyFinalizationRequest } from "./settled-turn-finalization-request.js";
 import { createCutOffSummaryNotice } from "./terminal-notices.js";

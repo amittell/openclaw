@@ -15,6 +15,7 @@ import { classifyGatewayStorageFailure } from "../../../infra/sqlite-error-diagn
 import { SqliteWorkerError } from "../../../infra/sqlite-worker-contract.js";
 import { SKILL_READ_CHANGED_MESSAGE } from "../../../skills/skill-read-error.js";
 import { createTestAdmittedRunContext } from "../../admitted-run-context.test-support.js";
+import { GENERIC_EXTERNAL_RUN_FAILURE_TEXT } from "../../failover/user-copy.js";
 import { createMediaGenerationOperation } from "../../media-generation-activity.js";
 import { resetGeneratedMediaTaskActivityForTests } from "../../media-generation-activity.test-support.js";
 import {
@@ -438,6 +439,38 @@ describe("terminal resolution", () => {
     expect(resolved.result.meta.terminalReply).toEqual({ disposition: "silent" });
   });
 
+  it.each([
+    ["recorded", true],
+    ["rejected", false],
+  ] as const)(
+    "treats a %s structured_output as the required result=%s",
+    async (_label, recorded) => {
+      const input = makeTerminalInput({
+        assistant: emptyAssistant(),
+        attemptOverrides: {
+          toolMetas: [
+            {
+              toolName: "structured_output",
+              isError: false,
+              replaySafe: false,
+              ...(recorded ? { terminate: true } : {}),
+            },
+          ],
+          itemLifecycle: { startedCount: 1, completedCount: 1, activeCount: 0 },
+        },
+        runParams: { terminalReplyExpectation: "result-required" },
+      });
+
+      const resolved = await resolveEmbeddedRunTerminal(input);
+
+      expectComplete(resolved);
+      expect(resolved.result.meta.error?.kind).toBe(recorded ? undefined : "incomplete_turn");
+      if (recorded) {
+        expect(input.sessionPromptState.activateInternalPrompt).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("completes an empty post-tool turn after committed media delivery", async () => {
     const input = makeTerminalInput({
       assistant: emptyAssistant(),
@@ -504,6 +537,11 @@ describe("terminal resolution", () => {
         expect(resolved.result.meta.executionTrace?.attempts ?? []).not.toContainEqual(
           expect.objectContaining({ result: "success" }),
         );
+        if (output === "empty") {
+          expect(resolved.result.payloads).toMatchObject([
+            { text: GENERIC_EXTERNAL_RUN_FAILURE_TEXT, isError: true },
+          ]);
+        }
         if (cleanupFailed) {
           expect(resolved.result.payloads ?? []).toEqual(payloads ?? []);
           expect(resolved.result.messagingToolSentTexts).toEqual(attempt.messagingToolSentTexts);
@@ -1212,7 +1250,7 @@ describe("a turn that ends at an already_pending yield after a non-final source 
     async (text) => {
       const resolved = await resolveSourceSendTurn(text);
       expectComplete(resolved);
-      expect(resolved.result.sourceReplyDeliveryState).toBe("pending");
+      expect(resolved.result.meta.intentionalTerminalCompletion).toBe("pending-yield");
       expect(resolved.result.payloads ?? []).toEqual([]);
       expect(resolved.result.meta.error).toBeUndefined();
     },

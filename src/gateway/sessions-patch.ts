@@ -92,6 +92,7 @@ import {
   isSessionStatusModelPatchOrigin,
 } from "./session-model-patch-origin.js";
 import { invalidSessionRequest as invalid } from "./session-request-error.js";
+import { shouldClearSessionModelPin } from "./session-utils-model-selection.js";
 import { validateSessionPatchAdmission } from "./sessions-patch-admission.js";
 import { applySessionContextWindowPatch } from "./sessions-patch-context-window.js";
 import { applySessionsPatchDisplayMetadata } from "./sessions-patch-display-metadata.js";
@@ -548,6 +549,11 @@ function* projectSessionPatchSteps(
         return invalid(resolved.error);
       }
       selection = resolved;
+      selection.isDefault = shouldClearSessionModelPin(selection, next, {
+        cfg,
+        agentId: sessionAgentId,
+        sessionKey: storeKey,
+      });
     }
     if (selection) {
       const prepared = prepareSessionPatchModelSelection({
