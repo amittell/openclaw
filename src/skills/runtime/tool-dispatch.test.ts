@@ -7,6 +7,7 @@ import {
 } from "../../agents/agent-tool-availability.js";
 import { copyAgentToolMetadata } from "../../agents/agent-tool-metadata.js";
 import * as openClawTools from "../../agents/openclaw-tools.js";
+import { createOwnerOnlyToolStub } from "../../agents/owner-only-tool-stubs.js";
 import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
@@ -245,4 +246,12 @@ it.each([false, true])("filters owner-only tools with senderIsOwner=%s", async (
       ? expect.not.arrayContaining(["conversations_send"])
       : expect.arrayContaining([...GATEWAY_OWNER_ONLY_CORE_TOOLS]),
   });
+});
+
+it("omits owner-only plugin tool stubs", async () => {
+  createOpenClawToolsAsyncMock.mockResolvedValueOnce([
+    makeTool("read"),
+    createOwnerOnlyToolStub(makeTool("owner_probe")),
+  ]);
+  expect(toolNames(await dispatch({ senderIsOwner: false }))).toEqual(["read"]);
 });
