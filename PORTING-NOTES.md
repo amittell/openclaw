@@ -8938,3 +8938,116 @@ after it changes two test files only. Bare 12.18 ran in `c68acf-t1218`, the nega
 **Not done:** no full suite; no live Telegram or provider run; no run on the bots' configs or a copy of their databases,
 so index build time and config validation are open; the cron access change was read in source and covered by 12.18's
 tests, not checked against the bots' jobs; #190572's Feishu and Discord paths are covered by tests only.
+
+## 12.19: the carry merges the v2026.12.19 patch tag (2026-12-24)
+
+Upstream v2026.12.19 (`52db31dfe20c`, tag object `08ac651ed897`, both matching `git ls-remote` of `openclaw/openclaw`)
+is GitHub's latest release, published 2026-12-23T23:44:06Z (read 2026-12-24 08:30Z). It is a patch on 12.18:
+v2026.12.18 is its ancestor, with 295 commits (no merges) and 1,378 files changed (+35,312/-6,423). Both bots run the
+12.18 carry `31b926fed640`, which is the base. The new branch is `upgrade-v2026.12.19`, in
+`/Volumes/m4-store/alex/agent-worktrees/openclaw/c68acf-carry1219`. Prepared only: no push, no PR comment, no kit,
+nothing read or changed on the bots.
+
+**The merge** (`527848da9f0d`, first parent `31b926fed640`, second the tag). A plain merge; 7 paths conflicted:
+
+| Path                                          | Resolution                                                                                                                                                                               |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `terminal-resolution.ts`                      | 12.19's yield and collector handling (#229759, #229628). The carry's silent-stop nudge and subagent reasoning-only exhaustion stay. The carry's `endedAtPendingYield` is gone, see below |
+| `terminal-resolution.settle-wake.test.ts`     | 12.19's file                                                                                                                                                                             |
+| `incomplete-turn-recovery.ts`                 | 12.19 removed the settled-result type assertion that the carry had annotated. The other annotated assertion stays, so the assertion baseline drops the file                              |
+| `src/skills/runtime/tool-dispatch.ts`         | Both imports: 12.19's prepared sandbox grant (#230331) and the carry's owner-only stub filter                                                                                            |
+| `config/assertion-safety-baseline.txt`        | The file above removed                                                                                                                                                                   |
+| `docs/.generated/config-baseline.*` (2 files) | Regenerated: core 2,714, channel 4,034, plugin 5,695 (12.19's +6/+12/+2, as on 12.18)                                                                                                    |
+
+`deltacmp.py` compared each path's added and removed lines before and after. 673 paths instead of 677: the three
+`src/state` files of #222904 and the settle-wake test now equal the tag. 7 paths differ, all from the table or the two
+adapted #226407 tests; every other carried path has exactly the same lines. The 45 auto-merged paths that both sides
+changed were read with both diffs side by side.
+
+**Census: two items leave the carry's delta.**
+
+- #222904: `83bfc5fc3bd1` has the same patch-id as the carry's `55a73a44ae50`, and `src/state` equals the tag. **Dropped.**
+- #226407, the pending-reply state: **superseded** by #229759 (`32c41402be33`). Both answer the same turn, one that ends at
+  an already-pending `sessions_yield` after a non-final send. The PR published `sourceReplyDeliveryState: "pending"`.
+  12.19 marks the run `intentionalTerminalCompletion: "pending-yield"`, and both reply lanes read that as a pending
+  continuation (`hasPendingAutomationContinuation`). It also requires an armed child, which the PR's check did not.
+  The PR's tests stay, on 12.19's marker: 141 of 141 pass with no fork code for it, and with the marker turned off the two
+  direct-reply cases fail with the false "No answer was returned." The PR is still open upstream; its value there is now
+  mostly the tests. The silent-stop nudge in the same file is a separate fork patch with no upstream PR; 12.19 does not
+  cover it, and it stays.
+- Nothing else: of the 186 PR numbers in the carry's messages only #222904 and #211218 (named in the same commit) are in
+  12.19's, no other patch-id matches, no `-x` source became an ancestor, and none of Alex's 132 PRs is in a 12.19
+  subject. Each check has a positive control. No carried PR's head has moved since the 12.18 prep.
+
+**#228333 is still needed.** 12.19 keeps the notice key `restart-resume:<run>`. Its #230668 (`9b0cc2405a1c`, queued messages
+keep their order after a retry) and restart commits (#230452, #217049) do not touch that. Measured on real Gateways, below.
+
+**No other clash found.** `refs1219.py`: of the 746 names the carry introduces, only `endedAtPendingYield` has fewer
+references than on `31b926fed640`. `refs2_1219.py`: no function in a carry-changed file lost its last caller. The points read
+most closely: #229373 parks a saved command result when the wake queue is full and resumes it with the same
+`expectedTarget`, so the carry's #190472 requester survives; #229940's block-media check runs before the carry's
+flagged-model reasoning strip; #229987 and #229726 rewrite a queued Slack thread note in the prompt text and fragments but
+not in `carrierText`, which only Telegram's version-3 sessions set.
+
+**A clash the tests found** (`a1bb0863fdbd`). The carry has let a failed delivery skip its whole backoff when its last
+attempt is stamped later than now, by any amount (since 10.10, so also in the live build). 12.19's reconnect-order tests
+(#230668) freeze the main thread's clock while the queue worker stamps real time, and got a retry too early: attempts
+`[first, independent, first, correction]` instead of `[first, independent]`. Order was kept and nothing delivered was sent
+twice. Bare 12.19 passes, and so does the carry with 12.19's `delivery-recovery.shared.ts`. The skip now needs a stamp
+further ahead than the backoff itself, which still prevents a stranded delivery after a clock jump. No expectation changed.
+
+**Database: no change.** `openclaw-schema-versions.ts` is byte-identical (agent 48, state 42, floors 43 and 45), and no
+`.sql` file changes. The saved-worker-instructions repair leaves startup and `openclaw update`; `doctor --fix` keeps it.
+
+**Rollback**, with real Gateways on one isolated state directory (`gwsim.sh`): the 12.18 carry's live build, the 12.19
+carry, 12.18, 12.19. Each reached `/readyz` in 10 to 13 s, saw every session and cron job the other build had made, and
+added its own. 12.18's writable and read-only owners open the databases after 12.19. No database restore is needed.
+
+The config file has the same limit as before (`cfgsim.sh`, a config stamped 2026.12.18). Starting 12.19 does not write it,
+and 12.18 starts on it afterwards. Any 12.19 config write stamps `meta.lastTouchedVersion` 2026.12.19, and 12.18 then
+refuses to start. It starts with the pre-deploy file restored, or with
+`OPENCLAW_ALLOW_OLDER_BINARY_DESTRUCTIVE_ACTIONS=1`.
+
+**Config:** 0 paths removed, 0 changed, 24 added, all under `plugins.entries.stencil` (a new external provider plugin). The
+bots' configs were not validated. **Node:** floors unchanged. **Native:** `@openclaw/fs-safe` 0.28.2 -> 0.29.1, the bundled
+Codex CLI 0.179.0 -> 0.180.0. **launchd:** clearer errors for the service environment file, and uninstall removes its
+backups.
+
+**What the bots will see**, from the commits:
+
+- Queue order (#230481): in a busy chat the next message from a person runs before waiting background results, at most
+  five in a row. After a restart a new message is saved at once (#230452).
+- Cron: a job that reaches the bot during a silent scheduled run gets its own reply (#230610). An explicit target no longer
+  inherits the session's topic when the job uses another bot account (`delivery-target.ts`). A daily job edited
+  after a failure runs at the new time (#230419). `skills_read` works in restricted jobs (#230290). A silent model
+  hands over to the fallback after one retry (#230394). No migration, and #215545's access rule is as on 12.18.
+- Exec (#230674): with allowlist security, prompts off and a `deny` fallback, a command that cannot be checked against
+  the allowlist is refused at once instead of raising an approval.
+- Late command results (#227896): the "couldn't finish" notice waits while the turn's background command can still report.
+- Telegram: a block Telegram rejects is delivered with the final (#230673); a file sent as a block from an SSH sandbox
+  is not sent twice (#229940).
+- Models: `/model` resets go to the channel's model when `channels.modelByChannel` is set (#230168, #230393).
+- Config (#230723): an edit that makes `openclaw.json` much smaller is kept while `gateway.mode` is set. Before, startup
+  could put an older copy back.
+
+**Qualification** on the M4 Pro (Node 26.15.1), 2026-12-24 07:48-10:43Z, `TMPDIR=/Volumes/m4-store/alex/t1219`. The runs
+are at `527848da9f0d`; after it, `a1bb0863fdbd` changes the backoff rule (its own runs below) and a last commit adds one test. Bare 12.19 ran in `c68acf-t1219`, the negative
+controls and the second test stream in `c68acf-n1219`.
+
+| Check                              | Result                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install, generated outputs         | `pnpm install --frozen-lockfile` rc 0. Config, prompt snapshot, docs format, SQLite, validator and SDK surface checks pass. `deps:ownership-surface:check` fails for `pg`, as on 12.18                                                                                                                                                   |
+| tsgo                               | 7 lanes, 0 errors. A planted TS2322 is reported in its file in every lane, and each file restores byte-identical                                                                                                                                                                                                                         |
+| `check:changed --base v2026.12.19` | One lane fails, the dead-export scan, with the same list as 12.18                                                                                                                                                                                                                                                                        |
+| Overlap tests                      | 1,343 files (12.18's list plus 12.19's both-sides files and their importers): 22,163 passed, 6 failed. 4 live-tier files not run                                                                                                                                                                                                         |
+| Rest of cron                       | 420 of 474 files: 4,991 passed, 0 failed. The other 54 and all of the rest of Telegram (173) are NOT RUN                                                                                                                                                                                                                                 |
+| Reds                               | Carry-caused, fixed: the 2 reconnect-order tests. Inherited, same on bare 12.19: `message-tool.sandbox-attachments` (2), `knowledge-tool-policy.integration` (1), `doctor-auth.profile-health` (1; fails after its 7 neighbor files on both trees and passes alone on both, so it depends on order, not on load as the 12.18 notes said) |
+| Delivery recovery after the fix    | 11 files, 135 passed                                                                                                                                                                                                                                                                                                                     |
+| Negative controls, 12.19's file    | #228333 notice key 1 of 7, retention 1 of 28; #191301 4 of 46; #190472 2 of 8; silent-stop nudge 6 of 115; #206998 10 of 15; #218675 9 of 21; #191857 1 of 14; #192999 1 of 21; #217146 3 of 24; #190513 2 of 5; #210920 3 of 41; #189956 3 of 4; #170110 8 of 18; #191787 1 of 4 fail, and all pass at the head                         |
+| Negative controls, mutation        | #190572 with confinement off: 57 of 136 fail. #214205 with its check off: 1 of 22. Owner-only stub filter in skill dispatch: no test covered it, so one was added; 1 of 16 fails without the filter                                                                                                                                      |
+| Restart-resume, real Gateway       | Bare 12.19: the notice row ends `failed` and health reports 1 failed delivery after every restart. This carry: `completed_bounded`, nothing failed. The 12.18 carry upgraded in place: the same clean result                                                                                                                             |
+
+**Not ready to deploy:** 54 cron and 173 Telegram test files must run first. They wait for disk space on the M4.
+
+**Not done:** also 329 other tests that 12.19 changed, and 35 end-to-end files; no full suite; no live Telegram or provider run; nothing on the bots' configs, jobs or databases; UI end-to-end
+tests not run; the install kit is not built.
