@@ -98,10 +98,10 @@ export function isDeliveryRecoveryRetryEligible(
     typeof lastAttemptAt === "number" && Number.isFinite(lastAttemptAt) && lastAttemptAt > 0
       ? lastAttemptAt
       : entry.enqueuedAt;
-  // A clock skew / future timestamp would otherwise read as an infinite backoff
-  // and strand the delivery; treat it as not backed off.
-  const elapsedMs = now - baseAttemptAt;
-  const remainingBackoffMs = elapsedMs < 0 ? 0 : Math.max(0, baseAttemptAt + backoff - now);
+  // An attempt stamped further ahead than its own backoff means the clock jumped; waiting for
+  // that time would strand the delivery. A smaller skew still waits, at most twice the backoff.
+  const skewMs = baseAttemptAt - now;
+  const remainingBackoffMs = skewMs > backoff ? 0 : Math.max(0, skewMs + backoff);
   return remainingBackoffMs > 0 ? { eligible: false, remainingBackoffMs } : { eligible: true };
 }
 

@@ -369,6 +369,13 @@ describe("shared durable delivery recovery coordinator", () => {
         now,
       ),
     ).toEqual({ eligible: true });
+    // A skew within the backoff keeps the pacing.
+    expect(
+      isDeliveryRecoveryRetryEligible(
+        { ...createEntry("small-skew", now - 60_000), retryCount: 2, lastAttemptAt: now + 5 },
+        now,
+      ),
+    ).toEqual({ eligible: false, remainingBackoffMs: 25_005 });
   });
 
   it("normalizes recovery deadlines without widening negative or invalid budgets", () => {
