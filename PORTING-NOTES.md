@@ -9043,17 +9043,82 @@ controls and the second test stream in `c68acf-n1219`.
 | Install, generated outputs         | `pnpm install --frozen-lockfile` rc 0. Config, prompt snapshot, docs format, SQLite, validator and SDK surface checks pass. `deps:ownership-surface:check` fails for `pg`, as on 12.18                                                                                                                                                                                                                                                                                                                                                                                                 |
 | tsgo                               | 7 lanes, 0 errors. A planted TS2322 is reported in its file in every lane, and each file restores byte-identical                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `check:changed --base v2026.12.19` | One lane fails, the dead-export scan, with the same list as 12.18                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Overlap tests                      | 1,343 files listed, 1,332 ran: 22,163 passed, 6 failed. The other 11 have NOT RUN: when one shard fails, `pnpm test` skips the later shards of that call, so batches 033 and 019 of the two parts lost them (6 `src/tui` files and 5 e2e files). 4 live-tier files not run                                                                                                                                                                                                                                                                                                             |
-| Rest of cron                       | All 474 files: 5,598 passed, 0 failed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Rest of Telegram                   | All 173 files: 2,086 passed, 9 failed (13 server-starting files ran one at a time)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Overlap tests                      | All 1,343 files: 21,538 passed, 6 failed. The first runs covered 1,332: when one shard fails, `pnpm test` skips the later shards of that call, so batches 033 and 019 of the two parts lost 11 files (6 `src/tui`, 5 e2e). Those ran at `ce5d0c7b0f08`: 248 passed, 3 skipped, 0 failed. 4 live-tier files not run                                                                                                                                                                                                                                                                     |
+| Rest of cron                       | All 474 files: 5,513 passed, 0 failed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Rest of Telegram                   | All 173 files: 1,938 passed, 9 failed (13 server-starting files ran one at a time)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Reds                               | Carry-caused, fixed: the 2 reconnect-order tests, and 3 in `telegram-lifecycle-notice-send` (#228333's refusal, above; 11 of 11 now). Inherited, same on bare 12.19, both need Bash 5 and the M4 has 3.2: `openclaw-release-telegram-qa-workflow` (1), `plugin-prerelease-telegram-shards` (5). Inherited, same on bare 12.19: `message-tool.sandbox-attachments` (2), `knowledge-tool-policy.integration` (1), `doctor-auth.profile-health` (1; fails after its 7 neighbor files on both trees and passes alone on both, so it depends on order, not on load as the 12.18 notes said) |
 | Delivery recovery after the fix    | 11 files, 135 passed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Negative controls, 12.19's file    | #228333 notice key 1 of 7; #191301 4 of 46; #190472 2 of 8; silent-stop nudge 6 of 115; #206998 10 of 15; #218675 9 of 21; #191857 1 of 14; #192999 1 of 21; #217146 3 of 24; #190513 2 of 5; #210920 3 of 41; #189956 3 of 4; #170110 8 of 18; #191787 1 of 4 fail, and all pass at the head                                                                                                                                                                                                                                                                                          |
 | Negative controls, mutation        | #190572 with confinement off: 57 of 136 fail. #214205 with its check off: 1 of 22. Owner-only stub filter in skill dispatch: no test covered it, so one was added; 1 of 16 fails without the filter                                                                                                                                                                                                                                                                                                                                                                                    |
 | Restart-resume, real Gateway       | Bare 12.19: the notice row ends `failed` and health reports 1 failed delivery after every restart. This carry: `completed_bounded`, nothing failed. The 12.18 carry upgraded in place: the same clean result                                                                                                                                                                                                                                                                                                                                                                           |
 
-**Still to run:** the 11 overlap files above. The last commits were checked with their own test files; the overlap, cron and
-Telegram lists were not repeated on them, and the real-Gateway restart run was made before `0db7e712162b`.
+**Totals corrected (2026-12-25).** This table first said 22,163, 5,598 and 2,086 passed. The runner prints some result
+blocks twice and the count took both; the figures above count each block once (`exact.py`). The failures did not change.
+Totals in the sections before 12.19 come from the same runner and were not recounted, except where a section says so.
+
+The last commits were checked with their own test files; the overlap, cron and Telegram lists were not repeated on them.
+The restart-resume run was repeated at `ce5d0c7b0f08`: the carry sent the notice once in 3 restarts and its row ended
+`completed`.
 
 **Not done:** also 329 other tests that 12.19 changed, and 35 end-to-end files; no full suite; no live Telegram or provider run; nothing on the bots' configs, jobs or databases; UI end-to-end
 tests not run; the install kit is not built.
+
+## 12.21: the carry moves to the v2026.12.21 tag (2026-12-25)
+
+Upstream v2026.12.21 (`65b513ad4024`, tag object `1b4506cbe55c`, both matching `git ls-remote` of `openclaw/openclaw`) is a
+new release line, not a patch. v2026.12.20 (`23b5b23cd946`) is a patch on 12.19 and is not its ancestor. The merge base with
+12.19 is `7944c0472f29` (2026-12-17), with 3,361 commits on 12.21's side and 1,434 on 12.19's; the tags differ in 12,079
+files. The base is the 12.19 carry `ce5d0c7b0f08`. Source work only: nothing was built, typechecked or tested, and nothing was
+pushed. Every statement below is from reading source unless it says otherwise.
+
+**The merge** (`aac3f2890132`, first parent `ce5d0c7b0f08`, second the tag, with the `mergetag` header). Same method as 12.18:
+the fork's delta over 12.19 (672 paths) applied onto the tag with `git merge-tree --write-tree --merge-base v2026.12.19`. A
+plain merge has 1,043 conflicts; this had 32.
+
+| Resolution          | Files                                                                                                                                                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 12.21's             | #196362's four files: `doctor-session-title-repair.ts` and test, `doctor-session-transcripts.ts`, `doctor/state-and-sessions.md`                                                                                                                   |
+| History guard       | `agent-session-compaction.ts`: 12.21's `history_guard` compaction (#225955) can keep no tail by naming the boundary itself, so there the fork's checkpoint line is priced and committed with the item id. Its size check takes the handle object |
+| Both sides          | `error-shape.ts` (12.21's provider-authored message in the fork's branch order), `config-reload.ts`, `run-attempt-dispatch.ts`, `session-accessor.pending-inputs.ts`, `service.ts` (otel), imports in five files, six tests                        |
+| Reaction-only final | `bot-message-dispatch-reply.ts`: 12.21 counts a reaction as content, so #206998's exit for a final stripped to nothing no longer swallows one                                                                                                      |
+| Option removed      | memory-lancedb `config.ts` and manifest: 12.21 retired `dreaming`; the fork's keys and tools go onto its new layout                                                                                                                                |
+| Rewritten pages     | Six docs pages: the fork's paragraphs moved onto 12.21's text                                                                                                                                                                                      |
+| Placeholders        | Config baseline (2 files) and Codex prompt snapshots (2 files) hold 12.21's content. **Regenerate them**                                                                                                                                           |
+
+**Census.** One carried item is upstream now: #196362 (`0ca2dacb6bce`). **Dropped.** The items dropped earlier are all in
+12.21 too: #222904 (`47a3f5678e64`, same patch-id), #217128 (`fd93d7ab6bfd`), #223423 (`b7d571e55a6b` is an ancestor), and
+#229759 (`4c30a3c1dd51`), which replaced #226407. No other PR number, patch-id, `-x` source or blob matches; each check had a
+positive control.
+
+**Clashes the merge did not show:**
+
+- **otel** (`257ef32bbf85`). 12.21 calls `exportedInternalOrTrustedContext` for traced SQLite requests and diagnostic phases
+  and relies on it finding nothing. The fork's version created an `openclaw.turn` span instead. The name is a lookup again;
+  the fork's span creation is `materializedInternalOrTrustedContext`, used where it was on 12.19.
+- **compactionId hint** (`0d80b192dbec`). 12.21's #229978 builds the context after a compaction without the session manager,
+  so the checkpoint line lost the sentence that `sessions_history` can read the replaced rows. Restored, with a test, still
+  without copying the branch.
+- **Test types** (`081026f7c835`). Three test files used a moved constant, removed auth-controller fields and a string where
+  the fork takes a handle object.
+
+**Read after the merge.** 198 paths changed on both sides, 32 of them conflicted. `deltacmp.py`: every carried path outside
+the tables above and the regenerated files has the same added and removed lines as on 12.19. `refs1221.py`: of the 742 names
+the carry introduces, only `clearWakeTitle` (#196362) has fewer references; no function in a carry-changed file lost its last
+caller (12,119 definitions). The fork's and 12.21's hunks were read side by side for the overlapping runtime files; callers
+were followed only for the named patches.
+
+**Open, older than this carry:** the context a run starts with (`session-manager.ts`, `sessionManagerReadInitialContext`)
+renders the checkpoint line without the hint, as on 12.19. #190572 does not cover `conversations_send`, as on 12.19.
+
+**Database: versions unchanged** (agent 48, state 42, floors 43 and 45). One new state table for browser push, created on
+first use. **Rollback:** 12.19's schema check looks only at the tables it expects, so it should open the databases. Not run.
+
+**The first start is not restart-only.** Once per new build, 12.21 plans a `retired-memory-state` migration: it removes
+memory-core's Dreaming rows and files after copying the state database, and also copies the agent databases when
+`memory/.dreams/session-corpus` holds files. If the config sets `dreaming` for memory-core or memory-lancedb, the same start
+removes the key and writes `openclaw.json`. That write stamps 2026.12.21, and 12.19 then refuses to start until the old file
+is restored or `OPENCLAW_ALLOW_OLDER_BINARY_DESTRUCTIVE_ACTIONS=1` is set. A start with no pending repair does not write it.
+
+**What the bots will see:** saved shell approvals are tied to the exact program and script (#230695, #230699), and 12.21's docs
+say upgrades "can stop unattended jobs without deleting rules". Long chats are summarized before they reach the load limit
+(#225955). Telegram sends the remaining files when it rejects one (#230835).
