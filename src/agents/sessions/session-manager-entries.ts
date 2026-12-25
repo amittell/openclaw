@@ -483,6 +483,14 @@ export class SessionManagerEntries extends SessionManagerAppend {
     return entry.id;
   }
 
+  /** Fork: the context buildSessionContext returns, read from the shared branch without copying it. */
+  readSessionContext(): SessionContext {
+    return buildCoreSessionContext(
+      this[sessionManagerReadTranscriptBranch]() as CoreSessionTreeEntry[],
+      { formatCheckpointHandle: this.checkpointHandleFormatter },
+    ) as SessionContext;
+  }
+
   buildSessionContext(): SessionContext {
     return buildCoreSessionContext(this.getBranch() as CoreSessionTreeEntry[], {
       formatCheckpointHandle: this.checkpointHandleFormatter,

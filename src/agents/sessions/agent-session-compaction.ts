@@ -3,7 +3,6 @@ import type { SimpleStreamOptions } from "@openclaw/llm-core";
 import { redactIdentifier } from "@openclaw/normalization-core/node-crypto";
 import { parseCompactionDetails } from "../../../packages/agent-core/src/harness/compaction/compaction-details.js";
 import { compactionSummaryMaxTokens } from "../../../packages/agent-core/src/harness/compaction/summary-checkpoint-prompt.js";
-import { buildSessionContext } from "../../../packages/agent-core/src/harness/session/session.js";
 import { resolveAgentReasoningOption } from "../../../packages/agent-core/src/reasoning.js";
 import type { AgentMessage } from "../../../packages/agent-core/src/types.js";
 import { captureSessionModelContextView } from "../../config/sessions/session-model-context-view.js";
@@ -245,8 +244,7 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
     result: CompactionResult,
     estimate: (messages: AgentMessage[]) => number,
     onReplaced: typeof this.onContextReplaced,
-    messages = buildSessionContext(this.sessionManager[sessionManagerReadTranscriptBranch]())
-      .messages,
+    messages = this.sessionManager.readSessionContext().messages,
   ) {
     this.agent.state.messages = sanitizeCompactionReplayMessages(messages, {
       preserveSignedThinking: this.preserveSignedThinkingBeforeCompaction,

@@ -228,6 +228,30 @@ async function compactLoadedSession(
   return after.filter((entry) => loadedIds.has(entry.id) && hasUnsealedMessage(entry));
 }
 
+it("renders the run's checkpoint line in the context it publishes after compacting", async () => {
+  const { dir, scope } = await seedSession("published-checkpoint-line", false);
+  const sessionManager = await SessionManager.openAsync(scope, dir);
+  streamMocks.streamSimple.mockImplementation((activeModel: Model) =>
+    createAssistantResultStream(
+      createAssistant(activeModel, [{ type: "text", text: checkpointText() }]),
+    ),
+  );
+  const { session } = await createTestSession({
+    sessionManager,
+    settingsManager: createAutoCompactionSettings(),
+  });
+  sessionManager.setCompactionCheckpointHandleFormatter((handle) => `[read ${handle.entryId}]`);
+
+  await session.compact();
+
+  const compaction = sessionManager.getBranch().findLast((entry) => entry.type === "compaction");
+  assert(compaction);
+  expect(session.agent.state.messages[0]).toMatchObject({
+    role: "compactionSummary",
+    summary: expect.stringContaining(`[read ${compaction.id}]`),
+  });
+});
+
 it("compacts without copying entries loaded from the database", async () => {
   expect(await compactLoadedSession("compaction-copies-nothing")).toEqual([]);
 });
