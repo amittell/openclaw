@@ -49,7 +49,6 @@ export function createMutableAuthControllerHarness(): EmbeddedRunAuthState {
     runtimeAuthState: null,
     runtimeAuthRefreshCancelled: false,
     profileIndex: 0,
-    thinkLevel: "medium",
   };
 }
 
@@ -82,8 +81,6 @@ export function createMutableEmbeddedRunAuthController(params: {
     authStorage: { setRuntimeApiKey: params.setRuntimeApiKey },
     profileCandidates: params.profileCandidates ?? ["default"],
     lockedProfileId: params.lockedProfileId,
-    initialThinkLevel: "medium",
-    attemptedThinking: new Set(),
     fallbackConfigured: params.fallbackConfigured ?? false,
     allowTransientCooldownProbe: params.allowTransientCooldownProbe ?? false,
     provider: params.harness.models.runtime.provider,

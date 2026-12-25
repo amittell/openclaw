@@ -777,7 +777,7 @@ describe("history guard compaction at the request boundary", () => {
           undefined,
           undefined,
           undefined,
-          priorCheckpoint === "summary-only" ? "summary-only-checkpoint" : undefined,
+          priorCheckpoint === "summary-only" ? { entryId: "summary-only-checkpoint" } : undefined,
         );
         if (priorCheckpoint === "summary-only") {
           const summarized = await open(scope, { maxBytes: 32_768, maxEvents: 40 });
