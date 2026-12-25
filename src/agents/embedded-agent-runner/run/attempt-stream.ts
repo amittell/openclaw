@@ -16,6 +16,7 @@ import { modelRunOutputObservers } from "../../model-run-output-observers.js";
 import { wrapStreamFnTextTransforms } from "../../plugin-text-transforms.js";
 import { resolveModelCallUrgency } from "../../run-trigger.js";
 import type { StreamFn } from "../../runtime/index.js";
+import { SessionForkContextLimitError } from "../../session-fork-result.js";
 import type { FixedRequestTokenPressure } from "../../sessions/context-token-pressure.js";
 import { withSessionManagerWrite } from "../../sessions/session-manager-write-admission.js";
 import { resolveAgentTimeoutMs } from "../../timeout.js";
@@ -26,7 +27,7 @@ import {
   shouldWarnPromptCacheDrop,
   type MeasuredRequestContext,
 } from "../prompt-cache-request-observer.js";
-import { getProviderPromptState } from "../provider-prompt-state.js";
+import { checkpointSummaryRequest, getProviderPromptState } from "../provider-prompt-state.js";
 import { readReservedMcpNames } from "../session-prompt-state.js";
 import { repairRejectedThinkingReplayInSessionManager } from "../thinking-replay-repair.js";
 import {
@@ -59,7 +60,11 @@ import {
   streamWithIdleTimeout,
 } from "./llm-idle-timeout.js";
 import { wrapStreamFnWithMessageTransform } from "./message-transform-stream-wrapper.js";
-import { resolvePersistedRequestAnchor } from "./preemptive-compaction.js";
+import {
+  resolvePersistedRequestAnchor,
+  type RequestContextObservation,
+} from "./preemptive-compaction.js";
+import { requestImagePressure } from "./request-image-pressure.js";
 
 export function installEmbeddedAttemptStreamGuards(
   input: EmbeddedAttemptExecutionPhaseInput,
@@ -149,6 +154,7 @@ export function installEmbeddedAttemptStreamGuards(
       cacheRetention: effectivePromptCacheRetention,
       streamStrategy,
       transport: effectiveAgentTransport,
+      prepareHistoryPressure: attempt.sessionForkRequest !== undefined,
       getSystemPromptSeries: () => input.prepared.sessionRuntime.state.systemPromptSeries,
     },
     (observation, snapshot) => {
@@ -350,8 +356,14 @@ export function installEmbeddedAttemptStreamGuards(
   }
   const modelCallSequence = (attempt.modelCallSequence ??= { value: 0 });
   const firstModelCallNumber = modelCallSequence.value + 1;
+  let providerRequestStartedAt: number | undefined;
+  let boundaryCompaction: { summaryStarted: boolean } | undefined;
   let modelResponseTerminal = false;
   let activeModelCallId: string | undefined;
+  const emitModelDispatch = () => {
+    input.setup.prepStages.mark("model-dispatch");
+    input.setup.emitPrepStageSummary("model-dispatch");
+  };
   installStreamWrapper(wrapStreamFnWithDiagnosticModelCallEvents, {
     config: attempt.config,
     runId: attempt.runId,
@@ -397,9 +409,16 @@ export function installEmbeddedAttemptStreamGuards(
     onStarted: (callId) => {
       activeModelCallId = callId;
       modelResponseTerminal = false;
-      if (modelCallSequence.value === firstModelCallNumber) {
-        input.setup.prepStages.mark("model-dispatch");
-        input.setup.emitPrepStageSummary("model-dispatch");
+      if (boundaryCompaction) {
+        boundaryCompaction.summaryStarted ||= checkpointSummaryRequest.getStore() === true;
+      } else if (modelCallSequence.value === firstModelCallNumber) {
+        if (providerRequestStartedAt !== undefined) {
+          input.setup.recordPrepWait?.(
+            "model-dispatch.provider-request-preparation",
+            providerRequestStartedAt,
+          );
+        }
+        emitModelDispatch();
       }
       attempt.onExecutionPhase?.({
         phase: "model_call_started",
@@ -412,37 +431,94 @@ export function installEmbeddedAttemptStreamGuards(
   });
   return {
     normalizeToolCallIds,
+    measureRequestBoundaryCompaction: async (compact: () => Promise<void>) => {
+      if (modelCallSequence.value >= firstModelCallNumber || !input.setup.recordPrepWait) {
+        return compact();
+      }
+      const startedAt = Date.now();
+      const timing = { summaryStarted: false };
+      boundaryCompaction = timing;
+      let completed = false;
+      try {
+        await compact();
+        completed = true;
+      } finally {
+        boundaryCompaction = undefined;
+        input.setup.recordPrepWait(
+          timing.summaryStarted
+            ? "model-dispatch.compaction-summary"
+            : "model-dispatch.compaction-check",
+          startedAt,
+        );
+        if (!completed || modelCallSequence.value >= firstModelCallNumber) {
+          emitModelDispatch();
+        }
+      }
+    },
+    startProviderRequestPreparation: () => {
+      if (modelCallSequence.value < firstModelCallNumber) {
+        providerRequestStartedAt = Date.now();
+      }
+    },
     onModelRequest: async (
-      ...args: [
-        ...Parameters<typeof cacheObserver.onModelRequest>,
-        fixedTokenPressure?: FixedRequestTokenPressure,
-        extendsRequest?: MeasuredRequestContext,
-      ]
+      model: Parameters<StreamFn>[0],
+      context: Parameters<StreamFn>[1],
+      signal?: AbortSignal,
+      fixedTokenPressure?: FixedRequestTokenPressure,
+      extendsRequest?: MeasuredRequestContext,
     ) => {
       const previous = cacheObserver.getContextUsage();
-      const request = await cacheObserver.onModelRequest(args[0], args[1], args[2]);
+      const measurePrepWait = modelCallSequence.value < firstModelCallNumber;
+      const cacheStartedAt = measurePrepWait ? Date.now() : undefined;
+      const request = await cacheObserver.onModelRequest(model, context, signal);
+      if (cacheStartedAt !== undefined) {
+        input.setup.recordPrepWait?.("model-dispatch.prompt-cache", cacheStartedAt);
+      }
       const adjacent = previous?.requestIndex === request.requestIndex - 1;
       const previousRequest =
-        args[4] ??
+        extendsRequest ??
         (adjacent && request.prefixUnchanged ? previous : undefined) ??
         (request.requestIndex === 1 &&
         request.prefixUnchanged &&
         request.systemPromptSeries === "pinned"
-          ? resolvePersistedRequestAnchor(args[1].messages, args[0], request.minimumAnchorIndex)
+          ? resolvePersistedRequestAnchor(context.messages, model, request.minimumAnchorIndex)
           : undefined);
+      const accountingStartedAt = measurePrepWait ? Date.now() : undefined;
       const pressure = await contextGuards.observeRequestPressure({
-        context: args[1],
-        fixedTokenPressure: args[3],
+        context,
+        fixedTokenPressure,
         previousRequest,
       });
-      if (args[0].api === "openai-completions") {
+      const onContextLimit = attempt.sessionForkRequest?.onContextLimit;
+      if (onContextLimit) {
+        const window = Math.min(
+          attempt.contextTokenBudget ?? Number.POSITIVE_INFINITY,
+          model.contextWindow ?? Number.POSITIVE_INFINITY,
+        );
+        if (pressure.estimatedPromptTokens >= window) {
+          onContextLimit(request.requestIndex === 1 ? window : undefined);
+          throw new SessionForkContextLimitError();
+        }
+      }
+      if (accountingStartedAt !== undefined) {
+        input.setup.recordPrepWait?.("model-dispatch.context-accounting", accountingStartedAt);
+      }
+      if (model.api === "openai-completions") {
         measuredRequestPressure.set(
-          args[0],
-          args[1],
-          previousRequest && previousRequest.contextTokens > 0 ? pressure : undefined,
+          model,
+          context,
+          previousRequest && previousRequest.contextTokens > 0
+            ? pressure.estimatedPromptTokens
+            : undefined,
         );
       }
-      return previousRequest;
+      return {
+        previousRequest,
+        projectedPressure:
+          requestImagePressure(attempt.model) === requestImagePressure(model)
+            ? pressure
+            : undefined,
+      } satisfies RequestContextObservation;
     },
     onModelUsage: (
       usage: NormalizedUsage | undefined,

@@ -203,6 +203,22 @@ export function listModelCatalogObservedRoutes(
   return variants.map(({ api, baseUrl }) => ({ api, baseUrl }));
 }
 
+export function retainedSessionModelKeys(
+  params: { retainedModel?: ModelRef; selectedModel?: ModelRef },
+  keyOf: ReturnType<typeof createModelCatalogIdentityKeyResolver>,
+) {
+  if (!params.retainedModel) {
+    return undefined;
+  }
+  const keys = new Set<string>();
+  for (const ref of [params.retainedModel, params.selectedModel]) {
+    if (ref) {
+      keys.add(keyOf({ provider: ref.provider, id: ref.model }));
+    }
+  }
+  return keys;
+}
+
 export function prepareModelCatalogView(params: {
   cfg: OpenClawConfig;
   agentId: string;
@@ -218,6 +234,7 @@ export function prepareModelCatalogView(params: {
   profileProvider?: string;
   view?: ModelCatalogBrowseView;
   retainedModel?: ModelRef;
+  selectedModel?: ModelRef;
   resolveOpenAIProviderRoutes?: ReturnType<typeof createProviderModelRoutesResolver>;
 }) {
   let preparedOpenAIProviderRoutes = params.resolveOpenAIProviderRoutes;
@@ -241,12 +258,7 @@ export function prepareModelCatalogView(params: {
     let policy: ReturnType<typeof createPolicy> | undefined;
     const keyOf = createModelCatalogIdentityKeyResolver();
     const seen = new Set(catalog.map(keyOf));
-    const retainedKey = params.retainedModel
-      ? keyOf({
-          provider: params.retainedModel.provider,
-          id: params.retainedModel.model,
-        })
-      : undefined;
+    const retained = retainedSessionModelKeys(params, keyOf);
     let discovered: Set<string> | undefined;
     if (params.view !== "configured" && params.snapshot.acceptedDiscoveryOrigins) {
       for (const { provider } of params.snapshot.acceptedDiscoveryOrigins) {
@@ -262,7 +274,7 @@ export function prepareModelCatalogView(params: {
         params.view !== "configured" && !discovered?.has(normalizeProviderId(entry.provider));
       if (
         (fallback && params.view === "all") ||
-        key === retainedKey ||
+        retained?.has(key) ||
         (policy ??= createPolicy()).configuredKeys.has(key) ||
         (fallback && policy.allows({ provider: entry.provider, model: entry.id }))
       ) {

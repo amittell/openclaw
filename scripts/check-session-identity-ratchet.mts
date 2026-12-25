@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { isDirectRunUrl } from "./lib/direct-run.mjs";
-import { runPerFileCountRatchet } from "./lib/shrink-ratchet.mts";
+import { loadRatchetReference, runPerFileCountRatchet } from "./lib/shrink-ratchet.mts";
 
 const BASELINE_PATH = "config/session-identity-allowlist.txt";
 const BASELINE_HEADER = [
@@ -55,8 +55,28 @@ const EXCLUDE = [
 
 export function countSessionIdentityPins(line: string, filePath?: string) {
   if (
+    filePath === "src/logging/logger-file-transport.ts" &&
+    line.trim() === 'throw new Error("File log changed before its replacement");'
+  ) {
+    return 0;
+  }
+  if (
+    (filePath === "extensions/knowledge/recovery-api.ts" &&
+      line.trim() === "after.generation === before.generation + 1 &&") ||
+    (filePath === "src/gateway/openclaw-id/upgrade-switch.ts" &&
+      line.trim() === "plan.binding.generation !== generation ||")
+  ) {
+    return 0;
+  }
+  if (
     filePath === "src/update/cli.ts" &&
     line.trim() === 'if (!rollback && trial?.runId === runId && trial.phase === "rolled-back") {'
+  ) {
+    return 0;
+  }
+  if (
+    filePath === "src/node-host/installed-version-selection.ts" &&
+    line.trim() === 'const pending = trial?.phase === "pending" && trial.runId === run.runId;'
   ) {
     return 0;
   }
@@ -135,15 +155,7 @@ export function main(root = process.cwd(), argv = process.argv.slice(2)) {
     countAtRef: (ref, filePath) =>
       OWNER.test(filePath)
         ? 0
-        : countSource(
-            execFileSync("git", ["show", `${ref}:${filePath}`], {
-              cwd: root,
-              encoding: "utf8",
-              maxBuffer: 256 * 1024 * 1024,
-              stdio: ["ignore", "pipe", "ignore"],
-            }),
-            filePath,
-          ),
+        : (loadRatchetReference(root, ref, filePath, (text) => countSource(text, filePath)) ?? 0),
     messages: {
       increaseTitle: "Session identity pins exceed the per-file allowlist:",
       expansionTitle: "The session identity allowlist may only shrink:",

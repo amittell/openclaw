@@ -6,6 +6,7 @@ import { withProviderRateLimitRetryDeadline } from "../../llm/provider-rate-limi
 import { withClaimingHookAdmission } from "../../plugins/hook-claim-admission.js";
 import { projectMemoryBudgetForRun } from "../../plugins/project-memory-budget.js";
 import {
+  createInactiveAdmittedRunError,
   getAdmittedRunDelegatedAuthority,
   resolveAdmittedRunActiveAssertion,
 } from "../admitted-run-context.js";
@@ -124,13 +125,8 @@ export async function runPreparedEmbeddedLoop(
     projectMemoryBudget: projectMemoryBudgetForRun(runContext),
   };
   ({ provider, modelId } = preparedRuntime);
-  const {
-    model,
-    profileCandidates,
-    pluginHarnessOwnsAuthBootstrap,
-    attemptedThinking,
-    getApiKeyInfo,
-  } = preparedRuntime;
+  const { model, profileCandidates, pluginHarnessOwnsAuthBootstrap, getApiKeyInfo } =
+    preparedRuntime;
   const initialHarness = preparedRuntime.snapshot().agentHarness;
   if (preparedRuntime.snapshot().pluginHarnessOwnsTransport) {
     assertModelFallbackTranscriptContinuable(params.runId, `${initialHarness.id} harness`);
@@ -243,7 +239,10 @@ export async function runPreparedEmbeddedLoop(
     while (true) {
       abortSignal?.throwIfAborted();
       if (!assertAdmittedActive) {
-        throw new Error("embedded run requires an active admitted run");
+        throw createInactiveAdmittedRunError(
+          preparedRuntime.admittedRunContext,
+          "embedded run requires an active admitted run",
+        );
       }
       assertAdmittedActive();
       providerReview.beginAttempt();
@@ -254,7 +253,6 @@ export async function runPreparedEmbeddedLoop(
         effectiveModel,
         outerContextTokenMeta,
         lastProfileId,
-        thinkLevel,
       } = attemptRuntimeSnapshot;
       if (isRunRetryBudgetExhausted(runRetryBudget)) {
         const message =
@@ -302,9 +300,6 @@ export async function runPreparedEmbeddedLoop(
       preReplyGeneration = undefined;
       params.onAttemptStart?.();
       const runtimeAuthRetry = refreshedAccounts?.has(refreshAccountKey(lastProfileId)) === true;
-      if (thinkLevel !== undefined) {
-        attemptedThinking.add(thinkLevel);
-      }
       const codexAppServerRecoveryRetryAvailable = hasCodexAppServerRecoveryRetryBudget({
         alreadyRetried: codexAppServerRecoveryRetries > 0,
         runLoopIterations: runRetryBudget.attemptsCounted,
@@ -449,7 +444,12 @@ export async function runPreparedEmbeddedLoop(
       }
       startupStagesEmitted = dispatch.startupStagesEmitted;
       {
-        const { dispatchedAttempt, runtimePlan } = dispatch;
+        const { dispatchedAttempt, runtimePlan, runtime } = dispatch;
+        // Ultra projects to a fixed effort. Persistent has no fixed effort,
+        // so recording it as off would prevent an actual off retry.
+        if (runtime.thinking.kind === "resolved") {
+          runtime.attemptedThinking.add(dispatch.providerThinkingLevel ?? runtime.thinking.level);
+        }
         const refusal = await providerReview.settle(dispatchedAttempt.rawAttempt);
         failoverRetryController.observeAttempt(dispatchedAttempt.rawAttempt);
         if (dispatchedAttempt.rawAttempt.hasSuccessfulModelResponse) {
@@ -517,6 +517,7 @@ export async function runPreparedEmbeddedLoop(
         const recovery = await recoverEmbeddedRunAttempt({
           runInput: admittedRunInput,
           preparedRuntime,
+          runtime,
           normalizedAttempt,
           runtimePlan,
           sessionPromptState,
@@ -592,7 +593,7 @@ export async function runPreparedEmbeddedLoop(
             ).providerOutcomes,
           preparedRuntime,
           normalizedAttempt,
-          runtime: attemptRuntimeSnapshot,
+          runtime,
           providerOwner: preparedRuntime.snapshot().providerRuntimeHandle.plugin,
           getThinkLevel: () => preparedRuntime.snapshot().thinkLevel,
           runtimeAuthRetry,
@@ -605,7 +606,7 @@ export async function runPreparedEmbeddedLoop(
           suspensionSessionId: sessionPromptState.sessionId ?? params.sessionId,
           settledToolContinuation: recovery.settledToolContinuation,
         });
-        preparedRuntime.setThinkLevel(assistantFailureOutcome.thinkLevel);
+        preparedRuntime.setThinkLevel(assistantFailureOutcome.thinkLevel, runtime);
         if (assistantFailureOutcome.authRetryPending) {
           recordAuthRefresh(lastProfileId);
         }

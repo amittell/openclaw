@@ -9,11 +9,6 @@ export const sessionNativeProcessEntrypoints = {
     sourceWorkerName: "session-accessor",
     distWorkerPath: "config/sessions/session-accessor.js",
   },
-  manualCompactMemory: {
-    currentModuleUrl: import.meta.url,
-    sourceWorkerName: "session-manual-compact-memory.fixture.test-support",
-    distWorkerPath: "config/sessions/session-manual-compact-memory.fixture.test-support.js",
-  },
   compactionCrash: {
     currentModuleUrl: import.meta.url,
     sourceWorkerName: "session-compaction-crash.test-support",

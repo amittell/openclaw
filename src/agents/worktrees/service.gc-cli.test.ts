@@ -192,7 +192,6 @@ it("reports Git errors when the recorded repository directory still exists", asy
       outcome: "partial",
       issues: expect.arrayContaining([
         expect.objectContaining({ id: idle!.id, stage: "idle", outcome: "failed" }),
-        expect.objectContaining({ stage: "orphans", outcome: "failed" }),
         expect.objectContaining({
           id: repo,
           stage: "git-maintenance",

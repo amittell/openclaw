@@ -3,6 +3,7 @@ import {
   context as otelContextApi,
   isSpanContextValid,
   trace,
+  type Link,
   type SpanContext,
   type SpanKind,
   type Tracer,
@@ -124,6 +125,7 @@ export function createDiagnosticsTraceRuntime(
       endTimeMs?: number;
       kind?: SpanKind;
       startTimeMs?: number;
+      links?: Link[];
     } = {},
   ) => {
     const endTimeMs = options.endTimeMs ?? Date.now();
@@ -139,6 +141,7 @@ export function createDiagnosticsTraceRuntime(
         attributes: redactOtelAttributes(attributes),
         ...(options.kind !== undefined ? { kind: options.kind } : {}),
         ...(startTime !== undefined ? { startTime } : {}),
+        ...(options.links?.length ? { links: options.links } : {}),
       },
       options.parentContext ?? undefined,
     );

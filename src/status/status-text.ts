@@ -19,7 +19,7 @@ import { resolveAgentHarnessPolicy } from "../agents/harness/policy.js";
 import { listRegisteredAgentHarnesses } from "../agents/harness/registry.js";
 import { findModelInCatalog } from "../agents/model-catalog-lookup.js";
 import { createModelCatalogView } from "../agents/model-catalog-view.js";
-import { resolveFallbackCandidatesUncached } from "../agents/model-fallback-candidates.js";
+import { resolveFallbackCandidatesUncached } from "../agents/model-fallback-routes.js";
 import {
   resolveModelProfileSelection,
   prepareCandidateModelProfile,
@@ -903,6 +903,7 @@ export async function buildStatusReplyParts(
     groupActivation,
     resolvedThink: effectiveThinkLevel,
     requestedThink: requestedThinkLevel,
+    requestedProfileDefault: profileThinkingSelection?.requestedProfileDefault,
     resolvedFast: effectiveFastMode,
     resolvedHarness: effectiveHarness,
     resolvedVerbose: resolvedVerboseLevel,

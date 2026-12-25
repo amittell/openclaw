@@ -45,6 +45,7 @@ const recoveryOwnerCommands = commands(
   "|onboard --reset|onboard --reset --reset-scope config --agent-name main",
   "onboard --reset --non-interactive --accept-risk|setup --wizard --reset",
   "setup --wizard --reset --reset-scope config|agent --agent main --message hello",
+  "tui|tui --url ws://127.0.0.1:18789 --token tok",
   "gateway restart|daemon restart|node restart|gateway stop --force|daemon stop --force",
   "gateway uninstall|daemon uninstall|node stop|node uninstall|node status",
   "cron status|automations list|devices list|nodes status|nodes camera snap|secrets reload",
@@ -61,6 +62,9 @@ describe("one-shot CLI engine selection", () => {
     ["onboard"],
     ["setup", "--wizard"],
     ["crestodian"],
+    ["tui", "--local"],
+    ["chat"],
+    ["terminal"],
     ["triage", "--non-interactive"],
   ])("selects the config-directed target for %j without opening a database", async (...args) => {
     await withState(

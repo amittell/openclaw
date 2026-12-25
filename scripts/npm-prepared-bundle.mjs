@@ -14,6 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -22,6 +23,7 @@ import {
   inspectActionsArtifactZipWithPolicy,
   readBoundedRegularFile,
 } from "./lib/actions-artifact-archive.mjs";
+import { compressCoreTarball } from "./lib/compress-core-tarball.mjs";
 import {
   collectPublishableCorePackages,
   CORE_PACKAGE_POLICY,
@@ -29,7 +31,6 @@ import {
 import { assertNpmShrinkwrapDependencies } from "./lib/npm-shrinkwrap-dependencies.mjs";
 import { isRecord } from "./lib/record-shared.mjs";
 import { resolveReleaseTagPackageIdentity } from "./lib/release-version.mjs";
-import { trimBundledDevelopmentFiles } from "./lib/trim-bundled-development-files.mjs";
 import { runReleaseToolingGh } from "./release-tooling-identity.mjs";
 
 export const NPM_PACKAGE_PRODUCER_WORKFLOW = ".github/workflows/openclaw-npm-preflight.yml";
@@ -887,6 +888,7 @@ export function prepareNpmPackageBundle({
       { cwd: sourceDir, stdio: "inherit" },
     );
   },
+  gzipCore = (tar) => createRequire(import.meta.url)("libdeflate").gzip(tar, 12),
   runPack = (directory, destination) => runPackagePack(directory, destination, releaseRef),
   runRootPack = (directory, destination) =>
     runPackagePack(directory, destination, releaseRef, () => {
@@ -922,7 +924,7 @@ export function prepareNpmPackageBundle({
     const tarballName = fileName(added[0]);
     const path = join(outputDir, tarballName);
     if (packageName === "openclaw") {
-      trimBundledDevelopmentFiles(path, MAX_TARBALL_BYTES);
+      compressCoreTarball(path, tarballName, gzipCore);
     }
     const manifest = JSON.parse(
       execFileSync("tar", ["-xOf", path, "package/package.json"], {

@@ -27,6 +27,7 @@ import type {
   RunEntryTerminalBehavior,
 } from "./run-entry-terminal.js";
 import type { AuthProfileFailurePolicy } from "./run/auth-profile-failure-policy.types.js";
+import type { RunModelWorkState } from "./run/retry-budget.js";
 import type { EmbeddedAgentRunResult } from "./types.js";
 
 export type RunEntryModelResolve = {
@@ -46,6 +47,7 @@ export type ResolvedRunEntryModelSelection = {
 
 export type RunEntryCandidateOptions = ModelFallbackProbeOptions & {
   previousAttempts?: readonly FallbackAttempt[];
+  modelWorkState?: RunModelWorkState;
   resolvedModelSelection?: ResolvedRunEntryModelSelection;
   modelFallbacksOverride?: string[];
   agentHarnessRuntimeOverride: string | undefined;

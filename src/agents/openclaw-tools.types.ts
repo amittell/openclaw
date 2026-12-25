@@ -63,6 +63,15 @@ export type OpenClawSharedToolsOptions = {
   skillLibraryAuthoring?: SkillLibraryAuthoringCapability;
   webFetchHostnameAllowlistRef?: { value?: string[] };
   webSearchEnabled?: boolean;
+  nativeWebSearch?: () => Pick<
+    import("./isolated-completion-types.js").RunIsolatedCompletionParams,
+    | "provider"
+    | "model"
+    | "agentId"
+    | "authProfileId"
+    | "agentHarnessRuntimeOverride"
+    | "operatorAuthority"
+  >;
   onWebSearchConfiguration?: (configured: boolean) => void;
   retainUnavailableMessageTool?: boolean;
   onMessageToolAvailability?: (available: boolean) => void;
@@ -100,6 +109,7 @@ export type OpenClawToolsOptions = {
   githubPublicationPreview?: true;
   sandbox?: SandboxContext | null;
   abortSignal?: AbortSignal;
+  resolveSessionExec?: () => import("./agent-tools.types.js").AnyAgentTool | undefined;
   pluginExecutionAuthority?: import("./admitted-run-context.js").AdmittedRunOperatorAuthority;
   pluginExecutionSkillsSnapshot?: SkillSnapshot;
   sandboxSessionRenameOnly?: boolean;

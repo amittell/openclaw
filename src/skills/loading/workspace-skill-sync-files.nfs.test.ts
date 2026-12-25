@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { FsSafeError } from "@openclaw/fs-safe/errors";
-import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../../test/helpers/temp-dir.js";
 import { removePathWithinRoot } from "../../infra/fs-safe-remove.js";
@@ -25,12 +24,12 @@ function removalError(code: "not-removable" | "not-empty", errno: string) {
 
 async function prepareSkills() {
   const directory = temporary.make("skills-nfs-");
-  const prepared = await runSkillsSyncFilesystem(
+  const { target } = await runSkillsSyncFilesystem(
     { operation: "prepare", directory: path.join(directory, "target") },
     () => {},
     () => {},
   );
-  return { directory, target: expectDefined(prepared, "prepared skills sync target").target };
+  return { directory, target };
 }
 
 it("removes a stale skill once its open file is closed", async () => {

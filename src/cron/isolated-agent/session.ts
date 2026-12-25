@@ -43,6 +43,7 @@ const FRESH_CRON_CARRIED_PREFERENCE_FIELDS = [
   "responseUsage",
   "pinnedAt",
   "sidebarRoot",
+  "$sidebarParentKey",
   "label",
   "displayName",
   "category",

@@ -89,7 +89,6 @@ it.each([
   "missing preview",
   "retired preview",
   "unpaired reset",
-  "replaced registration",
 ] as const)(
   "publishes a retained prefix only for a visible, matching Codex handoff: %s",
   async (handoff) => {
@@ -109,9 +108,6 @@ it.each([
     );
     if (handoff === "retired preview") {
       h.chatRunState.retireBuffer("run", [scope.occurrenceId]);
-    } else if (handoff === "replaced registration") {
-      h.chatRunState.registry.shift("run");
-      h.register("run", "main", "run");
     } else if (handoff === "unpaired reset") {
       await h.emit("run", "item", preamble("other", "end", "Separate update."), { seq: ++seq });
     }

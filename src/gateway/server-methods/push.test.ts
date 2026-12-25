@@ -73,6 +73,7 @@ import {
   setWebPushSubscriptionPreferences,
   type BoundWebPushSubscription,
 } from "../../infra/push-web.js";
+import { gatewayWithRole } from "../operator-role.test-support.js";
 import { sendWebPushTest } from "../web-push-authority.js";
 
 // mock-isolation: Supply delivery outcomes without loading real pairing and push state.
@@ -375,14 +376,11 @@ describe("push.web.subscribe handler", () => {
       options: {
         deviceId: "browser-device",
         config: {
-          gateway: {
-            roles: {
-              default: "guest",
-              definitions: {
-                guest: { sessions: { others: "none" as const }, agents: [], scopes: [] },
-              },
-            },
-          },
+          gateway: gatewayWithRole("guest", {
+            sessions: { others: "none" as const },
+            agents: [],
+            scopes: [],
+          }),
         },
       },
       error: "authenticated user profile",

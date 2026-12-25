@@ -8,7 +8,6 @@ import { flushLogger, resetLogger, setLoggerOverride } from "../../logging/logge
 import { loggingState } from "../../logging/state.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import {
-  DEFAULT_SLOW_DATABASE_STATEMENT_MS,
   observeConnection,
   observeDatabaseOperation,
   observeDatabaseRequest,
@@ -171,18 +170,16 @@ describe("database engine observation", () => {
     db.prepare("INSERT INTO slow_entries VALUES (?)").run("fast-secret");
     expect(slowEvents).toEqual([]);
 
-    // Slow SQLite statement (>= 100ms) emits sanitized event with changes/rows.
+    // A 100ms SQLite statement emits a sanitized event with changes.
     const insert = db.prepare("INSERT INTO slow_entries VALUES ('literal-secret')");
-    nowSpy
-      .mockReturnValueOnce(2_000)
-      .mockReturnValueOnce(2_000 + DEFAULT_SLOW_DATABASE_STATEMENT_MS + 25);
+    nowSpy.mockReturnValueOnce(2_000).mockReturnValueOnce(2_100);
     insert.run();
     expect(slowEvents).toHaveLength(1);
     expect(slowEvents[0]).toMatchObject({
       engine: "sqlite",
       operation: "INSERT",
       sql: "INSERT INTO slow_entries VALUES (?)",
-      durationMs: DEFAULT_SLOW_DATABASE_STATEMENT_MS + 25,
+      durationMs: 100,
       changes: 1,
       outcome: "ok",
       threadId,
@@ -193,7 +190,7 @@ describe("database engine observation", () => {
     // Slow SQLite iterate() also reports once finished.
     nowSpy
       .mockReturnValueOnce(3_000)
-      .mockReturnValueOnce(3_000 + DEFAULT_SLOW_DATABASE_STATEMENT_MS + 10)
+      .mockReturnValueOnce(3_110)
       .mockReturnValueOnce(3_200)
       .mockReturnValueOnce(3_205);
     const rows = [
@@ -211,16 +208,14 @@ describe("database engine observation", () => {
     expect(JSON.stringify(slowEvents[1])).not.toContain("secret");
 
     // Slow PostgreSQL statement (>= 100ms) emits sanitized event.
-    nowSpy
-      .mockReturnValueOnce(4_000)
-      .mockReturnValueOnce(4_000 + DEFAULT_SLOW_DATABASE_STATEMENT_MS + 50);
+    nowSpy.mockReturnValueOnce(4_000).mockReturnValueOnce(4_150);
     observeDatabaseOperation("postgres", "statement", "SELECT $1, 'pg-secret'", () => 1);
     expect(slowEvents).toHaveLength(3);
     expect(slowEvents[2]).toMatchObject({
       engine: "postgres",
       operation: "SELECT",
       sql: "SELECT $1, ?",
-      durationMs: DEFAULT_SLOW_DATABASE_STATEMENT_MS + 50,
+      durationMs: 150,
       outcome: "ok",
       threadId,
       isMainThread,
@@ -246,5 +241,57 @@ describe("database engine observation", () => {
     expect(consoleOutput).toHaveBeenCalledWith(
       expect.stringContaining("Connection is unavailable"),
     );
+  });
+
+  it("isolates cached SQL normalization by engine and handles large statements accurately", () => {
+    const events = capture(statementChannel);
+    const execSpy = vi.spyOn(RegExp.prototype, "exec");
+    const sharedSql = `SELECT E'escaped\\'secret', U&'uni', 0x2a, 1.5e+2, \`col1\`, [col2] FROM t`;
+
+    observeDatabaseOperation("postgres", "statement", sharedSql, () => 1);
+    const afterFirstPostgres = execSpy.mock.calls.length;
+    expect(afterFirstPostgres).toBeGreaterThan(0);
+
+    observeDatabaseOperation("sqlite", "statement", sharedSql, () => 1);
+    const afterFirstSqlite = execSpy.mock.calls.length;
+    expect(afterFirstSqlite).toBeGreaterThan(afterFirstPostgres);
+
+    observeDatabaseOperation("postgres", "statement", sharedSql, () => 1);
+    expect(execSpy.mock.calls.length).toBe(afterFirstSqlite);
+
+    observeDatabaseOperation("sqlite", "statement", sharedSql, () => 1);
+    expect(execSpy.mock.calls.length).toBe(afterFirstSqlite);
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        engine: "postgres",
+        sql: "SELECT ?, ?, ?, ?, `col1`, [col2] FROM t",
+      }),
+      expect.objectContaining({
+        engine: "sqlite",
+        sql: "SELECT E?secret?uni?",
+      }),
+      expect.objectContaining({
+        engine: "postgres",
+        sql: "SELECT ?, ?, ?, ?, `col1`, [col2] FROM t",
+      }),
+      expect.objectContaining({
+        engine: "sqlite",
+        sql: "SELECT E?secret?uni?",
+      }),
+    ]);
+
+    const largeSql = `SELECT ${Array.from({ length: 2_500 }, () => "col_name = 'secret'").join(" OR ")}`;
+    expect(largeSql.length).toBeGreaterThan(16_384);
+    observeDatabaseOperation("sqlite", "statement", largeSql, () => 1);
+    const afterFirstLarge = execSpy.mock.calls.length;
+    expect(afterFirstLarge).toBeGreaterThan(afterFirstSqlite);
+
+    observeDatabaseOperation("sqlite", "statement", largeSql, () => 1);
+    expect(execSpy.mock.calls.length).toBeGreaterThan(afterFirstLarge);
+
+    const largeEvent = events.at(-1) as { sql: string };
+    expect(largeEvent.sql).not.toContain("secret");
+    expect(largeEvent.sql.startsWith("SELECT col_name = ? OR col_name = ?")).toBe(true);
   });
 });

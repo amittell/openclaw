@@ -1,6 +1,5 @@
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
-import { findConfiguredImageModelRefs } from "../configured-image-model-refs.js";
 import { isMinimaxVlmProvider } from "../minimax-vlm.js";
 import { findModelInCatalog, modelSupportsVision } from "../model-catalog-lookup.js";
 import type { ModelRef } from "../model-ref-shared.js";
@@ -19,45 +18,7 @@ export function coerceImageModelConfig(cfg?: OpenClawConfig): ImageModelConfig {
   return coerceToolModelConfig(cfg?.agents?.defaults?.imageModel);
 }
 
-function resolveProviderlessConfiguredImageModelRef(params: {
-  cfg?: OpenClawConfig;
-  ref: string;
-}): string {
-  const ref = params.ref.trim();
-  const matches = findConfiguredImageModelRefs(params);
-  if (matches.length <= 1) {
-    return matches.at(0) ?? ref;
-  }
-  throw new Error(
-    `Ambiguous image model "${ref}". Configure a provider-prefixed ref such as ${matches
-      .map((match) => `"${match}"`)
-      .join(" or ")}.`,
-  );
-}
-
-export function resolveConfiguredImageModelRefs(params: {
-  cfg?: OpenClawConfig;
-  imageModelConfig: ImageModelConfig;
-}): ImageModelConfig {
-  const primary = params.imageModelConfig.primary?.trim();
-  const fallbacks = params.imageModelConfig.fallbacks
-    ?.map((ref) => resolveProviderlessConfiguredImageModelRef({ cfg: params.cfg, ref }))
-    .filter((ref) => ref.length > 0);
-
-  return {
-    ...(params.imageModelConfig.primary !== undefined
-      ? {
-          primary: primary
-            ? resolveProviderlessConfiguredImageModelRef({ cfg: params.cfg, ref: primary })
-            : primary,
-        }
-      : {}),
-    ...(fallbacks && fallbacks.length > 0 ? { fallbacks } : {}),
-    ...(params.imageModelConfig.timeoutMs !== undefined
-      ? { timeoutMs: params.imageModelConfig.timeoutMs }
-      : {}),
-  };
-}
+export { resolveConfiguredImageModelRefs } from "../image-model-config.js";
 
 export function resolveProviderVisionModelFromConfig(params: {
   cfg?: OpenClawConfig;

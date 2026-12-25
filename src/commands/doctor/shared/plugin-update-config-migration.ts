@@ -84,8 +84,6 @@ export async function preparePluginUpdateConfigMigration(params: {
           )
           .map((plugin) => [plugin.id, false]),
       );
-      // Incomplete discovery deliberately withholds every contract. That is not a
-      // load failure for each updated plugin. Strict installs still fail closed.
       if (
         params.keepMigratedOnWarning &&
         contracts.skippedForDiscovery &&

@@ -152,6 +152,55 @@ beforeAll(async () => {
   child = lastChild();
 });
 
+it("rejects a read cancelled while its completed worker retires", async ({ signal }) => {
+  const capabilities = vi.spyOn(sqliteRuntime, "getSqliteRuntimeCapabilities").mockReturnValue({
+    ...sqliteRuntime.getSqliteRuntimeCapabilities(),
+    explicitSqliteCloseReleasesNativeResources: false,
+  });
+  const retiring = createDeferredCore();
+  const release = createDeferredCore();
+  const sessions: Array<ReturnType<typeof createScopedSqliteReadOnlyWorker>> = [];
+  const closeMocks: Array<MockInstance<() => Promise<void>>> = [];
+  const pool = createSqliteReadOnlyWorkerPool((launch) => {
+    const session = createScopedSqliteReadOnlyWorker(launch);
+    sessions.push(session);
+    const close = session.close.bind(session);
+    closeMocks.push(
+      vi.spyOn(session, "close").mockImplementation(async () => {
+        retiring.resolve();
+        await release.promise;
+        await close();
+      }),
+    );
+    return session;
+  });
+  const controller = new AbortController();
+  const reading = pool.run(
+    source,
+    { ...readOptions(), mode: "operation", command: readCommand(), signal: controller.signal },
+    captureSqliteReadOnlyWorkerLaunch(env, "canonical"),
+  );
+  try {
+    await withinTest(
+      awaitGateBeforeSettlement(retiring.promise, reading, "read settled before retirement"),
+      signal,
+    );
+    const failure = new Error("inspection cancelled during retirement");
+    controller.abort(failure);
+    release.resolve();
+    await expect(reading).rejects.toBe(failure);
+    await Promise.all(sessions.map((session) => session.closed));
+  } finally {
+    release.resolve();
+    await Promise.allSettled([reading]);
+    for (const close of closeMocks) {
+      close.mockRestore();
+    }
+    await Promise.all(sessions.map((session) => session.close()));
+    capabilities.mockRestore();
+  }
+});
+
 it("preserves off-thread reads, queued inputs, and cancellation ownership", async ({ signal }) => {
   {
     using exec = vi.spyOn(DatabaseSync.prototype, "exec");
@@ -951,7 +1000,7 @@ it.each([false, true])(
   },
 );
 
-it("releases startup metadata maintenance before admitting a Gateway", async () => {
+it("declines an ownerless startup metadata read without blocking Gateway admission", async () => {
   const root = tempDirs.make("openclaw-startup-metadata-owner-");
   const stateEnv = {
     ...process.env,
@@ -981,7 +1030,7 @@ it("releases startup metadata maintenance before admitting a Gateway", async () 
           },
         ),
       ),
-    ).resolves.toMatchObject({ value: { ok: true } });
+    ).resolves.toBeUndefined();
 
     expect(brokerSpawn).toHaveBeenCalledTimes(1);
     const reader = brokerSpawn.mock.results[0]?.value;

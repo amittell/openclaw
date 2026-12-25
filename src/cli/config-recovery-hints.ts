@@ -32,17 +32,15 @@ export function formatUnparseableConfigNextSteps(
 }
 
 export function formatInvalidConfigRepairHint(
-  snapshot: Pick<
-    ConfigFileSnapshot,
-    "valid" | "issues" | "warnings" | "legacyIssues" | "readError"
-  >,
+  snapshot: ConfigFileSnapshot,
   doctorMessage: string,
 ): string {
   if (isConfigReadFailure(snapshot)) {
     return "Resolve the read error shown above, then retry.";
   }
-  if (snapshot.issues.some((issue) => issue.errorCode === "CONFIG_SOURCE_INVALID")) {
-    return `Edit the config file to correct the reported error, then rerun \`${formatCliCommand("openclaw config validate")}\`. To try automatic recovery first, run \`${formatCliCommand("openclaw doctor --fix")}\`.`;
+  const sourceHint = formatConfigSourceRepairHint(snapshot);
+  if (sourceHint) {
+    return sourceHint;
   }
   return isPluginPackagingRuntimeOutputInvalidConfigSnapshot(snapshot)
     ? formatPluginPackagingRuntimeOutputRecoveryHint()

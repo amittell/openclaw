@@ -18,7 +18,7 @@ import { resolveModelRuntimePolicy } from "../agents/model-runtime-policy.js";
 import { buildAllowedModelSet } from "../agents/model-selection.js";
 import { ensureOnboardingAgent } from "../commands/onboard-agent.js";
 import { hasResolvedRosterBeforeMigrations } from "../config/agent-roster-provenance.js";
-import { clearConfigCache, readConfigFileSnapshot as readSnapshot } from "../config/config.js";
+import { readConfigFileSnapshot as readSnapshot } from "../config/config.js";
 import { resolveAgentModelPrimaryValue as primaryModel } from "../config/model-input.js";
 import { validateConfigObjectRaw } from "../config/validation-core.js";
 import { mergePluginDeclaredSurfaces } from "../plugins/capability-summary.js";
@@ -54,7 +54,6 @@ function saveProfile(
 }
 async function writeConfig(setup: Setup, value: Setup["config"] | string) {
   await fs.writeFile(setup.configPath, typeof value === "string" ? value : JSON.stringify(value));
-  clearConfigCache();
 }
 
 afterEach(resetSetupInferenceState);
@@ -71,6 +70,24 @@ describe("setup activation credentials and configuration", () => {
     });
     expectCalls(setup, 0, 0);
     expect(await fs.readFile(setup.configPath, "utf8")).toBe(setup.before);
+  });
+
+  it("keeps a new key on the selected agent when there is no default agent", async () => {
+    const setup = await fixture({ authMethod: "api_key", addProviderDuringLogin: true });
+    assert(setup.config.agents);
+    setup.config.agents.ownership = "explicit";
+    setup.config.agents.entries = { ops: {}, research: { model: modelRef } };
+    await writeConfig(setup, setup.config);
+    const result = await setup.activate("api-key", true, {
+      agentId: "research",
+      apiKey: credential.key,
+    });
+    expect(result).toMatchObject({ ok: true });
+    const saved = (await readSnapshot()).sourceConfig;
+    const profile = setup.readProfile(resolveAgentDir(saved, "research"));
+    assert(profile);
+    expect(saved.agents?.entries?.research?.model).toBe(`${modelRef}@${profile[0]}`);
+    expect(saved.models?.providers?.openai?.apiKey).toBeUndefined();
   });
 
   it("restores a first config write when its activation is not applied", async () => {

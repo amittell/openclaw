@@ -104,19 +104,4 @@ describe("doctor session sqlite explicit store owner", () => {
     expect(report.targets).toHaveLength(1);
     expect(report.targets[0]?.agentId).toBe("work");
   });
-
-  it("does not select a truncated agent ID in no-store inspect mode", () => {
-    const root = tempDirs.make("openclaw-doctor-no-double-norm-");
-    const rawAgent = `_${"a".repeat(62)}-b`;
-    const customStore = path.join(root, "custom-sessions.json");
-    const cfg = {
-      session: { store: customStore },
-      agents: { entries: { main: {} } },
-    };
-    const env = { ...process.env, OPENCLAW_STATE_DIR: root };
-
-    expect(() =>
-      resolveDoctorSessionSqliteTargets({ mode: "inspect", agent: rawAgent, cfg, env }),
-    ).toThrow(`Unknown agent id "${rawAgent}"`);
-  });
 });

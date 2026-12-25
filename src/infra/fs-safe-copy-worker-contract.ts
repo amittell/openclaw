@@ -58,11 +58,23 @@ export type FsSafeStoreCommand = (
 export type FsSafeExecCommand = {
   type: "exec-scratch";
   workspaceDir: string;
+  allowMissingWorkspace?: boolean;
   stateDir: string;
   preferredDir: string;
   nativeMode: FsSafeNativeMode;
 };
 export type FsSafeExecReply = { type: "exec-scratch"; directory: string };
+
+export const SESSION_MEMORY_LOCK_WAIT_MS = 30_000;
+
+export type FsSafeSessionMemoryCommand = {
+  type: "publish-session-memory-note";
+  memoryDir: string;
+  basename: string;
+  content: string;
+  nativeMode: FsSafeNativeMode;
+};
+type FsSafeSessionMemoryReply = { type: "publish-session-memory-note"; path: string };
 
 export type FsSafeBundledIdentityCommand = {
   type: "bundled-plugin-identity";
@@ -111,6 +123,7 @@ export type FsSafeFilesystemCommand =
   | FsSafeStoreCommand
   | FsSafeBundledIdentityCommand
   | FsSafeExecCommand
+  | FsSafeSessionMemoryCommand
   | FsSafeCanonicalPathsCommand
   | FsSafeWorkspaceObservationCommand;
 export type FsSafeStoreReply = Extract<FsSafeCopyReply, { type: "written" | "failed" }>;
@@ -120,6 +133,7 @@ export type FsSafeFilesystemReply =
   | FsSafeStoreReply
   | FsSafeBundledIdentityReply
   | FsSafeExecReply
+  | FsSafeSessionMemoryReply
   | FsSafeCanonicalPathsReply
   | FsSafeWorkspaceObservationReply;
 
@@ -169,6 +183,7 @@ export type FsSafeCopyReply =
   | WorkspaceFilesystemReadReply
   | FsSafeBundledIdentityReply
   | FsSafeExecReply
+  | FsSafeSessionMemoryReply
   | FsSafeCanonicalPathsReply
   | FsSafeWorkspaceObservationReply
   | { type: "probe"; backend: TreeCloneBackend | undefined; nativeMode: FsSafeNativeMode }

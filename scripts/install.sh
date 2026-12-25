@@ -565,14 +565,34 @@ show_install_plan() {
     fi
     if [[ "$DRY_RUN" == "1" ]]; then
         ui_kv "Dry run" "yes"
+        if command -v node >/dev/null 2>&1; then
+            ui_kv "Node.js" "on PATH; check compatibility ($NODE_SUPPORTED_VERSION_LABEL) and install if needed"
+        else
+            ui_kv "Node.js" "not on PATH; look for a compatible runtime or install one"
+        fi
+        if ! command -v git >/dev/null 2>&1; then
+            ui_kv "Git" "not on PATH; install Git"
+        elif [[ "$OS" == macos && "$INSTALL_METHOD" == git ]]; then
+            ui_kv "Git" "check that Git works and install it if needed"
+        fi
+        if [[ "$OS" == macos ]] && ! command -v brew >/dev/null 2>&1; then
+            ui_kv "Homebrew" "install if needed for Node.js or Git"
+        fi
+        if [[ "$INSTALL_METHOD" == git ]]; then
+            ui_kv "OpenClaw" "build from the Git checkout and install the CLI wrapper"
+        else
+            ui_kv "OpenClaw" "install globally with npm"
+        fi
     fi
     if [[ "$NO_ONBOARD" == "1" ]]; then
         ui_kv "Onboarding" "skipped"
+    elif [[ "$DRY_RUN" == "1" ]]; then
+        ui_kv "Onboarding" "start only if unconfigured and interactive"
     fi
 }
 
 show_footer_links() {
-    local faq_url="https://docs.openclaw.ai/start/faq"
+    local faq_url="https://docs.openclaw.ai/help/faq"
     if [[ -n "$GUM" ]]; then
         local content
         content="$(printf '%s\n%s\n%s' "Need help?" "FAQ: ${faq_url}" "Support: https://community.openclaw.ai/")"
@@ -1406,7 +1426,7 @@ print_usage() {
 OpenClaw installer (macOS + Linux)
 
 Support: https://community.openclaw.ai/
-FAQ: https://docs.openclaw.ai/start/faq
+FAQ: https://docs.openclaw.ai/help/faq
 
 Usage:
   curl -fsSL --proto '=https' --tlsv1.2 https://openclaw.ai/install.sh | bash -s -- [options]
@@ -1857,6 +1877,10 @@ ensure_node() {
             fi
         fi
         ensure_default_node_active_shell || return 1
+        if [[ "$INSTALL_METHOD" == npm ]] && ! command -v npm >/dev/null 2>&1; then
+            ui_error "The installer couldn’t find npm. Install npm for your version of Node.js, then run the installer again."
+            return 1
+        fi
     done
 }
 
@@ -2482,7 +2506,9 @@ install_node() {
 
 
 check_git() {
-    if command -v git &> /dev/null; then
+    if command -v git &> /dev/null && {
+        [[ "${OS:-}" != macos || "$INSTALL_METHOD" != git ]] || (git --version &> /dev/null)
+    }; then
         ui_success "Git already installed"
         return 0
     fi
@@ -2513,6 +2539,10 @@ install_git() {
     if [[ "$OS" == "macos" ]]; then
         install_homebrew
         run_quiet_step "Installing Git" brew install git
+        if [[ "$INSTALL_METHOD" == git ]] && ! git --version &> /dev/null; then
+            ui_error "Git still won't run ($(command -v git || echo 'not found')). Check that your shell uses Homebrew's Git."
+            return 1
+        fi
     elif [[ "$OS" == "linux" ]]; then
         require_sudo
         local -a git_cmd=()
@@ -3487,6 +3517,7 @@ install_openclaw() {
         ui_warn "npm install did not produce a usable OpenClaw package; retrying"
         if ! install_openclaw_npm "${install_spec}" || ! ensure_openclaw_bin_link; then
             ui_error "npm install did not produce a usable OpenClaw package"
+            ui_info "If the requested version is not published, or npm cannot reach the registry, run \`npm view openclaw dist-tags\` and retry with latest, beta, or an exact published version."
             restore_openclaw_bin_backup || ui_error "Could not restore the previous openclaw command"
             return 1
         fi

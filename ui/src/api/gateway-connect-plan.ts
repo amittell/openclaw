@@ -5,10 +5,12 @@ import {
   buildDeviceAuthPayload,
   GATEWAY_CLIENT_MODES,
   GATEWAY_CLIENT_NAMES,
+  LONG_OPERATION_RECEIPTS,
   resolveGatewayConnectScopes,
   resolveModelCatalogConnect,
   selectGatewayConnectAuth,
   MIN_CLIENT_PROTOCOL_VERSION,
+  OPTIONAL_AUTH_ACCOUNT_NAME_CAP,
   PROTOCOL_VERSION,
   type ConnectParams,
   type GatewayClientMode,
@@ -57,7 +59,7 @@ export type GatewayHelloOk = Omit<HelloOk, "server" | "features" | "snapshot" | 
 
 export type GatewayBrowserClientOptions = GatewayBrowserConnectOptions & {
   offlineRecoveryScope?: string;
-  onHello?: (hello: GatewayHelloOk) => void;
+  onHello?: (hello: GatewayHelloOk, earlyCatalog?: ConnectParams["modelCatalog"]) => void;
   onEvent?: (evt: EventFrame) => void;
   onClose?: (info: GatewayBrowserCloseInfo) => void;
   onConnecting?: () => void;
@@ -70,6 +72,7 @@ export type GatewayBrowserClientOptions = GatewayBrowserConnectOptions & {
 export type GatewayEventListener = (evt: EventFrame) => void;
 
 type GatewayBrowserConnectOptions = {
+  foregroundReconnect?: boolean;
   includeSessionMessageBodies?: boolean;
   url: string;
   nativeConnectAuth?: NativeGatewayConnectAuth;
@@ -86,6 +89,7 @@ type GatewayBrowserConnectOptions = {
   instanceId?: string;
   scopes?: string[];
   modelCatalog?: ConnectParams["modelCatalog"];
+  knownModelCatalogRevision?: string;
 };
 
 export const CONTROL_UI_OPERATOR_ROLE = "operator";
@@ -117,28 +121,22 @@ export async function deriveLegacyV4RecoveryScope(material: string | undefined):
   }
 }
 
-export function selectBrowserGatewayConnectAuth(
+function selectBrowserGatewayConnectAuth(
   opts: GatewayBrowserConnectOptions,
-  params: { role: string; deviceId: string },
-  remoteIngress: boolean,
+  deviceId: string,
   pendingDeviceTokenRetry: boolean,
 ): GatewayConnectAuthSelection {
-  if (remoteIngress) {
-    return {};
-  }
   const storedEntry = loadDeviceAuthToken({
-    deviceId: params.deviceId,
+    deviceId,
     gatewayUrl: opts.url,
-    role: params.role,
+    role: CONTROL_UI_OPERATOR_ROLE,
   });
   const storedScopes = storedEntry?.scopes ?? [];
-  const storedTokenCanRead =
-    params.role !== CONTROL_UI_OPERATOR_ROLE ||
-    roleScopesAllow({
-      role: params.role,
-      requestedScopes: ["operator.sessions.read"],
-      allowedScopes: storedScopes,
-    });
+  const storedTokenCanRead = roleScopesAllow({
+    role: CONTROL_UI_OPERATOR_ROLE,
+    requestedScopes: ["operator.sessions.read"],
+    allowedScopes: storedScopes,
+  });
   return selectGatewayConnectAuth({
     token: opts.token,
     bootstrapToken: opts.bootstrapToken,
@@ -153,22 +151,24 @@ export function selectBrowserGatewayConnectAuth(
 
 export async function buildBrowserGatewayConnectPlan({
   opts,
-  connectNonce,
-  connectChallengeTs,
+  nonce: connectNonce,
+  challengeTs: connectChallengeTs,
   generation,
   serverCapabilities,
+  signal: nativeSignal,
+  remoteIngress,
   roleRefreshScopes,
-  nativeSignal,
-  selectAuth,
+  pendingDeviceTokenRetry,
 }: {
   opts: GatewayBrowserConnectOptions;
-  connectNonce: string | null;
-  connectChallengeTs: number | null | undefined;
+  nonce: string | null;
+  challengeTs: number | null | undefined;
   generation: number;
   serverCapabilities: readonly string[];
+  signal: AbortSignal;
+  remoteIngress: boolean;
   roleRefreshScopes?: string[];
-  nativeSignal: AbortSignal;
-  selectAuth: (input: { role: string; deviceId: string }) => GatewayConnectAuthSelection;
+  pendingDeviceTokenRetry: boolean;
 }): Promise<ConnectPlan> {
   const role = CONTROL_UI_OPERATOR_ROLE;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
@@ -216,7 +216,10 @@ export async function buildBrowserGatewayConnectPlan({
   };
   const deviceIdentity = nativeAuth ? null : await loadOrCreateDeviceIdentity().catch(() => null);
   if (deviceIdentity) {
-    selectedAuth = roleRefreshScopes ? {} : selectAuth({ role, deviceId: deviceIdentity.deviceId });
+    selectedAuth =
+      remoteIngress || roleRefreshScopes
+        ? {}
+        : selectBrowserGatewayConnectAuth(opts, deviceIdentity.deviceId, pendingDeviceTokenRetry);
   }
   if (!nativeAuth) {
     selectedAuth.authPassword ??= selectedAuth.authToken;
@@ -285,6 +288,9 @@ export async function buildBrowserGatewayConnectPlan({
         get modelCatalog() {
           return opts.modelCatalog;
         },
+        get knownModelCatalogRevision() {
+          return opts.knownModelCatalogRevision;
+        },
         serverCapabilities,
         caps: [
           ...(refreshRole ? [CONTROL_UI_ROLE_REFRESH_CAP] : []),
@@ -297,9 +303,10 @@ export async function buildBrowserGatewayConnectPlan({
           "terminal-session-metadata",
           "terminal-upload-path-style",
           "tool-events",
-          ...(webClient ? ["compact-tool-events"] : []),
+          ...(webClient ? ["compact-tool-events", "google-live-interactions-webrtc"] : []),
           "chat-only-assistant-text",
           "chat-queue-status",
+          ...(!nativeAuth ? ["chat-history-compact-delta-v1"] : []),
           "hello-health-on-demand",
           "health-summary",
           "hello-presence-self",
@@ -309,6 +316,9 @@ export async function buildBrowserGatewayConnectPlan({
           ...(inlineVideo ? ["session-editor-inline-video"] : []),
           "personal-session-pins",
           "presence-deltas",
+          ...(webClient && opts.foregroundReconnect
+            ? ["presence-on-demand", "chat-cursor-commands-on-demand", "chat-history-silent-reply"]
+            : []),
           "session-search-match-lines",
           ...(!nativeAuth
             ? ["session-row-deltas", "session-event-field-refs", "roster-message-bodies-optional"]
@@ -317,10 +327,13 @@ export async function buildBrowserGatewayConnectPlan({
           "invite-pending-profiles",
           "model-selection-policy",
           "model-wait-status",
+          LONG_OPERATION_RECEIPTS,
+          OPTIONAL_AUTH_ACCOUNT_NAME_CAP,
           "question-form-message",
           "question-requester-session",
           ...(!mobileHost ? ["ui-agent-github-settings", "ui-commands"] : []),
           "ultrafast",
+          "update-host-install",
           "usage-refreshing",
         ],
       }),

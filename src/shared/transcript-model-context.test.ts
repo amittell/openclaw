@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyTranscriptForModel,
+  createTranscriptModelProjector,
   projectTranscriptForModel,
 } from "./transcript-model-context.js";
 
@@ -154,24 +154,25 @@ describe("projectTranscriptForModel", () => {
     expect(notice).toMatch(/…\n<\/prompt-data>$/);
   });
 
-  it("preserves row decisions around a pending notice and projects idempotently", () => {
+  it("streams the same rows, holds only a pending notice, and projects idempotently", () => {
     const transcript = [
       user("Keep the fleet healthy"),
       cronNotice("PAUSED_JOB"),
       mirror("SUPPRESSED", { kind: "channel-final-suppressed" }),
       { role: "custom", customType: "note", content: "between", timestamp: SHOWN_AT },
     ];
-    const turn = user("Fix it");
-    const options = { stoppedPartials: "omit" } as const;
-    const rows = classifyTranscriptForModel(transcript, turn, options);
-    expect(rows).toEqual([
-      "replay",
-      expect.objectContaining({ synthetic: true }),
-      "omit",
-      "replay",
-    ]);
-    const emitted = projectTranscriptForModel(transcript, turn, options);
-    expect(emitted).toEqual([transcript[0], rows[1], transcript[3]]);
+    const emitted: unknown[] = [];
+    const projector = createTranscriptModelProjector((message) => emitted.push(message), {
+      stoppedPartials: "omit",
+    });
+    for (const message of transcript) {
+      projector.push(message);
+    }
+    expect(emitted).toEqual([transcript[0]]);
+    projector.finish(user("Fix it"));
+    expect(emitted).toEqual(
+      projectTranscriptForModel(transcript, user("Fix it"), { stoppedPartials: "omit" }),
+    );
     expect(renderedText(emitted)).toEqual([
       "Keep the fleet healthy",
       expect.stringContaining("PAUSED_JOB"),

@@ -452,7 +452,7 @@ it("preloads only the selected locale's Chat catalogs after the entry graph is a
       const afterParse = Reflect.get(page.window, "afterParse");
       expect(afterParse.state).toBe("interactive");
       const hints = afterParse.hints.filter((href: string) => href.startsWith(`${base}/assets/`));
-      expect(hints).toHaveLength(expected ? 14 : 0);
+      expect(hints).toHaveLength(expected ? 15 : 0);
       for (const href of hints) {
         expect(href.startsWith(`${base}/assets/`)).toBe(true);
         const file = href.slice(base.length + 1);
@@ -461,6 +461,7 @@ it("preloads only the selected locale's Chat catalogs after the entry graph is a
           file.startsWith(`assets/${expected}-`) ||
             file.startsWith(`assets/locale-namespace-${expected}-`) ||
             file.startsWith(`assets/locale-errors-${expected}-`) ||
+            file.startsWith("assets/locale-keys-chat-") ||
             file.startsWith("assets/lazy-catalog-"),
         ).toBe(true);
       }
@@ -615,7 +616,7 @@ it("compresses small route boot modules while leaving deferred modules lazy", as
   await missingOutput(`${lazy.fileName}.br`);
 });
 
-it.each(["login", "saved transcript", "attachment"] as const)(
+it.each(["login", "saved transcript", "draft", "attachment"] as const)(
   "prepares %s assets offline without preloading the wrong modules",
   async (kind) => {
     const attachment = kind === "attachment";
@@ -623,6 +624,7 @@ it.each(["login", "saved transcript", "attachment"] as const)(
       {
         attachment: "components/app-sidebar.tsx",
         login: "components/login-gate-solid.tsx",
+        draft: "lib/chat/composer-draft-store.runtime.ts",
         "saved transcript": "lib/protocol-validators.generated/history-state.js",
       }[kind],
     );
@@ -944,7 +946,8 @@ it("consolidates shared boot without pulling in the chat route or optional panel
   };
   const repoRoot = new URL("../../..", import.meta.url).pathname.replace(/\/$/, "");
   expect(bootGroup.test(`${repoRoot}/ui/src/components/app-sidebar.tsx`)).toBe(true);
-  expect(bootGroup.test(`${repoRoot}/ui/src/lib/chat/composer-draft-store.runtime.ts`)).toBe(true);
+  expect(bootGroup.test(`${repoRoot}/ui/src/lib/chat/composer-draft-store.ts`)).toBe(true);
+  expect(bootGroup.test(`${repoRoot}/ui/src/lib/chat/composer-draft-store.runtime.ts`)).toBe(false);
   expect(
     bootGroup.test(`${repoRoot}/ui/src/components/app-sidebar-narration-subscriptions.ts`),
   ).toBe(true);

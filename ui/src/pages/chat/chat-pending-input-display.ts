@@ -49,7 +49,7 @@ function describePendingInputMessage(
 }
 
 export function preparePendingInputQueueItems(
-  inputs: ChatPendingInputsPage["items"],
+  inputs: import("./chat-pending-inputs.types.ts").ChatPendingInputView["queuedInputs"],
   preparation: PendingInputPreparation,
   cancelling?: ReadonlySet<string>,
 ): ChatQueueDisplayItem[] {
@@ -74,11 +74,8 @@ export function preparePendingInputQueueItems(
         createdAt: input.acceptedAt,
         pendingRunId: input.runId,
         serverQueued: true,
-        sendError: input.steerOutcome
-          ? preparation.t("chat.pendingInputs.steerRefused." + input.steerOutcome.reason)
-          : input.stuck
-            ? preparation.t("chat.pendingInputs.stuck")
-            : undefined,
+        waitingFor: input.waitingFor,
+        sendError: input.stuck ? preparation.t("chat.pendingInputs.stuck") : undefined,
         removing: cancelling?.has(input.id),
         cancelled: input.state === "cancelled" ? true : undefined,
         sender: normalizedMessage.sender ?? undefined,
@@ -192,7 +189,9 @@ export function createPendingSteerLookup(
       ? readPendingSendStatus(message)?.state === "sending"
       : readChatThreadMessageIdentity(message)?.sequence === null,
   );
-  const steers = pendingInputs.filter((input) => input.steerNow && input.runId);
+  const steers = pendingInputs.filter(
+    (input) => input.state === "queued" && input.steerNow && input.runId,
+  );
   const sendable = steers.reduce<PendingInput | undefined>(
     (latest, input) =>
       input.steerNow?.status === "available" && (!latest || input.acceptedAt >= latest.acceptedAt)

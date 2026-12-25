@@ -434,7 +434,14 @@ export function createCliJsonlStreamingParser(params: CliJsonlStreamingParserOpt
       resetReplySegment();
     }
 
-    const result = parseClaudeCliJsonlResult({ backend, providerId, parsed, sessionId, usage });
+    const result = parseClaudeCliJsonlResult({
+      backend,
+      providerId,
+      parsed,
+      sessionId,
+      usage,
+      preserveTerminalFailure: params.captureWebSearch,
+    });
     if (result) {
       pendingNativeText &&= "";
       const stoppedTurn = result.terminalFailure?.reason === "turn_stopped";
@@ -501,18 +508,23 @@ export function createCliJsonlStreamingParser(params: CliJsonlStreamingParserOpt
       }
       preToolText = undefined;
       const finalMessageText = result.text || finalStreamedMessageText();
+      const coveredNativeReplies =
+        params.onNativeReply && !interim && !stoppedTurn
+          ? nativeReplies.coveredByResult(finalMessageText.trimEnd(), resumeCheckpointId)
+          : undefined;
       const completedInterim = interim && completedText;
       const diagnosticUsage = usageObserver.diagnosticUsage();
       const settled: CliOutput = {
         ...result,
         ...(accepted?.length ? { preToolText: accepted } : {}),
         ...(params.omitPreToolText ? { streamedTextParts } : {}),
+        ...(coveredNativeReplies && { coveredNativeReplies }),
         ...(resumeCheckpointId ? { resumeCheckpointId } : {}),
         ...(diagnosticUsage ? { diagnosticUsage } : {}),
       };
       if (!stoppedTurn || nextText) {
         settled.text = text;
-        if (stoppedTurn) {
+        if (stoppedTurn && !params.captureWebSearch) {
           delete settled.errorText;
           delete settled.terminalFailure;
         }
@@ -644,6 +656,7 @@ export function createCliJsonlStreamingParser(params: CliJsonlStreamingParserOpt
               text: assistantText.slice(offset),
               offset,
               line: rawLines,
+              tainted: params.turnTaint?.observed,
               timestamp: parseDateStringTimestampMs(parsed.timestamp) ?? Date.now(),
               messageId: currentClaudeMessageText ? currentClaudeMessageId : undefined,
             });
@@ -659,6 +672,7 @@ export function createCliJsonlStreamingParser(params: CliJsonlStreamingParserOpt
         params.onToolUseStart?.(followsText ? { ...tool, followsAssistantText: true } : tool);
       };
       dispatchClaudeCliStreamingToolEvent({
+        captureWebSearch: params.captureWebSearch,
         backend,
         providerId,
         parsed,

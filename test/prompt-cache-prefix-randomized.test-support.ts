@@ -569,20 +569,23 @@ export function usePrefixRandomizedJourney(defaultSeeds: string) {
         SILENT_MERGE_APIS.has(api) && journey.slice(0, turn).includes("silent")
           ? silentTurnAdditions(previous, current)
           : undefined;
-      // This release rebuilds the system prompt on authority changes. Undo only the
-      // fixture insertion for this comparison; the next request must pin the new bytes.
-      const beforeRefresh = new Map<WireRequest, WireRequest>();
       const expectSystemRefresh = (index: number, marker: string) => {
         const previous = target[index - 1]?.request;
-        const { request: current, kind } = target[index]!;
-        const entry = kind === "skillAdded" ? JSON.stringify(marker) : marker;
-        const line = JSON.stringify(`- ${entry}\n`).slice(1, -1);
-        expect(current.system).toContain(line);
-        expect(current.text.split(marker)).toHaveLength(2);
-        if (previous) {
-          expect(previous.text).not.toContain(marker);
-          beforeRefresh.set(current, { ...current, system: current.system.replace(line, "") });
+        const current = target[index]!.request;
+        if (!previous) {
+          expect(current.system).toContain(marker);
+          return;
         }
+        expect(current.system).toBe(previous.system);
+        expect(previous.text).not.toContain(marker);
+        const additions =
+          mergedAdditions(target[index]!.step, previous, current) ??
+          current.messages.slice(previous.messages.length);
+        expect(
+          additions.filter(
+            (message) => message.includes("System prompt update.") && message.includes(marker),
+          ),
+        ).toHaveLength(1);
       };
       let toolsWidened = false;
       let switched = false;
@@ -743,19 +746,18 @@ export function usePrefixRandomizedJourney(defaultSeeds: string) {
             humanRequests.has(current.request) &&
             !humanRequests.has(previous.request) &&
             isAutomaticFixtureInput(previous.request, previous.kind);
-          const comparable = beforeRefresh.get(current.request) ?? current.request;
           const comparison =
             toolSearch && current.kind === "toolsChanged" && firstOfStep
-              ? webFetchDirectoryChange(previous.request, comparable)
+              ? webFetchDirectoryChange(previous.request, current.request)
               : !toolSearch && (automaticInput || humanRestoration)
                 ? automationsGuidanceChange(
                     previous.request,
-                    comparable,
+                    current.request,
                     automaticInput ? "drop" : "restore",
                   )
                 : {
-                    request: comparable,
-                    change: prefixChange(previous.request, comparable),
+                    request: current.request,
+                    change: prefixChange(previous.request, current.request),
                   };
           const change =
             !toolSearch && current.kind === "toolsChanged" && firstOfStep

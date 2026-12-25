@@ -23,6 +23,7 @@ export type ChatModelPickerOption = {
   label: string;
   provider: string;
   recommended?: boolean;
+  supportsAudio?: boolean;
   supportsTools?: boolean;
   value: string;
 };

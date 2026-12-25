@@ -10,7 +10,7 @@ import {
   makeCall,
 } from "../../../../packages/agent-core/src/agent-loop.test-support.js";
 import { buildSessionContext } from "../../../../packages/agent-core/src/harness/session/session.js";
-import { awaitGateBeforeSettlement, nextEventLoopTurn } from "../../../../test/helpers/promise.js";
+import { awaitGateBeforeSettlement, withinTest } from "../../../../test/helpers/promise.js";
 import { createTempDirTracker } from "../../../../test/helpers/temp-dir.js";
 import {
   clearRuntimeConfigSnapshot,
@@ -58,6 +58,7 @@ import { ExtensionRunner, createExtensionRuntime } from "../../sessions/extensio
 import { ModelRegistry } from "../../sessions/model-registry.js";
 import type { SessionEntry } from "../../sessions/session-manager-types.js";
 import {
+  sessionManagerReadPromptHistory,
   sessionManagerReadToolResultProjectionEntries,
   sessionManagerReadTranscriptBranch,
 } from "../../sessions/session-manager-view-types.js";
@@ -153,7 +154,6 @@ vi.mock("./attempt-transcript-helpers.js", () => ({
   resolveAttemptTrajectorySessionFile: mocks.trajectoryPath,
 }));
 
-import { resolveTranscriptPolicy } from "../../transcript-policy.js";
 import { listSessionForkTools } from "../session-fork-request.js";
 import {
   createToolResultPromptProjectionState,
@@ -165,6 +165,7 @@ import {
   readSessionToolReservations,
   readSessionToolSnapshot,
 } from "../session-prompt-state.js";
+import { SYSTEM_PROMPT_UPDATE_HEADER } from "../session-prompt-update.js";
 import { prepareEmbeddedAttemptSessionRuntime } from "./attempt-session-runtime-prepare.js";
 import { wrapStreamFnTrimToolCallNames } from "./attempt-tool-call-stream-normalization.js";
 import { wrapStreamFnPromoteStandaloneTextToolCalls } from "./attempt-tool-call-text-promotion.js";
@@ -234,6 +235,12 @@ function createFixture() {
     sessionManager: {
       [sessionManagerReadTranscriptBranch]: () => [activeMarker],
       getBoundaryCount: () => 0,
+      [sessionManagerReadPromptHistory]() {
+        return {
+          entries: this[sessionManagerReadTranscriptBranch](),
+          historyBoundaryCount: this.getBoundaryCount(),
+        };
+      },
       [sessionManagerReadToolResultProjectionEntries]: () => [activeMarker],
       setTrustedLocalMediaToolNames: vi.fn((_names: ReadonlySet<string>) => {
         order.push("trust-handoff");
@@ -248,7 +255,6 @@ function createFixture() {
     buildAbortSettlePromise: vi.fn(() => null),
     contextGuards: { remove: vi.fn() },
     trajectoryRecorder: { kind: "trajectory", recordEvent: vi.fn() },
-    transcriptPolicy: { repairToolUseResultPairing: true },
     getUserTranscriptContexts: vi.fn(() => []),
     onSessionYieldReady: vi.fn(() => order.push("own-yield")),
     externalAbortController: {
@@ -273,7 +279,6 @@ function createFixture() {
       isOpenAIResponsesApi: true,
       preparedUserTurnMessage: { role: "user", content: "hello" },
       sessionManager: f.sessionManager,
-      transcriptPolicy: f.transcriptPolicy,
       userMessageBoundary: {
         getUserTranscriptContexts: f.getUserTranscriptContexts,
         preparedUserTurnMessage: { role: "user", content: "hello" },
@@ -389,28 +394,80 @@ afterEach(async () => {
 });
 
 describe("prepareEmbeddedAttemptSessionRuntime", () => {
-  it("starts one prompt preparation per unchanged session turn while history is pending", async () => {
-    const fixture = createFixture();
+  it("renders identical prompt bytes and uses the current route's turn instructions without waiting for history", async ({
+    signal,
+  }) => {
+    const { input, prepare } = createFixture();
     const prepareHistory = mocks.prepareSessionManager.getMockImplementation()!;
-    const preparePrompt = fixture.input.prepareSystemPrompt;
-    let promptStarts = 0;
-    const promptStartsAtHistoryCompletion: number[] = [];
-    fixture.input.prepareSystemPrompt = (...args) => {
-      promptStarts++;
-      return preparePrompt(...args);
-    };
-    mocks.prepareSessionManager.mockImplementation(async (input) => {
-      const prepared = await prepareHistory(input);
-      await nextEventLoopTurn();
-      promptStartsAtHistoryCompletion.push(promptStarts);
-      return prepared;
-    });
-    for (const runId of ["first-turn", "follow-up-turn"]) {
-      fixture.input.attempt.runId = runId;
-      await fixture.prepare();
+    const text = "Reply with the current task status.";
+    const bounded = `This turn only:\n${text}\nEnd turn instructions.`;
+    const unbounded = `Current turn instructions (apply only to this turn):\n\n${text}`;
+    input.attempt.provider = "custom-openai-compatible";
+    input.attempt.extraSystemPrompt = text;
+    input.attempt.extraSystemPromptTurnContext = { start: 0, text };
+    input.setup = createAttemptSetupFixture();
+    const render = (promptInputs: Parameters<PrepareInput["prepareSystemPrompt"]>[0]) =>
+      prepareEmbeddedAttemptSystemPrompt({
+        ...promptInputs,
+        attempt: input.attempt,
+        setup: input.setup,
+        activeContextEngine: undefined,
+        bootstrap: createEmptyPromptBootstrap(),
+        referencePaths: { docsPath: "/repo/docs", sourcePath: "/repo" },
+        effectiveTools: [],
+        capabilityToolNames: new Set(),
+        isRawModelRun: false,
+        modelToolsEnabled: true,
+        skillsPrompt: "",
+        toolSearchDirectoryEnabled: false,
+        toolSearchRuntimeConfig: input.attempt.config,
+      });
+    const systemPrompts: string[] = [];
+    let historyReads = 0;
+    for (const [api, instruction] of [
+      ["openai-completions", bounded],
+      ["openai-completions", bounded],
+      ["openai-responses", unbounded],
+      ["openai-completions", bounded],
+    ] as const) {
+      input.attempt.model = { ...input.attempt.model, api };
+      const history = createDeferredCore();
+      const rendered = createDeferredCore<Awaited<ReturnType<typeof render>>>();
+      mocks.prepareSessionManager.mockImplementationOnce(async (sessionInput) => {
+        await history.promise;
+        historyReads++;
+        return prepareHistory(sessionInput);
+      });
+      input.prepareSystemPrompt = async (promptInputs) => {
+        try {
+          const prepared = await render(promptInputs);
+          rendered.resolve(prepared);
+          return prepared;
+        } catch (error) {
+          rendered.reject(error);
+          throw error;
+        }
+      };
+      const preparation = prepare();
+      try {
+        const prepared = await withinTest(
+          awaitGateBeforeSettlement(rendered.promise, preparation, "Prompt did not render"),
+          signal,
+        );
+        expect(historyReads).toBe(systemPrompts.length);
+        systemPrompts.push(prepared.systemPromptText);
+        expect(prepared.systemPromptText).not.toContain(text);
+        expect(prepared.runtimeContextFragments).toContainEqual({
+          kind: "runtime-instruction",
+          text: instruction,
+        });
+      } finally {
+        history.resolve();
+        await preparation;
+      }
     }
-    expect(promptStartsAtHistoryCompletion).toEqual([1, 2]);
-    expect(promptStarts).toBe(2);
+    expect(historyReads).toBe(4);
+    expect(systemPrompts).toEqual(Array<string>(4).fill(systemPrompts[0]!));
   });
 
   it("keeps direct tools after a tool-free turn until the model loses support", async () => {
@@ -910,49 +967,82 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
     },
   );
 
-  it("passes the frozen ranking to renderers after disabling the lab without a boundary", async () => {
-    const fixture = createFixture();
-    const first = await fixture.prepare();
-    const snapshot = {
-      version: 1 as const,
+  it("renders the frozen directory ranking after disabling the lab without a boundary", async () => {
+    const { input, prepare } = createFixture();
+    const first = await prepare();
+    const entries = Array.from({ length: 24 }, (_, index) => {
+      const name = `archive_tool_${String(index).padStart(2, "0")}_${"x".repeat(36)}`;
+      return {
+        id: `openclaw:core:${name}`,
+        name,
+        source: "openclaw" as const,
+        description: name,
+        tool: createStubTool(name),
+      };
+    });
+    const favored = entries.at(-1)!;
+    first.sessionPromptState.usageRanking!.snapshot = {
+      version: 1,
       at: 100,
-      orderedToolIds: ["openclaw:core:read"],
-      newcomers: { "openclaw:core:read": 100 },
+      orderedToolIds: [favored.id],
+      newcomers: Object.fromEntries(entries.map(({ id }) => [id, 100])),
     };
-    first.sessionPromptState.usageRanking!.snapshot = snapshot;
-    fixture.input.toolBase.toolSearchCatalogRef = {
+    const toolSearchCatalogRef = {
       current: {
-        entries: [
-          {
-            id: "openclaw:core:read",
-            name: "read",
-            source: "openclaw",
-            description: "read",
-            tool: {
-              name: "read",
-              label: "read",
-              description: "read",
-              parameters: Type.Object({}),
-              execute: async () => ({ content: [], details: {} }),
-            },
-          },
-        ],
+        entries,
         counterScope: "synthetic",
         searchCount: 0,
         describeCount: 0,
         callCount: 0,
       },
     };
-    const render = vi.fn<PrepareInput["prepareSystemPrompt"]>(async () => ({
-      runtimeChannel: undefined,
-      promptCapabilityToolNames: new Set(["read"]),
-      runtimeInfo: { model: "test-model" },
-      systemPromptReport: undefined,
-      systemPromptText: "unchanged",
-    }));
-    fixture.input.prepareSystemPrompt = render;
-    await fixture.prepare();
-    expect(render.mock.calls[0]?.[0]?.()).toBe(snapshot);
+    input.toolBase.toolSearchCatalogRef = toolSearchCatalogRef;
+    input.attempt.contextTokenBudget = 7_680;
+    const contextReady = createDeferredCore();
+    input.setup = createAttemptSetupFixture({
+      recordPrepWait: (stage) => {
+        if (stage === "system-prompt.context") {
+          contextReady.resolve();
+        }
+      },
+    });
+    input.prepareSystemPrompt = (promptInputs) =>
+      prepareEmbeddedAttemptSystemPrompt({
+        ...promptInputs,
+        attempt: input.attempt,
+        setup: input.setup,
+        activeContextEngine: undefined,
+        bootstrap: createEmptyPromptBootstrap(),
+        referencePaths: { docsPath: "/repo/docs", sourcePath: "/repo" },
+        effectiveTools: [],
+        capabilityToolNames: new Set(),
+        isRawModelRun: false,
+        modelToolsEnabled: true,
+        skillsPrompt: "",
+        toolSearchDirectoryEnabled: true,
+        toolSearchCatalogRef,
+        toolSearchRuntimeConfig: input.attempt.config,
+      });
+    const historyReady = createDeferredCore();
+    const prepareHistory = mocks.prepareSessionManager.getMockImplementation()!;
+    mocks.prepareSessionManager.mockImplementationOnce(async (sessionInput) => {
+      await historyReady.promise;
+      return prepareHistory(sessionInput);
+    });
+    const preparation = prepare();
+    try {
+      await awaitGateBeforeSettlement(
+        contextReady.promise,
+        preparation,
+        "Prompt context is missing",
+      );
+    } finally {
+      historyReady.resolve();
+    }
+    await preparation;
+    expect(mocks.prepareAgentSession.mock.calls.at(-1)![0].initialSystemPrompt).toContain(
+      favored.name,
+    );
   });
 
   it.each([
@@ -966,18 +1056,11 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
       "https://bedrock-runtime.us-east-1.amazonaws.com",
     ],
   ] as const)(
-    "replaces the session prompt on %s %s (%s) in its system instructions",
+    "pins the session prompt on %s %s (%s) without in-history system messages",
     async (provider, id, api, baseUrl) => {
       const fixture = createHistoryFixture();
       const model = makeProviderModelFixture({ provider, id, api, baseUrl });
-      const policy = resolveTranscriptPolicy({
-        config: {},
-        provider: model.provider,
-        modelApi: model.api,
-        modelId: model.id,
-        model,
-      });
-      Object.assign(fixture.transcriptPolicy, policy);
+      Object.assign(fixture.input.attempt, { provider, modelId: id, model });
       const userTurn = await prepareEmbeddedAttemptSessionRuntime(fixture.input);
       const admitted = await userTurn.prepareSystemPromptUpdate!(
         "## Tooling\n- exec\n- suggest_task",
@@ -986,8 +1069,8 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
       await fixture.persist(userTurn);
       const sendTurn = await prepareEmbeddedAttemptSessionRuntime(fixture.input);
       const next = await sendTurn.prepareSystemPromptUpdate!("## Tooling\n- exec");
-      expect(next).toMatchObject({ restart: true, systemPrompt: "## Tooling\n- exec" });
-      expect(next).not.toHaveProperty("update");
+      expect(next.systemPrompt).toBe(admitted.systemPrompt);
+      expect(next.update?.content).toContain("## Tooling\n- exec");
     },
   );
 
@@ -996,7 +1079,9 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
     const first = await prepareEmbeddedAttemptSessionRuntime(fixture.input);
     const prompt = await first.prepareSystemPromptUpdate!("## Policy\nUnsent update");
     expectDefined(prompt.commit, "in-history prompt commit")();
-    expect(first.sessionPromptState.pendingSystemPrompt?.prefix).toBe("## Policy\nUnsent update");
+    expect(first.sessionPromptState.pendingSystemPrompt?.renderedPrefix).toBe(
+      "## Policy\nUnsent update",
+    );
 
     const getBranch = vi.spyOn(fixture.sessionManager, sessionManagerReadTranscriptBranch);
     try {
@@ -1106,7 +1191,7 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
     "re-pins the current rendering after a route retirement is %s",
     async (interruption) => {
       const fixture = createHistoryFixture([]);
-      const { entries, agentState } = fixture;
+      const { entries, agentState, recordUpdate } = fixture;
       let interruptRetirement = false;
       const appendCustomEntryAsync = async (customType: string, data: unknown) => {
         if (interruptRetirement && interruption === "append-rejected") {
@@ -1127,8 +1212,10 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
       await persistSessionSystemPrompt(firstRuntime.sessionPromptState, appendCustomEntryAsync);
       const changed = await firstRuntime.prepareSystemPromptUpdate!("## Policy\nB", true);
       expectDefined(changed.commit, "in-history prompt commit")();
+      recordUpdate(changed.update!);
+      agentState.messages.push(changed.update!);
       await persistSessionSystemPrompt(firstRuntime.sessionPromptState, appendCustomEntryAsync);
-      expect(changed).toMatchObject({ restart: true, systemPrompt: "## Policy\nB" });
+      expect(changed.systemPrompt).toBe("## Policy\nA");
 
       fixture.input.attempt.modelId = "route-S";
       const secondRuntime = await fixture.prepare();
@@ -1145,6 +1232,7 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
       const resumed = await resumedRuntime.prepareSystemPromptUpdate!("## Policy\nB", true);
       expect(resumed).toMatchObject({ restart: true });
       expect(resumed.systemPrompt).toBe("## Policy\nB");
+      expect(resumed.update).toBeUndefined();
       expect(agentState.messages).toEqual([]);
       expectDefined(resumed.commit, "in-history prompt commit")();
       await persistSessionSystemPrompt(resumedRuntime.sessionPromptState, appendCustomEntryAsync);
@@ -1158,8 +1246,7 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
   it.each(["cachePrewarm", "cachedReply", "memoryFlush"] as const)(
     "preserves quoted update headings when a pinned %s reads earlier notes",
     async (kind) => {
-      const notes =
-        "Pasted notes\n\nSystem prompt update. The sections below replace their earlier versions; everything else in the system prompt is unchanged.\n\nKeep the April renewal.";
+      const notes = `Pasted notes\n\n${SYSTEM_PROMPT_UPDATE_HEADER}\n\nKeep the April renewal.`;
       const row = expectDefined(
         prepareModelPromptProjection(
           { role: "user", content: "Summarize the attached notes", timestamp: 1 },
@@ -1212,18 +1299,13 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
       await fixture.persist(runtime);
       return prompt;
     };
-    // Hold policy text constant so only the wire route can trigger the restart.
     await prepare("wire-a", "First");
-    expect(await prepare("wire-b", "First")).toMatchObject({
-      restart: true,
-      systemPrompt: "## Policy\nFirst",
-    });
-    expect(await prepare("wire-b", "First")).toMatchObject({
-      restart: false,
-      systemPrompt: "## Policy\nFirst",
-    });
     expect(await prepare("wire-b", "Second")).toMatchObject({
       restart: true,
+      systemPrompt: "## Policy\nSecond",
+    });
+    expect(await prepare("wire-b", "Third")).toMatchObject({
+      restart: false,
       systemPrompt: "## Policy\nSecond",
     });
   });
@@ -1265,11 +1347,7 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
       true,
     );
     changed.commit?.();
-    const update = buildSystemUpdateMessage(
-      "## Policy\n" + "C".repeat(70_000),
-      "prompt-update",
-      false,
-    );
+    const update = expectDefined(changed.update, "policy update");
     fixture.recordUpdate(update);
     const goal = { role: "user" as const, content: "Original goal", timestamp: 1 };
     const previous = makeAssistantMessageFixture({
@@ -1328,37 +1406,43 @@ describe("prepareEmbeddedAttemptSessionRuntime", () => {
     ]);
   });
 
-  it("keeps permission admission retryable and sends the notice once in the system prompt", async () => {
+  it("keeps permission admission retryable and restores a fresh rendering of the pinned policy", async () => {
     const runtimeContext = buildRuntimeContextCustomMessage("Retained turn facts")!;
     const fixture = createHistoryFixture([
       runtimeContext,
       buildSystemUpdateMessage("Retired override", "prompt-update", false),
     ]);
     const { entries, agentState, persist } = fixture;
-    const permissionNotice = "## Permission change\nWrite access was removed.";
-    const tools = "## Tools\nread";
-    const prompt = `${tools}\n\n${permissionNotice}`;
+    const permissionNotice =
+      "## Workspace permissions\nThe current workspace permission mode is read-only.";
+    const prompt = "## Tools\nread";
     const runtime = await fixture.prepare();
     const prepare = runtime.prepareSystemPromptUpdate!;
-    expect((await prepare(prompt, true, permissionNotice)).systemPrompt).toBe(prompt);
+    const first = await prepare(prompt, true, permissionNotice);
+    expect(first.systemPrompt).toBe(`${prompt}\n\n${permissionNotice}`);
+    expect(first.update).toBeUndefined();
     expect(agentState.messages).toEqual([runtimeContext]);
 
     const retry = await prepare(prompt, true, permissionNotice);
-    expect(retry.systemPrompt).toBe(prompt);
-    expectDefined(retry.commit, "prompt commit")();
+    expect(retry.systemPrompt).toBe(first.systemPrompt);
+    expectDefined(retry.commit, "in-history prompt commit")();
     await persist(runtime);
     expect(JSON.stringify(buildSessionContext(entries).messages)).not.toContain(permissionNotice);
     expect(await prepare(prompt, true, permissionNotice)).toMatchObject({
       restart: false,
-      systemPrompt: prompt,
+      update: undefined,
     });
-    expect(await prepare(tools, true)).toMatchObject({ restart: false, systemPrompt: prompt });
+    expect((await prepare(prompt, true)).update).toBeUndefined();
 
+    const pinned = retry.systemPrompt;
     const restricted = await prepare("## Tools\nNo tools are available.");
-    expectDefined(restricted.commit, "prompt commit")();
+    expectDefined(restricted.commit, "in-history prompt commit")();
     await persist(runtime);
-    expect(restricted.systemPrompt).toBe("## Tools\nNo tools are available.");
-    expect(await prepare(tools, true)).toMatchObject({ restart: true, systemPrompt: tools });
+    expect((await prepare(pinned)).update).toBeUndefined();
+    const restored = await prepare(prompt, true, permissionNotice);
+    expect(restored.systemPrompt).toBe(pinned);
+    expect(restored.update?.content).toContain("## Tools\nread");
+    expect(restored.update?.content).not.toContain(permissionNotice);
   });
 
   it("publishes every cleanup owner before a later transport failure", async () => {
@@ -2137,15 +2221,14 @@ describe("saved MCP aliases", () => {
       input.toolCatalog = await build(tools, directSearch);
       const { toolSearchCatalogRef, toolSearchConfig, toolSearchRuntimeConfig } = input.toolBase;
       let preparedSystemPrompt: ReturnType<typeof prepareEmbeddedAttemptSystemPrompt> | undefined;
-      input.prepareSystemPrompt = (getUsageRanking, readTurnInstructionReferenceSupport) =>
+      input.prepareSystemPrompt = (promptInputs) =>
         (preparedSystemPrompt = prepareEmbeddedAttemptSystemPrompt({
+          ...promptInputs,
           attempt: input.attempt,
           setup: input.setup,
           activeContextEngine: undefined,
           bootstrap: createEmptyPromptBootstrap(),
           referencePaths: { docsPath: "/repo/docs", sourcePath: "/repo" },
-          getUsageRanking,
-          readTurnInstructionReferenceSupport,
           effectiveTools: input.toolCatalog.effectiveTools,
           capabilityToolNames: input.toolCatalog.toolSearchRunPlan.capabilityToolNames,
           isRawModelRun: false,
@@ -2207,12 +2290,7 @@ describe("saved MCP aliases", () => {
       };
     };
     const initial = await render("weather.probe");
-    const restored = await render("weather-probe", "weather.probe");
-    expect(restored.definitions).toEqual(initial.definitions);
-    expect(restored.prompt).toContain("- mcp:weather:weather__weather-probe: weather-probe\n");
-    expect(
-      restored.prompt.replace(/### Deferred Tool Schemas\n[\s\S]*?(?=A Tools section)/, ""),
-    ).toBe(initial.prompt);
+    expect(await render("weather-probe", "weather.probe")).toEqual(initial);
     expect(calls).toEqual(["weather.probe", "weather.probe"]);
   });
 });

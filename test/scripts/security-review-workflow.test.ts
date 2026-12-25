@@ -842,6 +842,7 @@ describe("security review ownership", () => {
       "scripts/github/dependency-manifests.mjs",
       "scripts/github/guard-shared.mjs",
       "scripts/lib/bounded-response.mjs",
+      "scripts/lib/pnpm-lockfile-documents.mjs",
       "scripts/lib/release-version.mjs",
     ].map((path) => ({ path, owners: ["@openclaw/openclaw-secops"] })),
     ...[
@@ -854,7 +855,7 @@ describe("security review ownership", () => {
     ].map((path) => ({ path, owners: [] })),
     ...[
       ".github/workflows/openclaw-npm-release.yml",
-      "docs/reference/RELEASING.md",
+      "contributing/reference/RELEASING.md",
       "scripts/openclaw-npm-publish.sh",
       "scripts/openclaw-npm-release-check.ts",
       "scripts/release-check.ts",

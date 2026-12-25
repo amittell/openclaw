@@ -44,7 +44,7 @@ Options:
   -Help                   Show this help
 
 Support: https://community.openclaw.ai/
-FAQ: https://docs.openclaw.ai/start/faq
+FAQ: https://docs.openclaw.ai/help/faq
 "@ | Write-Output
     return
 }
@@ -1197,6 +1197,8 @@ function Invoke-OpenClawCommand {
         throw "openclaw command not found on PATH."
     }
 
+    # Windows PowerShell 5.1 treats redirected native stderr warnings as PowerShell errors.
+    $ErrorActionPreference = "Continue"
     & $commandPath @Arguments
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {

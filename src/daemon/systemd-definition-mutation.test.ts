@@ -619,28 +619,18 @@ describe.skipIf(process.platform === "win32")("systemd definition mutation owner
   });
 
   it.each([
-    { targetOwner: "root", shared: false, uid: 0, expected: { kind: "writable" } },
+    { targetOwner: "root", uid: 0, expected: { kind: "writable" } },
     {
       targetOwner: "another account",
-      shared: false,
-      uid: (process.geteuid?.() ?? 0) + 1,
-      expected: { kind: "sealed", reason: "foreign-owner" },
-    },
-    {
-      targetOwner: "another account",
-      shared: true,
       uid: (process.geteuid?.() ?? 0) + 1,
       expected: { kind: "sealed", reason: "foreign-owner" },
     },
   ])(
-    "follows a symlinked drop-in to a read-only target owned by $targetOwner (shared=$shared)",
-    async ({ uid, expected, shared }) => {
+    "follows a symlinked drop-in to a read-only target owned by $targetOwner",
+    async ({ uid, expected }) => {
       await writeFixtureFile(unitPath, baseUnit);
       const target = await fs.realpath(await input("store/ssh-agent.conf", policy(30)));
-      const dropIn = path.join(
-        shared ? path.join(root, "service.d") : `${unitPath}.d`,
-        "ssh-agent.conf",
-      );
+      const dropIn = path.join(`${unitPath}.d`, "ssh-agent.conf");
       await fs.mkdir(path.dirname(dropIn), { mode: 0o755 });
       await fs.symlink(target, dropIn);
       const stat = fs.stat.bind(fs);

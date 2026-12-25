@@ -57,9 +57,12 @@ it("preserves install input before plugin target creation", async () => {
   const result = await installPluginFromPath({ path: pluginDir, extensionsDir, mode: "update" });
   expect(result).toMatchObject({
     ok: false,
+    code: "invalid_install_target",
     error: expect.stringContaining("where the install is staged"),
   });
   expect(exists(pluginDir, "state")).toBe(false);
+  const link = await installPluginFromPath({ path: pluginDir, extensionsDir, dryRun: true });
+  expect(link).toMatchObject({ ok: true });
 });
 
 it.each(["native", "bundle"])("preserves install input for %s archives", async (kind) => {
@@ -79,6 +82,36 @@ it.each(["native", "bundle"])("preserves install input for %s archives", async (
   });
   expect(fs.readFileSync(input)).toEqual(bytes);
 });
+
+it.runIf(process.platform !== "win32").each(["native", "bundle"])(
+  "preserves outward %s archive links",
+  async (kind) => {
+    const { pluginDir, extensionsDir } =
+      kind === "native"
+        ? setupNativePluginInstallFixture()
+        : setupBundleInstallFixture({ bundleFormat: "claude", name: "Guarded Bundle" });
+    const target = path.join(
+      extensionsDir,
+      kind === "native" ? "symlink-plugin" : "guarded-bundle",
+    );
+    fs.mkdirSync(target, { recursive: true });
+    const input = path.join(target, "local.tgz");
+    const external = await archive(pluginDir);
+    const marker = path.join(target, "marker.txt");
+    fs.writeFileSync(marker, "old");
+    const bytes = fs.readFileSync(external);
+    fs.symlinkSync(external, input, "file");
+    const result = await installPluginFromPath({ path: input, extensionsDir, mode: "update" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(`archive is not a regular file: ${input}`),
+    });
+    expect(fs.readFileSync(marker, "utf8")).toBe("old");
+    expect(fs.lstatSync(input).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(input)).toBe(external);
+    expect(fs.readFileSync(external)).toEqual(bytes);
+  },
+);
 
 it.each(["directory", "archive"] as const)(
   "retains caller-owned rollback and staged artifact review for a %s",

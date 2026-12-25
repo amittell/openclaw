@@ -5,7 +5,6 @@ import {
   hasCommittedSourceReplyDeliveryEvidence,
   hasCompletedSourceReplyDeliveryEvidence,
   hasVisibleOutboundDeliveryEvidence,
-  resolveExplicitFinalSourceReplyDeliveryEvidence,
   resolveSourceReplyDelivery,
 } from "../../agents/embedded-agent-runner/delivery-evidence.js";
 import {
@@ -68,6 +67,7 @@ import type { AccountedAgentTurn } from "./agent-runner-result-accounting.js";
 import type { FinalizeReplyAgentRunInput } from "./agent-runner-result.types.js";
 import { resolveResponseUsageLine } from "./agent-runner-usage-line.js";
 import {
+  canCompleteMessagingToolDuplicate,
   resolveAutomationReplyState,
   retainAutomationReasoningWithFinal,
 } from "./automation-reply-payloads.js";
@@ -196,12 +196,6 @@ export async function prepareReplyAgentPayloads(state: {
     messagingToolSentTargets: runResult.messagingToolSentTargets,
   });
   const completedSourceReplyDelivery = hasCompletedSourceReplyDeliveryEvidence(runResult);
-  const canCompleteFromMessagingToolDuplicate =
-    runResult.sourceReplyDeliveryState === undefined &&
-    (resolveExplicitFinalSourceReplyDeliveryEvidence(runResult) === undefined ||
-      (successfulTerminal &&
-        !pendingContinuation &&
-        followupRun.run.sourceReplyDeliveryMode !== "message_tool_only"));
   const hasVisibleMessageDelivery =
     successfulSourceReplyDelivery ||
     hasCommittedSourceReplyDeliveryEvidence(runResult) ||
@@ -220,16 +214,23 @@ export async function prepareReplyAgentPayloads(state: {
   if (replyOperationRunState) {
     replyOperationRunState.replyCompletion = completion;
   }
-  const onDeliveredTerminalDuplicate = canCompleteFromMessagingToolDuplicate
-    ? () => {
-        if (completion.outcome !== "blocked") {
-          completion = resolveReplyCompletion(terminalReplyExpectation, "delivered");
-          if (replyOperationRunState) {
-            replyOperationRunState.replyCompletion = completion;
-          }
-        }
+  const onDeliveredTerminalDuplicate = () => {
+    if (
+      canCompleteMessagingToolDuplicate({
+        result: runResult,
+        completion,
+        successfulTerminal,
+        pendingContinuation,
+        sourceReplyDeliveryMode: followupRun.run.sourceReplyDeliveryMode,
+        steeredInputUnanswered: hasUnansweredSteeredUserInput(replyOperation),
+      })
+    ) {
+      completion = resolveReplyCompletion(terminalReplyExpectation, "delivered");
+      if (replyOperationRunState) {
+        replyOperationRunState.replyCompletion = completion;
       }
-    : undefined;
+    }
+  };
   const fallbackFailureKnown =
     fallbackAttempts.length > 0 || configuredFallbackModel.persistedAutoFallback;
   const hasSpecificFallbackFailure = fallbackTransition.fallbackActive && fallbackFailureKnown;
@@ -402,21 +403,22 @@ export async function prepareReplyAgentPayloads(state: {
   const providerPolicyRetry = runResult.meta?.executionTrace?.providerPolicyRetry;
   const successfulProviderPolicyRetry =
     followupRun.currentInboundEventKind !== "room_event" &&
-    !isSyntheticSourceReplyTurn({
-      inputProvenance: followupRun.run.inputProvenance,
-      scheduledAutomation: followupRun.run.scheduledAutomation !== undefined,
-    }) &&
+    !isSyntheticSourceReplyTurn(replyPolicy) &&
     context.execution.status === "ok" &&
     runResult.meta?.aborted !== true &&
     providerPolicyRetry?.category === "cyber"
       ? providerPolicyRetry
       : undefined;
   const providerPolicyRetrySucceeded = successfulProviderPolicyRetry !== undefined;
-  const { privateAudience, visible: noticeAudience } = resolveFallbackNoticeAudience(context);
+  const { visible: noticeAudience, includeErrorDetails } = resolveFallbackNoticeAudience(
+    cfg,
+    context,
+  );
   const fallbackNoticeChanged =
     !fallbackExhausted &&
     !preserveUserFacingSessionState &&
-    (fallbackTransition.fallbackTransitioned || fallbackTransition.fallbackCleared);
+    ((fallbackTransition.fallbackActive && fallbackTransition.stateChanged) ||
+      fallbackTransition.fallbackCleared);
   let fallbackNoticeText: string | null = successfulProviderPolicyRetry
     ? buildProviderPolicyRetryNotice({
         provider: successfulProviderPolicyRetry.provider,
@@ -425,8 +427,7 @@ export async function prepareReplyAgentPayloads(state: {
       })
     : null;
   if (fallbackNoticeChanged) {
-    const { fallbackTransitioned, previousState, reasonSummary, attemptSummaries } =
-      fallbackTransition;
+    const { fallbackActive, previousState, reasonSummary, attemptSummaries } = fallbackTransition;
     const models = {
       selectedProvider,
       selectedModel,
@@ -439,7 +440,7 @@ export async function prepareReplyAgentPayloads(state: {
       runId,
       sessionKey,
       stream: "lifecycle",
-      data: fallbackTransitioned
+      data: fallbackActive
         ? {
             phase: "fallback",
             ...models,
@@ -450,13 +451,18 @@ export async function prepareReplyAgentPayloads(state: {
         : { phase: "fallback_cleared", ...models, previousActiveModel },
     });
     if (!providerPolicyRetrySucceeded && noticeAudience) {
-      fallbackNoticeText = fallbackTransitioned
-        ? buildFallbackNotice({ ...models, attempts: fallbackAttempts, cfg })
+      fallbackNoticeText = fallbackActive
+        ? buildFallbackNotice({
+            ...models,
+            attempts: fallbackAttempts,
+            cfg,
+            includeErrorDetails,
+          })
         : buildFallbackClearedNotice({ selectedProvider, selectedModel, previousActiveModel });
     }
   }
   const ultrafastFallback =
-    privateAudience && runResult.meta.ultrafastFallbackNotice
+    noticeAudience && runResult.meta.ultrafastFallbackNotice
       ? runResult.meta.agentMeta?.ultrafastFallback
       : undefined;
   const fallbackNoticePayloads: ReplyPayload[] = [

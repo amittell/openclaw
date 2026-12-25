@@ -1267,7 +1267,7 @@ def run(args, **kwargs):
 subprocess.run = run
 @atexit.register
 def report():
-    record(batchCount=len(batches), maxBatch=max(batches), classified=sum(batches))
+    record(batchCount=len(batches), maxBatch=max(batches))
 `,
       );
       expectExit(result);

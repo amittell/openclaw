@@ -64,7 +64,6 @@ if (request.op === "stage") {
   try {
     for (const relative of request.paths) walk(relative);
   } catch (error) {
-    // A live Gateway can rotate a config backup between readdir and lstat/read.
     if (error.code !== "ENOENT" || !request.retryOnRotation) throw error;
     process.exitCode = 75;
   }
@@ -137,7 +136,6 @@ export class Transport {
       env:{PATH:process.env.PATH}, input:JSON.stringify({root:this.remoteRoot,...request}),
       encoding:binary ? null : "utf8", maxBuffer:1536*1024*1024, timeout, killSignal:"SIGKILL"
     });
-    // Discard partial frames and rescan once; a second failure retains its original error.
     if (!result.error && result.status === 75 && request.op === "snapshot" && request.retryOnRotation) {
       const remaining = Math.floor(timeout - (performance.now() - started));
       if (remaining <= 0) throw Error("candidate snapshot timed out during rotation");

@@ -12,6 +12,7 @@ import {
   beginGatewayBootLifecycle,
 } from "../../infra/gateway-boot-lifecycle.js";
 import { resolveGatewayStateOwnerPath } from "../../infra/gateway-state-owner.js";
+import { createPackageReleasePrefixFixture } from "../../infra/package-release-slot.test-support.js";
 import {
   createSessionSqliteMigrationRun as createMigration,
   updateMigrationManifestTarget as updateMigration,
@@ -137,6 +138,15 @@ beforeEach(() => {
   const stateDir = tempDirs.make("openclaw-update-status-");
   vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
   vi.stubEnv("OPENCLAW_CONFIG_PATH", path.join(stateDir, "openclaw.json"));
+});
+
+it("keeps the selected profile in the config repair command in text and JSON", async () => {
+  vi.stubEnv("OPENCLAW_PROFILE", "work");
+  vi.spyOn(configModule, "readSourceConfigBestEffort").mockResolvedValue({ gateway: { port: 0 } });
+
+  const hint = "Run openclaw --profile work doctor --fix to repair the configuration.";
+  expect(await textStatus()).toContain(hint);
+  expect((await jsonStatus()).configWarnings).toContain(hint);
 });
 
 it("names the service-account write refusal and the selected root update command", async () => {
@@ -274,6 +284,56 @@ it.each([
     expect(restartHealthProbe.confirmGatewayReachable).not.toHaveBeenCalled();
     expectOutput("not verified (remote)");
   }
+});
+
+it("names the selected release directory once when the resident launcher reports a selection", async () => {
+  const state = process.env.OPENCLAW_STATE_DIR!;
+  const prefix = path.join(state, "git-install");
+  const resident = path.join(prefix, "releases", "resident", "openclaw");
+  await fs.mkdir(path.join(resident, "dist"), { recursive: true });
+  await fs.writeFile(
+    path.join(resident, "package.json"),
+    JSON.stringify({ name: "openclaw", version: VERSION }),
+  );
+  await fs.writeFile(
+    path.join(resident, "dist", "build-info.json"),
+    JSON.stringify({ buildId: "resident-build" }),
+  );
+  await fs.symlink(resident, path.join(prefix, "openclaw"), "dir");
+
+  const releases = createPackageReleasePrefixFixture(tempDirs.make("update-status-releases-"));
+  releases.addRelease("selected-release", VERSION, "resident-build");
+  releases.addRelease("retained-release", "2026.12.14", "retained-build");
+  releases.linkTo("selected-release");
+
+  vi.spyOn(shared, "resolveUpdateRoot").mockResolvedValue(releases.slot);
+  vi.spyOn(restartHealthProbe, "confirmGatewayReachable").mockResolvedValue({
+    reachable: true,
+    gatewayVersion: VERSION,
+    gatewayBuildId: "resident-build",
+    activatedPluginErrors: [],
+    unavailablePlugins: [],
+    channelProbeErrors: [],
+  });
+  vi.stubEnv("OPENCLAW_PROFILE", "work");
+
+  const output = await textStatus();
+  expect(output.match(/Active release/g) ?? []).toHaveLength(1);
+  expect(output).toContain("resident launcher (selected)");
+  expect(output).toContain("Release directory");
+  expect(output).toContain("selected-release");
+  expect(output).toContain("Retained release");
+  expect(output).toContain("retained-release");
+
+  const result = await jsonStatus();
+  expect(
+    result.packageReleases
+      .map((release: { id: string; selected: boolean }) => [release.id, release.selected])
+      .toSorted(),
+  ).toEqual([
+    ["retained-release", false],
+    ["selected-release", true],
+  ]);
 });
 
 it.each([
@@ -630,10 +690,6 @@ it.each([
   { version: "24.22.1", state: "admitted" },
   { version: "26.0.0", state: "unsupported" },
 ])("reports $state service Node $version", async ({ version, state }) => {
-  vi.stubGlobal("process", {
-    ...process,
-    versions: { ...process.versions, node: "26.12.1" },
-  });
   service.readCommand.mockResolvedValue({
     programArguments: ["/fixture/node", "openclaw.mjs", "gateway"],
   });
@@ -645,16 +701,15 @@ it.each([
   });
   if (state === "unsupported") {
     await updateStatus({ json: true });
-    expect(jsonResult()).toMatchObject({
-      runtimeFindings: [
-        {
-          source: "gateway-service",
-          message: expect.stringContaining(version),
-          requirement: expect.stringContaining(">=24.16.0 <25, or >=26.1.0"),
-          fixHint: expect.stringContaining("https://openclaw.ai/install.sh"),
-        },
-      ],
-    });
+    // The CLI's own Node can add a finding of its own, depending on the machine.
+    expect(jsonResult()?.runtimeFindings).toContainEqual(
+      expect.objectContaining({
+        source: "gateway-service",
+        message: expect.stringContaining(version),
+        requirement: expect.stringContaining(">=24.16.0 <25, or >=26.1.0"),
+        fixHint: expect.stringContaining("https://openclaw.ai/install.sh"),
+      }),
+    );
   }
   await updateStatus({});
   if (state === "admitted") {

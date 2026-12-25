@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { listBundledChannelIds } from "../channels/plugins/bundled-ids.js";
 import { type ChannelId, listChannelPlugins } from "../channels/plugins/index.js";
 import type { AnyChannelPlugin as ChannelPlugin } from "../channels/plugins/types.plugin.js";
@@ -34,6 +35,7 @@ export type GatewayReloadPlan = {
     waitForDrain?: boolean;
     drainSignal?: AbortSignal;
     expectedSourceDigests?: Readonly<Record<string, string>>;
+    reloadGroups?: readonly (readonly string[])[];
   };
   restartChannels: Set<ChannelKind>;
   restartServices?: Set<string>;
@@ -194,12 +196,14 @@ const CORE_RELOAD_POLICIES: ReloadPolicy[] = [
       "gateway.controlUi.experimental.customPlugins",
       "gateway.controlUi.experimental.templates",
       "gateway.controlUi.experimental.chatBubbles",
+      "gateway.controlUi.experimental.audioRecordings",
       "gateway.controlUi.experimental.composerPredictions",
       "gateway.controlUi.allowedOrigins",
       "gateway.controlUi.dangerouslyAllowHostHeaderOriginFallback",
       "gateway.nodes.browser",
       "gateway.nodes.pairing",
       "gateway.nodes.commands",
+      "gateway.nodes.ssh",
       "gateway.nodes.pluginTools.enabled",
       "gateway.nodes.allowSkills",
       "gateway.push.apns.relay",
@@ -627,6 +631,15 @@ export function buildGatewayReloadPlan(
     noopPaths: [],
   };
 
+  const { enabled: _previousEnabled, ...previousOpenClawId } =
+    options.previousConfig?.gateway?.openclawId ?? {};
+  const { enabled: _candidateEnabled, ...candidateOpenClawId } =
+    options.candidateConfig?.gateway?.openclawId ?? {};
+  const openClawIdSettingsChanged =
+    !options.previousConfig ||
+    !options.candidateConfig ||
+    !isDeepStrictEqual(previousOpenClawId, candidateOpenClawId);
+
   for (const path of changedPaths) {
     if (
       roleLivePolicyOnly &&
@@ -644,7 +657,13 @@ export function buildGatewayReloadPlan(
       continue;
     }
     const rule = matchRule(path);
-    const kind = rule?.kind ?? "restart";
+    const restartOpenClawId =
+      matchesReloadPrefix(path, "gateway.openclawId") &&
+      (path === "gateway.openclawId.protocol" ||
+        (path !== "gateway.openclawId.enabled" &&
+          options.candidateConfig?.gateway?.openclawId?.enabled === true &&
+          openClawIdSettingsChanged));
+    const kind = restartOpenClawId ? "restart" : (rule?.kind ?? "restart");
     const isCredentialRotation =
       rule &&
       AUTH_CREDENTIAL_PATHS.includes(rule.prefix) &&

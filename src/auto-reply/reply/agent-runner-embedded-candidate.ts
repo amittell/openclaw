@@ -180,6 +180,7 @@ export async function runEmbeddedFallbackCandidate(
           normalizeOptionalString(turn.sessionCtx.GroupSubject),
         groupSpace: normalizeOptionalString(turn.sessionCtx.GroupSpace),
         ...buildFallbackCandidateTurnParams(params),
+        requestedThinkLevel: params.plan.requestedThinkLevel,
         ...turn.resumedCollector,
         contextWindow: turn.getActiveSessionEntry()?.contextWindow,
         sessionPromptDelivery: turn.getActiveSessionEntry()?.delivery,
@@ -204,13 +205,10 @@ export async function runEmbeddedFallbackCandidate(
           turn.followupRun.run.suppressTranscriptOnlyAssistantPersistence,
         assistantErrorTranscript: params.assistantErrorTranscript,
         authProfileFailurePolicy: params.authProfileFailurePolicy,
-        ...(params.cyberAccessProgram
-          ? {
-              cyberAccessProgram: params.cyberAccessProgram,
-              ...(params.authProfileId
-                ? { authProfileId: params.authProfileId, authProfileIdSource: "user" as const }
-                : {}),
-            }
+        ...(params.cyberAccessProgram ? { cyberAccessProgram: params.cyberAccessProgram } : {}),
+        ...(params.authProfileId &&
+        (params.cyberAccessProgram || runBaseParams.authProfileIdSource !== "user")
+          ? { authProfileId: params.authProfileId, authProfileIdSource: "user" as const }
           : {}),
         onAutoCompactionSucceeded: (count) => {
           attemptCompactionCount = Math.max(attemptCompactionCount, count);

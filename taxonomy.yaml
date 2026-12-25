@@ -23,7 +23,6 @@ profiles:
       - gateway.hello-ok-snapshot
       - gateway.websocket-transport
       - plugins.activation-lifecycle
-      - session-memory.memory-files-dreaming
       - telegram.built-in-commands
   - id: personal-agent
     description: Local personal-assistant reliability proof selected by semantic coverage targets.
@@ -846,7 +845,7 @@ surfaces:
         docs:
           - docs/cli/onboard.md
           - docs/cli/configure.md
-          - docs/start/onboarding-overview.md
+          - docs/start/onboarding.md
         search_anchors:
           - cli install, update, onboard, doctor onboarding and auth setup
           - onboarding and auth setup
@@ -2290,12 +2289,6 @@ surfaces:
           - name: "Embedding Search — Memory recall"
             coverageIds: [session-memory.embedding-search-memory-recall]
             description: "Exact coverage for memory recall within Embedding Search."
-          - name: "Memory Files — Dreaming"
-            coverageIds: [session-memory.memory-files-dreaming]
-            description: "Exact coverage for dreaming within Memory Files."
-          - name: "Memory Files — Promotion"
-            coverageIds: [session-memory.memory-files-promotion]
-            description: "Exact coverage for promotion within Memory Files."
           - name: "Memory Files — Artifact safety"
             coverageIds: [session-memory.memory-files-artifact-safety]
             description: "Exact coverage for artifact safety within Memory Files."
@@ -3084,12 +3077,6 @@ surfaces:
           - name: Secrets Storage
             coverageIds: [security.secrets-storage]
             description: Covers Secrets Storage across SecretRef contract and providers, runtime secret snapshots, gateway auth SecretRefs, auth-profile and generated model residues, and related secrets storage, redaction, and configuration hygiene behavior.
-          - name: "Redaction — Dreaming"
-            coverageIds: [security.redaction-dreaming]
-            description: "Exact coverage for dreaming within Redaction."
-          - name: "Redaction — Promotion"
-            coverageIds: [security.redaction-promotion]
-            description: "Exact coverage for promotion within Redaction."
           - name: "Redaction — Diagnostics"
             coverageIds: [security.redaction-diagnostics]
             description: "Exact coverage for diagnostics within Redaction."
@@ -3236,7 +3223,6 @@ surfaces:
             coverageIds: [observability.trace-correlation-fields]
             description: Trace correlation fields on log records and linked diagnostic events.
         docs:
-          - docs/logging.md
           - docs/gateway/logging.md
           - docs/cli/logs.md
         search_anchors:
@@ -3376,7 +3362,7 @@ surfaces:
         docs:
           - docs/plugins/hooks.md
           - docs/gateway/opentelemetry.md
-          - docs/logging.md
+          - docs/gateway/logging.md
           - docs/plugins/sdk-subpaths.md
           - docs/plugins/reference/diagnostics-otel.md
           - docs/gateway/prometheus.md
@@ -4585,19 +4571,19 @@ surfaces:
             description: Covers RPC timing telemetry across Debug, Logs, Update, Activity, and related diagnostics, logs, update, and activity behavior.
           - name: Channels/login
             coverageIds: [control-ui.channels-login]
-            description: "Covers Channels/login across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, dreams, and the dashboard navigation that surfaces them."
+            description: "Covers Channels/login across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, and the dashboard navigation that surfaces them."
           - name: Session manager and history
             coverageIds: [control-ui.session-manager-and-history]
             description: Covers browser Control UI session manager, session history, instance presence, approvals, diagnostics, and log tabs.
           - name: Cron
             coverageIds: [control-ui.cron]
-            description: "Covers Cron across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, dreams, and the dashboard navigation that surfaces them."
+            description: "Covers Cron across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, and the dashboard navigation that surfaces them."
           - name: Skills/nodes
             coverageIds: [control-ui.skills-nodes]
-            description: "Covers Skills/nodes across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, dreams, and the dashboard navigation that surfaces them."
+            description: "Covers Skills/nodes across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, and the dashboard navigation that surfaces them."
           - name: Exec approvals/agents
             coverageIds: [control-ui.exec-approvals-agents]
-            description: "Covers Exec approvals/agents across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, dreams, and the dashboard navigation that surfaces them."
+            description: "Covers Exec approvals/agents across non-config operator panels in the browser Control UI: channels and login, instances/presence, sessions, cron jobs, skills, nodes, exec approvals, agents, usage, and the dashboard navigation that surfaces them."
         docs:
           - docs/web/control-ui.md
           - docs/gateway/health.md
@@ -4871,7 +4857,7 @@ surfaces:
         docs:
           - docs/clawhub/publishing.md
           - docs/clawhub/skill-format.md
-          - docs/tools/creating-skills.md
+          - docs/tools/skills.md
           - docs/plugins/community.md
         search_anchors:
           - clawhub publishing release validation
@@ -5595,7 +5581,6 @@ surfaces:
         docs:
           - docs/platforms/mac/bundled-gateway.md
           - docs/platforms/macos.md
-          - docs/platforms/mac/dev-setup.md
         search_anchors:
           - macos companion app local gateway and launchagent
           - local gateway and launchagent
@@ -6355,7 +6340,7 @@ surfaces:
             coverageIds: [wsl.layered-diagnostics]
             description: Layered diagnostics for auth/origin/CDP failures
         docs:
-          - docs/tools/browser-wsl2-windows-remote-cdp-troubleshooting.md
+          - docs/tools/browser/troubleshooting.md
           - docs/tools/browser.md
           - docs/web/control-ui.md
         search_anchors:
@@ -6521,7 +6506,6 @@ surfaces:
             description: Windows package locks, EBUSY/EPERM behavior, staged swaps, child-window
         docs:
           - docs/install/updating.md
-          - docs/ci.md
         search_anchors:
           - openclaw update
           - package locks
@@ -7495,7 +7479,6 @@ surfaces:
         docs:
           - docs/install/docker.md
           - docs/install/docker-vm-runtime.md
-          - docs/reference/full-release-validation.md
           - docs/gateway/cloud-workers/warm-images.md
         search_anchors:
           - docker / podman hosting image build, release packaging, and attestations
@@ -9594,7 +9577,7 @@ surfaces:
             description: Covers Feedback and group actions across message-tool discovery, upload-file, poll, read/search, and related actions and approvals behavior.
         docs:
           - docs/channels/msteams.md
-          - docs/tools/exec-approvals-advanced.md
+          - docs/tools/exec-approvals.md
         search_anchors:
           - Message action discovery
           - Polls and reactions
@@ -10184,7 +10167,7 @@ surfaces:
           - docs/plugins/codex-harness.md
           - docs/concepts/models.md
           - docs/concepts/oauth.md
-          - docs/plugins/codex-harness-reference.md
+          - docs/plugins/codex-harness/config-fields.md
           - docs/gateway/authentication.md
         search_anchors:
           - Canonical OpenAI Model Routing
@@ -10279,8 +10262,8 @@ surfaces:
             description: "Exact coverage for turn ordering within Thread Lifecycle."
         docs:
           - docs/plugins/codex-harness.md
-          - docs/plugins/codex-harness-runtime.md
-          - docs/plugins/codex-harness-reference.md
+          - docs/plugins/codex-harness/runtime-behavior.md
+          - docs/plugins/codex-harness/config-fields.md
           - docs/plugins/codex-native-plugins.md
         search_anchors:
           - Native Codex App-server Harness
@@ -10704,7 +10687,6 @@ surfaces:
           - docs/providers/google.md
           - docs/concepts/model-providers.md
           - docs/help/faq-models.md
-          - docs/help/testing-live.md
         search_anchors:
           - Direct Gemini chat
           - Multimodal inputs
@@ -11296,7 +11278,6 @@ surfaces:
         docs:
           - docs/providers/index.md
           - docs/concepts/model-providers.md
-          - docs/help/testing-live.md
           - docs/cli/onboard.md
         search_anchors:
           - Bedrock setup
@@ -11342,7 +11323,6 @@ surfaces:
             description: Covers Audio format diagnostics across text-to-speech, speech-to-text, realtime transcription, telephony audio, and related hosted speech, transcription, and audio providers behavior.
         docs:
           - docs/plugins/manifest.md
-          - docs/help/testing-live.md
           - docs/providers/index.md
         search_anchors:
           - Image generation providers
@@ -11398,7 +11378,6 @@ surfaces:
           - docs/providers/index.md
           - docs/concepts/model-providers.md
           - docs/plugins/manifest.md
-          - docs/help/testing-live.md
           - docs/cli/models.md
         search_anchors:
           - Provider directory
@@ -11709,7 +11688,6 @@ surfaces:
             description: Covers Remote Control across browser-control auth, navigation URL validation, delayed navigation guards, strict private-network SSRF policy, and related browser security, ssrf, and remote control behavior.
         docs:
           - docs/tools/browser-control.md
-          - docs/help/testing.md
           - docs/tools/browser.md
           - docs/gateway/security/index.md
           - docs/gateway/security/audit-checks.md
@@ -11767,7 +11745,6 @@ surfaces:
           - docs/gateway/operator-scopes.md
           - docs/gateway/protocol.md
           - docs/tools/exec-approvals.md
-          - docs/tools/exec-approvals-advanced.md
           - docs/tools/elevated.md
           - docs/tools/deep-research.md
         search_anchors:
@@ -11810,7 +11787,7 @@ surfaces:
           - docs/gateway/sandboxing.md
           - docs/gateway/sandbox-vs-tool-policy-vs-elevated.md
           - docs/tools/multi-agent-sandbox-tools.md
-          - docs/plugins/codex-harness-reference.md
+          - docs/plugins/codex-harness/config-fields.md
           - docs/gateway/config-tools.md
         search_anchors:
           - Sandbox Backends

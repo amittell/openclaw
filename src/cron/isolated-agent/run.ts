@@ -238,8 +238,10 @@ async function runCronIsolatedAgentTurnInTrace(
                 throw new Error("Automation run owner is closed");
               }
             };
-            const resolveUnstartedTerminalMetadata = () =>
-              executionStarted ? undefined : { executionStarted: false, providerStarted: false };
+            const resolveExecutionStartedMetadata = () =>
+              executionStarted
+                ? { executionStarted: true }
+                : { executionStarted: false, providerStarted: false };
             let admissionDeferredReason: "busy" | "active-hours" | undefined;
             const ownReplyOperation = getCurrentSessionControllerOwner();
             const resolveRecoveryClassification = (includePendingTools = false) =>
@@ -463,7 +465,7 @@ async function runCronIsolatedAgentTurnInTrace(
                     capture: (phase, resultOrError, extraData) =>
                       lifecycle.capture(phase, resultOrError, {
                         ...extraData,
-                        ...resolveUnstartedTerminalMetadata(),
+                        ...resolveExecutionStartedMetadata(),
                       }),
                   },
                   onPromptAdmission: (admission) => {
@@ -505,7 +507,7 @@ async function runCronIsolatedAgentTurnInTrace(
                 operation: ownReplyOperation,
                 signal: abortSignal,
               });
-              lifecycle.emit("end", execution.runResult, resolveUnstartedTerminalMetadata());
+              lifecycle.emit("end", execution.runResult, resolveExecutionStartedMetadata());
               finalModelResponse = resolveDiagnosticModelContentCapturePolicy(params.cfg)
                 .outputMessages
                 ? resolveDiagnosticModelResponse(execution.runResult)
@@ -555,6 +557,9 @@ async function runCronIsolatedAgentTurnInTrace(
                   finalized.rateLimitResetAt = runError.rateLimitResetAt;
                 }
               }
+              if (finalized.result && automationRun?.checks) {
+                finalized.checks = automationRun.checks;
+              }
               const delayMs = consumeCronNextCheckProposal(runId, params.job.id);
               if (finalized.status === "ok" && params.onRunCompleted) {
                 const { operatorAuthority } = prepared.context;
@@ -583,7 +588,7 @@ async function runCronIsolatedAgentTurnInTrace(
                 operation: ownReplyOperation,
                 signal: abortSignal,
               });
-              lifecycle.emit("error", err, resolveUnstartedTerminalMetadata());
+              lifecycle.emit("error", err, resolveExecutionStartedMetadata());
               interruptedByRestart =
                 resolveAgentRunErrorLifecycleFields(err, abortSignal).stopReason === "restart";
               await promptAdmission?.finish();

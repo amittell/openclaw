@@ -116,6 +116,15 @@ Edit the `AGENTS.md` in `scripts/k8s/manifests/configmap.yaml` and redeploy:
 
 Edit `openclaw.json` in `scripts/k8s/manifests/configmap.yaml`. See [Gateway configuration](/gateway/configuration) for the full reference.
 
+**First boot fails with `agents: Invalid input`**
+
+1. Scale `deployment/openclaw` to zero. Wait for its pod to exit.
+2. In the same namespace, run a temporary interactive `busybox:1.38` pod mounting `openclaw-home-pvc` at `/data`. Match the Deployment's UID, GID, and `fsGroup` (all 1000 by default).
+3. Back up the PVC. Use `vi` to remove only `agents.entries` from `/data/openclaw.json`.
+4. Delete the temporary pod before redeploying.
+
+A **reset** discards customizations, including channels. Replacing an older starter switches `default` to `main`, which does not use sessions or state in `/home/node/.openclaw/agents/default`.
+
 The init container seeds `openclaw.json` and workspace `AGENTS.md` only when each file is missing from the PVC. The persisted copy is the source of truth after first boot: changes made through OpenClaw (`onboard`, `channels add`, `doctor --fix`, Control UI) survive pod restarts, and updating the ConfigMap does not overwrite an existing PVC copy. To intentionally reseed a file from an updated ConfigMap, delete the persisted copy and restart:
 
 ```bash
@@ -136,13 +145,13 @@ Deployments created from the previous template applied ConfigMap edits on every 
 
 The init container prepares a sticky-protected `gateway-tmp` directory (mode `1777`) on the `emptyDir` volume and mounts it at `/tmp` with `subPath`. Keep this layout when customizing the temp volume: filesystem safety checks reject group- or world-writable ancestors without sticky protection, even when `/tmp/openclaw` itself is private. Setting `fsGroup` alone does not add the sticky bit.
 
-The volume must be writable by the init container, which must share the Gateway's effective UID to create and chmod the directory. The recipe uses UID/GID and `fsGroup` 1000. On platforms that assign arbitrary UIDs, adapt these security contexts together. Preparation failures stop initialization and appear in `kubectl logs -n openclaw deploy/openclaw -c init-config`.
-
 If you mount a volume at `$HOME` and `fsGroup` leaves it group-writable (mode `2775`),
 ask the volume owner to set the sticky bit on the mount root (mode `3775`). This lets
 OpenClaw use the home directory for its cache and logs. Without it, SQLite snapshots
 can use private space under `/tmp` when you haven't set `XDG_CACHE_HOME`, but file
 logging can still fail.
+
+The volume must be writable by the init container, which must share the Gateway's effective UID to create and chmod the directory. The recipe uses UID/GID and `fsGroup` 1000. On platforms that assign arbitrary UIDs, adapt these security contexts together. Preparation failures stop initialization and appear in `kubectl logs -n openclaw deploy/openclaw -c init-config`.
 
 ### Private storage after a PVC remount
 

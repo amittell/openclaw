@@ -4,7 +4,11 @@ import { waitForSessionRunIdle } from "../../sessions/session-controller.wait.js
 import type { createDeferredCore } from "../../shared/deferred.js";
 import type { OpenClawStateWorkerContext } from "../../state/openclaw-state-worker-context.types.js";
 import { runOpenClawStateWorkerOperation } from "../../state/openclaw-state-worker-store.js";
-import { clearCronJobActive, isCronActiveJobMarkerCurrent } from "../active-jobs.js";
+import {
+  clearCronJobActive,
+  isCronActiveJobMarkerCurrent,
+  noteActiveCronJobOperator,
+} from "../active-jobs.js";
 import { describeUnavailableCronAgent } from "../agent-availability.js";
 import { cronEventPayload } from "../event-source.js";
 import { CRON_QUEUED_JOB_REMOVED } from "../execution-error-constants.js";
@@ -17,6 +21,7 @@ import { hasUnstartedCronAdmission } from "./admission-deferred.js";
 import { normalizeCronRunErrorText } from "./execution-errors.js";
 import { isJobEnabled } from "./jobs-scheduling.js";
 import { assertExecutionPolicy } from "./jobs-validation.js";
+import { blockedByOpenClawIdReset } from "./openclaw-id-impact.js";
 import { clearManualCronJobActive, markManualCronJobActive } from "./ops-shared.js";
 import type { createCronExtraRunCharge } from "./provider-backoff.js";
 import { createCronRunHandle } from "./run-history.js";
@@ -62,6 +67,7 @@ async function takeRunSlot(
     onGranted: (extra: boolean) => void;
   },
 ): Promise<ConditionFiredRunSlot> {
+  noteActiveCronJobOperator(run.job.id, undefined);
   const { context } = pending;
   const signal = wait.signal ?? new AbortController().signal;
   const ended = () =>
@@ -162,6 +168,7 @@ export async function launchCronRun(
     pending.generation !== state.lifecycleGeneration ||
     !current ||
     unavailable ||
+    blockedByOpenClawIdReset(state, current, entry.job) ||
     disabledBeforeLaunch ||
     current.state.runningReceiptId !== entry.runReceipt.receiptId ||
     (options.event && cronSourceIdentity(current) !== options.event.input.sourceIdentity) ||
@@ -358,6 +365,7 @@ export async function launchCronRun(
     [
       {
         ...result,
+        manualRun: options.source === "manual" && !options.event,
         unreadNoticeThroughMs: activeJobMarker?.unreadNoticeThroughMs,
         exposedNoticeThroughMs: activeJobMarker?.exposedNoticeThroughMs,
         jobId: entry.job.id,

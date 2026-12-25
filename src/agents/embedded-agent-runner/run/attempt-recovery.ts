@@ -9,11 +9,15 @@ import { isRetryableAssistantError, isTerminalAssistantError } from "../../../ll
 import { projectAgentRunAttemptTerminal } from "../../agent-run-terminal-outcome.js";
 import { buildAssistantFailoverSignal } from "../../embedded-agent-helpers/assistant-message-failures.js";
 import {
+  describeFailoverError,
   findCliTerminalStopError,
   recordModelFallbackStop,
   resolveFailoverClassificationFromError,
 } from "../../failover-error.js";
-import { failoverReasonFromClassification } from "../../failover/classification-rules.js";
+import {
+  failoverReasonFromClassification,
+  inferSignalStatus,
+} from "../../failover/classification-rules.js";
 import { classifyFailoverSignal } from "../../failover/classify.js";
 import { getFailoverErrorCode } from "../../failover/error.js";
 import { resolveRetryAfterMs } from "../../failover/retry-evidence.js";
@@ -42,7 +46,10 @@ import type {
 } from "./compaction-runtime.js";
 import type { createEmbeddedRunContextRecoveryState } from "./context-recovery-state.js";
 import type { PreparedEmbeddedRunInput } from "./execution-context.js";
-import type { createEmbeddedRunFailoverRetryController } from "./failover-retry-controller.js";
+import {
+  isConnectionFailureCode,
+  type createEmbeddedRunFailoverRetryController,
+} from "./failover-retry-controller.js";
 import { buildErrorAgentMeta } from "./helpers.js";
 import {
   canContinueSettledTranscript,
@@ -83,6 +90,7 @@ type StoppedOutputDeclinedReason =
 export async function recoverEmbeddedRunAttempt(input: {
   runInput: PreparedEmbeddedRunInput;
   preparedRuntime: PreparedRuntime;
+  runtime: ReturnType<PreparedRuntime["snapshot"]>;
   normalizedAttempt: NormalizedEmbeddedRunAttempt;
   runtimePlan: Dispatch["runtimePlan"];
   sessionPromptState: SessionPromptState;
@@ -125,7 +133,7 @@ export async function recoverEmbeddedRunAttempt(input: {
     compactionRuntime,
   } = input;
   const params = runInput.runParams;
-  const runtime = preparedRuntime.snapshot();
+  const { runtime } = input;
   const {
     attempt,
     sessionIdUsed,
@@ -485,9 +493,6 @@ export async function recoverEmbeddedRunAttempt(input: {
   if (boundaryCompacted && !aborted && !signalOwnedInterruption) {
     if (attempt.engineCompactionRequested) {
       await compactForEngineRequest(commonRecoveryInput);
-      if (params.onContextEngineTurnCandidate) {
-        sessionPromptState.activePrompt.resumeAfterEngineCompaction = true;
-      }
     }
     sessionPromptState.markOwnedTranscriptRetry();
     sessionPromptState.continueFromCurrentTranscript({ transcript: attempt.messagesSnapshot });
@@ -587,6 +592,14 @@ export async function recoverEmbeddedRunAttempt(input: {
       maxRetryDelayMs: attempt.providerRetryMaxDelayMs,
       idleTimedOut,
       failoverEligible: currentAttemptReplaySafe || canHandOffSilentTurn,
+      connectionFailureReplaySafe:
+        isConnectionFailureCode(retryCode) &&
+        currentAttemptReplaySafe &&
+        (Boolean(promptError) || providerTransportFailed === true) &&
+        inferSignalStatus(
+          promptError ? describeFailoverError(promptError) : (assistantSignal ?? {}),
+        ) === undefined &&
+        isEmbeddedRunReplaySafe(normalizedAttempt.replayState, attempt),
       onRetry: emitRetryStatus,
     }))
   ) {
@@ -796,7 +809,7 @@ export async function recoverEmbeddedRunAttempt(input: {
       recordRecoveryDecision("rejected", "prompt_failure");
       return promptFailureOutcome;
     }
-    preparedRuntime.setThinkLevel(promptFailureOutcome.thinkLevel);
+    preparedRuntime.setThinkLevel(promptFailureOutcome.thinkLevel, runtime);
     recordRecoveryDecision("accepted", "prompt_recovery");
     return retry(promptFailureOutcome);
   }

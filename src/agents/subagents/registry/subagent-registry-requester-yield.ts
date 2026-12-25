@@ -19,7 +19,12 @@ import {
 } from "./subagent-delivery-state.js";
 import { trackSubagentProgressYield } from "./subagent-progress-draft.js";
 import { SESSION_DELIVERY_DEADLINE_MS } from "./subagent-registry-helpers.js";
-import { getSubagentSessionReadLookup, subagentRuns } from "./subagent-registry-memory.js";
+import {
+  getSubagentChildSessionCandidates,
+  getSubagentRequesterRunCandidates,
+  getSubagentSessionReadLookup,
+  subagentRuns,
+} from "./subagent-registry-memory.js";
 import {
   mutateSubagentRuns,
   SubagentRegistryMutationRejectedError,
@@ -54,6 +59,11 @@ import {
 } from "./subagent-run-liveness.js";
 import { getSubagentSessionStartedAt } from "./subagent-session-metrics.js";
 
+export function hasSingleRunWakeBatch(entry: SubagentRunRecord): boolean {
+  const batch = entry.requesterSettleWake?.batchRunIds;
+  return batch?.length === 1 && batch[0] === entry.runId;
+}
+
 export async function adoptSubagentRunForRequesterTurnInRuns(params: {
   expected: SubagentRunRecord;
   requesterSessionKey: string;
@@ -83,8 +93,7 @@ export async function adoptSubagentRunForRequesterTurnInRuns(params: {
           !hasSubagentControllerInput(entry) &&
           (entry.requesterSettleWake?.batchRunIds === undefined
             ? entry.requesterSettleWake?.requesterYieldBatch !== true
-            : entry.requesterSettleWake.batchRunIds.length === 1 &&
-              entry.requesterSettleWake.batchRunIds[0] === entry.runId) &&
+            : hasSingleRunWakeBatch(entry)) &&
           (entry.requesterSettleWake?.requesterYieldBatch !== true ||
             entry.requesterSettleWake.rearmGeneration !== undefined) &&
           (entry.delivery?.status === "pending" || entry.delivery?.status === "failed")
@@ -204,11 +213,8 @@ export function listUnsettledRequesterChildrenInRuns(params: {
   }
   const excludedTurnRunId = params.excludeRequesterTurnRunId?.trim() || undefined;
   const latestByChildSessionKey = new Map<string, SubagentRunRecord>();
-  for (const entry of params.runs.values()) {
-    if (
-      entry.requesterSessionKey === requesterSessionKey &&
-      (!params.requesterAgentId || resolveRecordedRequester(entry) === params.requesterAgentId)
-    ) {
+  for (const entry of getSubagentRequesterRunCandidates(params.runs, requesterSessionKey)) {
+    if (!params.requesterAgentId || resolveRecordedRequester(entry) === params.requesterAgentId) {
       recordLatestSubagentRun(latestByChildSessionKey, entry.childSessionKey, entry);
     }
   }
@@ -442,13 +448,17 @@ export async function settleRequesterTurnAfterSessionSpawns(params: {
   const childRunIds = new Set(selectedEntries.map((entry) => entry.runId));
   let batchRunIds: string[];
   let rearmGeneration: number | undefined;
+  const getRequesterGenerations = () =>
+    runs === subagentRuns
+      ? getSubagentChildSessionCandidates(requesterSessionKey)
+      : [...runs.values()];
   const ownsRequester = (
     requester: SubagentRunRecord | undefined,
   ): requester is SubagentRunRecord =>
     requesterYielded &&
     requester?.childSessionKey === requesterSessionKey &&
     !hasSubagentKill(requester) &&
-    ![...params.runs.values()].some(
+    !getRequesterGenerations().some(
       (entry) =>
         entry.childSessionKey === requesterSessionKey &&
         compareSubagentRunGeneration(entry, requester) > 0,

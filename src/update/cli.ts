@@ -278,7 +278,6 @@ export async function tryRunSystemServicePackageUpdate(
   if (
     opts.dryRun ||
     opts.run ||
-    opts.recovery ||
     opts.sourceUpdate ||
     process.env.OPENCLAW_UPDATE_POST_CORE === "1"
   ) {
@@ -391,8 +390,14 @@ export async function runReleaseUpdateCli(opts: ReleaseUpdateOptions): Promise<v
   let expiredBeforeRestart = false;
   let lastLine = "";
   const logProgress = (run: UpdateRunRecord) => {
-    const step = run.steps.at(-1)?.step ?? run.phase;
-    const line = step.startsWith("notice:") ? run.phase : `${run.phase}: ${step}`;
+    const { step = run.phase, detail, status } = run.steps.at(-1) ?? {};
+    const isDb = step === "prepare:databases";
+    if (isDb && (run.status !== "running" || status === "failed")) {
+      return;
+    }
+    const label = isDb ? `Checking database compatibility${detail ? ` (${detail})` : ""}` : step;
+    const line =
+      step === run.phase || step.startsWith("notice:") ? run.phase : `${run.phase}: ${label}`;
     if (!opts.json && line !== lastLine) {
       defaultRuntime.log(line);
       lastLine = line;
@@ -669,16 +674,14 @@ async function followRun(
   return await runWithSignalExitAbort({ reason: new Error(stopped) }, async (signal) => {
     while (remainingUpdateBudget(deadline) > 0) {
       try {
-        record =
-          (
-            await callGatewayBeforeDeadline<{ run: UpdateRunRecord | null }>(deadline, {
-              ...connection,
-              method: "update.runs.get",
-              params: { runId },
-              timeoutMs: 10_000,
-              signal,
-            })
-          ).run ?? prepared;
+        const { run } = await callGatewayBeforeDeadline<{ run: UpdateRunRecord | null }>(deadline, {
+          ...connection,
+          method: "update.runs.get",
+          params: { runId },
+          timeoutMs: 10_000,
+          signal,
+        });
+        record = run ?? prepared;
       } catch (error) {
         signal.throwIfAborted();
         if (error === deadline.expired) {

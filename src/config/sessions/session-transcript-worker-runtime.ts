@@ -98,10 +98,6 @@ export function runSessionBranchSummaryWorkerRequest(
   );
 }
 
-export function isSessionHistoryWorkerCold(lane: SessionHistoryWorkerLane = historyLane): boolean {
-  return lane.pending === 0 && !lane.native;
-}
-
 export async function prewarmSessionHistoryWorker(
   options: OpenClawAgentDatabaseOptions,
   lane: SessionHistoryWorkerLane = historyLane,
@@ -195,9 +191,11 @@ export function retainSessionHistoryWorkerDatabase(
         ...options,
         ...database,
         lane,
-        readIdentities: options.readIdentity
-          ? new Map([[database.path, options.readIdentity]])
-          : undefined,
+        // Once the schema is known, an identity would only queue other reads behind this one.
+        readIdentities:
+          options.readIdentity && !hasSqliteDatabaseSchemaAdmissionForIdentity(options.readIdentity)
+            ? new Map([[database.path, options.readIdentity]])
+            : undefined,
       };
       const readRequest = {
         knownSource,
@@ -513,6 +511,7 @@ export async function runProcessHeldHistoryTask(
           return { kind: "cli-process-history", request };
         },
         {
+          diagnosticOperation: "cli-process-history",
           timeoutMs: 60_000,
           onRequest,
           signal,

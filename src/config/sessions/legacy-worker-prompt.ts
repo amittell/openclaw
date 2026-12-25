@@ -1,30 +1,12 @@
 import { stripSystemPromptCacheBoundary as stripCacheBoundary } from "@openclaw/ai/internal/shared";
 import { sha256Hex } from "@openclaw/normalization-core/node-crypto";
 import { asOptionalRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
-import {
-  getOpenClawSystemUpdateKind,
-  readRuntimeContextFragments,
-} from "../../agents/internal-runtime-context.js";
+import { SYSTEM_PROMPT_UPDATE_HEADER } from "../../../packages/agent-core/src/operator-messages.js";
+import { sentPromptUpdates } from "../../agents/embedded-agent-runner/session-prompt-update.js";
 import type {
   SqliteTranscriptSnapshotDigest,
   SqliteTranscriptSnapshotRow,
 } from "./session-accessor.sqlite-read.js";
-
-const SYSTEM_PROMPT_UPDATE_HEADER =
-  "System prompt update. The sections below replace their earlier versions; everything else in the system prompt is unchanged.";
-
-function hasPromptUpdate(item: unknown) {
-  const entry = asOptionalRecord(item);
-  const message = entry?.type === "custom_message" ? { ...entry, role: "custom" } : item;
-  return (
-    getOpenClawSystemUpdateKind(message) === "prompt-update" ||
-    readRuntimeContextFragments(message).some(
-      (fragment) =>
-        fragment.kind === "runtime-instruction" &&
-        fragment.text.startsWith(SYSTEM_PROMPT_UPDATE_HEADER),
-    )
-  );
-}
 
 const WORKER_COMMIT = /^worker-commit-[A-Za-z0-9_-]{43}$/;
 
@@ -236,7 +218,7 @@ export function legacyWorkerPromptPlan() {
     }
     const message = event.type === "message" ? asOptionalRecord(event.message) : undefined;
     if (event.type === "custom_message" || message?.role === "custom") {
-      ambiguous ||= hasPromptUpdate(message ?? event);
+      ambiguous ||= sentPromptUpdates([message ?? event]).length > 0;
     }
     const meta = asOptionalRecord(message?.["__openclaw"]);
     if (message?.role === "user") {

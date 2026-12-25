@@ -76,7 +76,7 @@ function makeExhaustedCredentialFailureInput() {
     runId: "run:credential-enoent",
   });
   input.runInput.agentDir = "/tmp/openclaw-assistant-failure-test";
-  input.preparedRuntime.attemptedThinking = new Set(["off"]);
+  input.runtime.attemptedThinking = new Set(["off"]);
   input.preparedRuntime.attemptAuthProfileStore = {
     version: 1,
     profiles: {
@@ -612,6 +612,66 @@ describe("handleEmbeddedAssistantFailure", () => {
     ]);
   });
 
+  it("keeps the newly committed effort after an assistant auth refresh", async () => {
+    const input = makeAssistantFailureInput(
+      buildEmbeddedRunnerAssistant({
+        provider: "fixture",
+        model: "primary",
+        stopReason: "error",
+        errorMessage: "401 invalid API key",
+      }),
+    );
+    input.runtime.thinkLevel = "high";
+    input.getThinkLevel = () => "low";
+    input.preparedRuntime.maybeRefreshRuntimeAuthForAuthError = vi.fn(async () => true);
+    expect(await handleEmbeddedAssistantFailure(input)).toMatchObject({
+      action: "retry",
+      authRetryPending: true,
+      thinkLevel: "low",
+    });
+  });
+
+  it("uses the responding API for an effort retry after a native tool redirect", async () => {
+    const model = makeProviderModelFixture({
+      provider: "openai",
+      id: "gpt-6.2-astra",
+      api: "openai-completions",
+      baseUrl: "https://api.openai.com/v1",
+      reasoning: true,
+      compat: { supportedReasoningEfforts: ["xhigh", "max"] },
+    });
+    const input = makeAssistantFailureInput({
+      provider: model.provider,
+      model: model.id,
+      api: "openai-responses",
+      errorMessage: "Unsupported reasoning_effort. Supported values are: xhigh.",
+    });
+    input.runtime.effectiveModel = model;
+    input.runtime.attemptedThinking = new Set(["max"]);
+    input.runtime.canRetryThinkingLevel = (level) => level === "xhigh" || level === "max";
+    expect(await handleEmbeddedAssistantFailure(input)).toMatchObject({
+      action: "retry",
+      thinkLevel: "xhigh",
+    });
+  });
+
+  it("skips a disallowed effort suggested by an assistant failure", async () => {
+    const input = makeAssistantFailureInput(
+      buildEmbeddedRunnerAssistant({
+        provider: "fixture",
+        model: "primary",
+        stopReason: "error",
+        errorMessage: 'Unsupported reasoning_effort. Supported values are: "high", "medium"',
+      }),
+    );
+    input.runtime.attemptedThinking = new Set(["low"]);
+    input.runtime.canRetryThinkingLevel = (level) => level !== "high";
+    expect(await handleEmbeddedAssistantFailure(input)).toMatchObject({
+      action: "retry",
+      thinkLevel: "medium",
+    });
+  });
+
   it("uses the prepared OpenAI owner for structured Responses failures", async () => {
     const fixture = makeExhaustedCredentialFailureInput();
     const assistant = buildEmbeddedRunnerAssistant({
@@ -832,6 +892,7 @@ describe("handleEmbeddedAssistantFailure", () => {
       const fixture = makeIdleTimeoutFailureInput({ replaySafe: true });
       fixture.input.normalizedAttempt.attempt.terminal = { kind: "timeout", phase, source: "idle" };
       fixture.input.normalizedAttempt.attempt.promptTimeoutOutcome = { providerStarted };
+      fixture.input.failover = { ...fixture.input.failover, transientRetryCount: 6 };
       fixture.input.normalizedAttempt.terminalState = resolveEmbeddedRunAttemptTerminalState({
         attempt: fixture.input.normalizedAttempt.attempt,
         assistant: fixture.input.normalizedAttempt.currentAttemptAssistant,
@@ -851,6 +912,7 @@ describe("handleEmbeddedAssistantFailure", () => {
 
       expect(failure).toBeInstanceOf(FailoverError);
       expect(fixture.input.failover.advanceAuthProfile).toHaveBeenCalledOnce();
+      expect(failure).toMatchObject({ timeout: { ...expectedTimeout, retryCount: 6 } });
       const lifecycleFields = resolveAgentRunErrorLifecycleFields(failure, undefined);
       expect(lifecycleFields).toEqual({ stopReason: "timeout", ...expectedTimeout });
       expect(

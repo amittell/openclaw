@@ -5494,7 +5494,8 @@ async function runGatewayModelSuite(params: GatewayModelSuiteParams) {
                   modelKey,
                   message:
                     "Use the file contents returned by the previous turn, without calling another tool. " +
-                    "Reply with only the values of testMarkerA and testMarkerB, in that order, separated by one space.",
+                    "Copy every character after the equals sign on each line, including all prefixes and hyphens, not just the trailing hex digits. " +
+                    "Reply with only those two complete strings in testMarkerA then testMarkerB order, separated by one space.",
                   thinkingLevel,
                   context: `${progressLabel}: tool-only-regression-second`,
                 });
@@ -5505,7 +5506,11 @@ async function runGatewayModelSuite(params: GatewayModelSuiteParams) {
                   label: params.label,
                 });
                 if (!reply.includes(toolOnlyNonceA) || !reply.includes(toolOnlyNonceB)) {
-                  throw new Error(`unexpected reply: ${reply}`);
+                  const alphaLength = reply.match(/tool-read-alpha-[a-f0-9]+/u)?.[0].length;
+                  const betaLength = reply.match(/tool-read-beta-[a-f0-9]+/u)?.[0].length;
+                  throw new Error(
+                    `unexpected reply: nonce lengths (expected/actual) alpha=${toolOnlyNonceA.length}/${alphaLength ?? "missing"} beta=${toolOnlyNonceB.length}/${betaLength ?? "missing"}`,
+                  );
                 }
               }
 

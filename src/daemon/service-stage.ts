@@ -125,11 +125,6 @@ export async function publishServiceFile(params: {
   await hooks?.fileWritten(params.filePath, params.contents);
 }
 
-export async function resolveServiceInputPath(file: string): Promise<string> {
-  const dropIn = file.endsWith(".conf") && path.basename(path.dirname(file)).endsWith("service.d");
-  return dropIn ? await fs.realpath(file).catch(() => file) : file;
-}
-
 export async function removeReconcileBackups(primary: string): Promise<void> {
   const base = path.basename(primary);
   const names = await fs.readdir(path.dirname(primary)).catch(() => []);
@@ -163,6 +158,11 @@ export async function removeReconcileBackups(primary: string): Promise<void> {
       await fs.unlink(receiptFile).catch(ignoreMissingPath);
     } catch {}
   }
+}
+
+export async function resolveServiceInputPath(file: string): Promise<string> {
+  const dropIn = file.endsWith(".conf") && path.basename(path.dirname(file)).endsWith("service.d");
+  return dropIn ? await fs.realpath(file).catch(() => file) : file;
 }
 
 export async function readServiceFileState(file: string): Promise<GatewayServiceFileState | null> {

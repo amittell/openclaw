@@ -120,6 +120,7 @@ export function refreshSessionPatchQueuedSelection(params: {
   operatorPolicy?: AdmittedRunOperatorAuthority["modelPolicy"];
   cfg: OpenClawConfig;
   entry: SessionEntry;
+  directClient?: boolean;
   patch: SessionsPatchParams;
   target: SessionTarget;
   agentId: string;
@@ -140,6 +141,7 @@ export function refreshSessionPatchQueuedSelection(params: {
     target,
     ...(modelSelectionChanged
       ? {
+          explicitModelSelection: params.directClient,
           nextProvider: model.provider,
           nextModel: model.model,
           nextRouteResolution: entry.modelOverrideRouteResolution,
@@ -493,6 +495,7 @@ export async function prepareSessionPatchRuntimeSelection(params: {
     agentId: params.agentId,
     context: params.placement.context,
     entry: params.entry,
+    previousEntry: params.expectedEntry,
     key: params.patch.key,
     sessionKey: params.placement.sessionKey,
     patch: params.patch,

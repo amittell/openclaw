@@ -4,11 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { runManagedCommand } from "../../../scripts/lib/managed-child-process.mts";
-import {
-  resolveRuntimeWorkerArgv,
-  resolveRuntimeWorkerUrl,
-} from "../../infra/runtime-worker-url.js";
-import { sessionNativeProcessEntrypoints } from "./native-process-runtime.test-support.js";
 
 it("manually compacts without materializing the full decoded transcript", async () => {
   const temporary = await mkdtemp(path.join(os.tmpdir(), "openclaw-compact-memory-"));
@@ -19,8 +14,10 @@ it("manually compacts without materializing the full decoded transcript", async 
       bin: process.execPath,
       args: [
         "--max-old-space-size=256",
-        ...resolveRuntimeWorkerArgv(
-          resolveRuntimeWorkerUrl(sessionNativeProcessEntrypoints.manualCompactMemory),
+        "--import",
+        "./scripts/tsx.mjs",
+        fileURLToPath(
+          new URL("./session-manual-compact-memory.fixture.test-support.ts", import.meta.url),
         ),
         seeded,
       ],

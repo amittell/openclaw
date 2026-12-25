@@ -8,10 +8,9 @@ import { openNodeSqliteDatabase, resolveExistingSqliteFileUri } from "../infra/n
 import type { EngineConnection } from "../infra/sql-connection.js";
 import { isPostgresSqlConnection, sqlPublicationAnchor } from "../infra/sql-connection.js";
 import { setSqliteBusyTimeout } from "../infra/sqlite-busy-timeout.js";
-import { prepareSqliteDatabaseCleanClose } from "../infra/sqlite-database-admission.js";
 import { withSqliteNativeOpen } from "../infra/sqlite-error-diagnostics.js";
 import { isSqliteWalWorkerMaintained } from "../infra/sqlite-wal-write-admission.js";
-import { setSqliteSynchronous } from "../infra/sqlite-wal.js";
+import { applySqlitePerformancePragmas, setSqliteSynchronous } from "../infra/sqlite-wal.js";
 import {
   assertExistingDatabaseIdentity,
   readDatabasePathIdentitySync,
@@ -70,7 +69,9 @@ export function openTrackedStateDatabaseResult(
     const database = withSqliteNativeOpen(() => openNodeSqliteDatabase(location, nativeOptions));
     try {
       assertStateDatabaseAccessAllowed(pathname);
-      if (!options?.readOnly && options?.synchronous) {
+      if (options?.readOnly) {
+        applySqlitePerformancePragmas(database, { databasePath: pathname });
+      } else if (options?.synchronous) {
         setSqliteSynchronous(database, options.synchronous);
       }
       if (openingIdentity.key.startsWith("file:")) {
@@ -131,16 +132,12 @@ export function closeStateDatabaseHandle(
     }
     return { errors, cleanupPending };
   }
-  using seal = prepareSqliteDatabaseCleanClose(database.db);
   const delegated = isSqliteWalWorkerMaintained(database.db);
-  const priorCheckpointError = database.walMaintenance?.health?.state === "error";
-  let checkpointed = false;
   try {
     if (database.db.isOpen && !delegated) {
       setSqliteBusyTimeout(database.db, 0);
     }
-    checkpointed =
-      database.walMaintenance?.close(options) === true && options?.checkpointMode !== "PASSIVE";
+    database.walMaintenance?.close(options);
   } catch (error) {
     errors.push(error);
   }
@@ -162,14 +159,6 @@ export function closeStateDatabaseHandle(
       errors.push(error);
       cleanupPending = true;
     }
-  }
-  if (
-    errors.length === 0 &&
-    !cleanupPending &&
-    options?.checkpointMode !== "PASSIVE" &&
-    (checkpointed || (delegated && !priorCheckpointError))
-  ) {
-    seal.publish();
   }
   return { errors, cleanupPending };
 }

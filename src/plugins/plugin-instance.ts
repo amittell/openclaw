@@ -1,9 +1,16 @@
 import { raceWithTimeout } from "../../packages/retry/src/index.js";
+import { hasInternalDiagnosticEventInterest } from "../infra/diagnostic-event-listener-presence.js";
+import { areDiagnosticsEnabledForProcess } from "../infra/diagnostic-events.js";
+import {
+  getActiveDiagnosticTraceContext,
+  type DiagnosticTraceContext,
+} from "../infra/diagnostic-trace-context.js";
 import { materializeErrorStack } from "../infra/error-graph-internal.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { AsyncWorkScope, trackAsyncWork } from "../shared/async-work-scope.js";
 import { releasePluginCacheInstance, withPluginCache, type PluginCache } from "./plugin-cache.js";
+import { capturePluginForcedRetirementObserver } from "./plugin-forced-retirement-observer.js";
 import { createPluginBackgroundRunner, createResumeSignal } from "./plugin-instance-background.js";
 import { createPluginInstanceBindings } from "./plugin-instance-bindings.js";
 import {
@@ -54,6 +61,8 @@ export { readPluginReplacementOperation } from "./plugin-replacement-operation.j
 
 const SHUTDOWN_TIMEOUT_MS = 5_000;
 const log = createSubsystemLogger("plugins/cleanup");
+
+const callTraces = new WeakMap<object, DiagnosticTraceContext>();
 
 function blocksServiceStop(call: PluginInstanceCall): boolean {
   return !call.ownerLifetime && !call.joinedByServiceStop;
@@ -529,6 +538,14 @@ export class PluginInstance {
       ownerJoined: !cleanup && !joinDisposal,
       ownerLifetime: options.ownerLifetime,
     });
+    const trace =
+      areDiagnosticsEnabledForProcess() &&
+      hasInternalDiagnosticEventInterest("diagnostic.phase.completed", true)
+        ? getActiveDiagnosticTraceContext()
+        : undefined;
+    if (trace) {
+      callTraces.set(token, trace);
+    }
     return {
       token,
       release: () => {
@@ -760,6 +777,7 @@ export class PluginInstance {
         }
       });
       void settled.catch(() => {});
+      const observeForcedRetirement = capturePluginForcedRetirementObserver();
       const observed = new Promise<PluginInstanceDisposalResult>((resolve, reject) => {
         const timer = setTimeout(() => {
           let admissionCount = 0;
@@ -776,6 +794,12 @@ export class PluginInstance {
             retainedConsumerCount: this.consumers.size,
           };
           this.forcedRetirement = true;
+          for (const [token, call] of this.calls) {
+            const trace = callTraces.get(token);
+            if (trace && !call.cleanup && !call.ownerLifetime) {
+              observeForcedRetirement?.(this.pluginId, trace);
+            }
+          }
           this.abortDisposal(work);
           const details = [
             `Running tasks: ${fact.activeCallCount - cleanupCount}`,

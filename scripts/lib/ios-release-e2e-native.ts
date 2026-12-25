@@ -73,48 +73,6 @@ const CHAT_MARKERS = [
   ["relaunch", "OPENCLAW_E2E_RELAUNCH"],
 ] as const;
 
-// Keep only fixed categories: raw RPC messages may contain private data.
-const UNAVAILABLE_SEND_PREFIXES = [
-  ["chat.send unavailable during gateway startup", "startup"],
-  ["chat.send unavailable during gateway shutdown", "shutdown"],
-  ["chat.send unavailable during gateway restart", "restart"],
-  ["Gateway is restarting; retry after reconnecting", "restart"],
-  ["chat.send unavailable during gateway suspension", "suspension"],
-  ["Chat history is rebuilding.", "history-rebuilding"],
-  ["Chat input is being admitted;", "admission-pending"],
-  ["OpenClaw is busy saving your conversation.", "storage-busy"],
-  ["OpenClaw's storage worker ran out of memory.", "storage-memory"],
-  ["The database connection was lost.", "storage-connection"],
-  ["Gateway access policy is unavailable;", "operator-policy"],
-  [
-    "Gateway access policy is unavailable. The operation may have completed; check its status before retrying.",
-    "operator-policy-outcome-unknown",
-  ],
-  ["Agent main has not completed startup inspection and preparation.", "agent-startup"],
-  ["database locked by another process", "agent-locked"],
-  ["StateDatabaseAccessError: Schema lock", "schema-lock"],
-  ["StateDatabaseAccessError: Offline maintenance", "offline-maintenance"],
-  ["OpenClaw couldn't save your conversation because the disk is full.", "storage-full"],
-  ["OpenClaw doesn't have permission to save your conversation.", "storage-permission"],
-  ["OpenClaw couldn't save your conversation. Check the storage", "storage-io"],
-  ["This conversation changed while OpenClaw was working.", "writer-fenced"],
-  ["OpenClaw couldn't confirm the last update to this conversation.", "session-reconciliation"],
-  ["agent returned an error payload", "agent-error"],
-] as const;
-
-function collectUnavailableSendFacts(log: string, facts: Set<string>) {
-  const marker = "] chat.send failed error=chat.send: [UNAVAILABLE] ";
-  for (const line of log.split("\n")) {
-    const index = line.indexOf(marker);
-    if (index === -1) {
-      continue;
-    }
-    const message = line.slice(index + marker.length);
-    const match = UNAVAILABLE_SEND_PREFIXES.find(([prefix]) => message.startsWith(prefix));
-    facts.add(`app-send-unavailable:${match?.[1] ?? "other"}`);
-  }
-}
-
 export async function createNativeDependencies(options: {
   mode: Mode;
   targetSha: string;
@@ -1269,7 +1227,13 @@ export async function createNativeDependencies(options: {
                                   facts.add(`app-send-rpc-error:${code}`);
                                 }
                               }
-                              collectUnavailableSendFacts(appLog.value, facts);
+                              if (
+                                appLog.value.includes(
+                                  "] chat.send failed error=chat.send: [UNAVAILABLE] Gateway access policy is unavailable. The operation may have completed; check its status before retrying.",
+                                )
+                              ) {
+                                facts.add("app-send-unavailable:operator-policy-outcome-unknown");
+                              }
                               facts.add("app-evidence-read");
                             } else {
                               facts.add("app-evidence-unavailable");
@@ -1314,16 +1278,6 @@ export async function createNativeDependencies(options: {
                               facts.add("provider-evidence-read");
                             } catch {
                               facts.add("provider-evidence-unavailable");
-                              if (requests.status === "fulfilled") {
-                                facts.add("provider-log:invalid");
-                              } else {
-                                const reason: unknown = requests.reason;
-                                facts.add(
-                                  isRecord(reason) && reason.code === "ENOENT"
-                                    ? "provider-log:missing"
-                                    : "provider-log:unreadable",
-                                );
-                              }
                             }
                             if (
                               history.status === "fulfilled" &&

@@ -593,7 +593,7 @@ describe("runDoctorConfigPreflight", () => {
           expect((failure as Error).message).toContain(
             "openclaw --container repair-test config validate",
           );
-          expect((failure as Error).message).toContain("Edit the config file or check the backups");
+          expect((failure as Error).message).toContain("Edit the config file");
           expect((failure as Error).message).toContain("move the config file aside");
           expect((failure as Error).message).toContain("openclaw --container repair-test onboard");
         }

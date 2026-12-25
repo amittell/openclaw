@@ -46,30 +46,21 @@ Same-conversation collaborative steering is enabled by default on other inbound 
 
 `/queue` controls what normal inbound messages do while a session already has an active run:
 
-- `steer`: inject messages into the active runtime, including while it is executing tools. OpenClaw lets the first executable call of an assistant message start before steering can skip its unstarted sequential tail. Running tools finish. A parallel batch that launched before the steer arrived is never skipped; a batch that would launch while a steer is already waiting runs sequentially, so only its first executable call starts. After each batch settles, OpenClaw checks steering before stop hooks and makes it visible after the tool results, before the next model decision. Codex app-server receives one batched `turn/steer` and applies it at the next model boundary. If steering is unavailable, OpenClaw waits until the active run ends before starting the prompt.
+- `steer`: inject messages into the active runtime, including while it is executing tools. OpenClaw lets the first executable call of an assistant message start before steering can skip its unstarted sequential tail. Running tools finish or return early from an interruptible wait. A parallel batch that launched before the steer arrived is never skipped; a batch that would launch while a steer is already waiting runs sequentially, so only its first executable call starts. After each batch settles, OpenClaw checks steering before stop hooks and makes it visible after the tool results, before the next model decision. Codex app-server receives one batched `turn/steer` and applies it at the next model boundary. If steering is unavailable, OpenClaw waits until the active run ends before starting the prompt.
 - `followup`: do not steer. Enqueue each message for a later agent turn after the current run ends.
 - `collect`: do not steer. Coalesce compatible queued messages into a **single** followup turn after the quiet window. Messages must share routing, authorization, and execution settings and must not have distinct exclusive admission lifecycles.
 - `interrupt`: abort the active run for that session, then run the newest message. This cancellation does not resume the old turn through Gateway restart recovery.
 
-When a turn ends, waiting messages from people run before background results, such as
-subagent and command output. They keep the order they were sent in. After five messages
-from people in a row, the oldest waiting entry that can start gets the next turn.
+Waiting messages from people run in order before background results. After five consecutive messages from people, the oldest runnable entry goes next. `/followup` keeps its place, so later ordinary messages can pass it.
 
-A `/followup` message keeps its place in the queue and does not move ahead of waiting
-background results, so a normal message you send later can run before it.
-
-Messages from channels using durable ingress admission, including Discord and Telegram, keep separate followup turns: `collect` behaves like `followup` there. Each message owns an exclusive admission lifecycle so one source cannot commit before another rejects a combined turn. Compatible Gateway `chat.send` inputs use non-exclusive lifecycles and can still collect.
+Durable ingress (including Discord and Telegram) keeps separate followup turns even in `collect`: exclusive admission prevents partial commits. Compatible Gateway `chat.send` inputs have non-exclusive lifecycles and can collect.
 
 Slack’s [inbound debounce](/concepts/messages#inbound-debouncing) still combines compatible messages before they enter the reply queue when enabled. An explicit queue mode overrides the Slack DM default.
 
 For runtime-specific timing and dependency behavior, see [Steering queue](/concepts/queue-steering). For the explicit `/steer <message>` command, see [Steer](/tools/steer).
 
-After a graceful restart, a marked running root session receives one ordinary
-resume input. Accepted, unconsumed user inputs follow in FIFO order under their
-recorded senders' current authority. Their durable rows also retain custody after
-a crash, without needing a shutdown marker. New messages use the normal steering
-and queue rules while the resumed run works; there is no special
-recovery-predecessor admission wait. Explicit Stop and `interrupt` remain terminal.
+After graceful restart, a marked running root session gets one ordinary resume input. Accepted unconsumed user inputs follow in order under their senders' current authority. Durable rows survive crashes without shutdown markers. New messages follow normal steering and queue rules without waiting for recovery. Stop and `interrupt` remain terminal. People and automation follow-ups need not wait for older command results, delivered individually.
+
 See [Restart recovery](/gateway/restart-recovery#automatic-resume).
 
 Queued Gateway input retains its authenticated requester. Each new execution resolves current applicable policy. Collecting messages requires compatible operator sources and tool permissions.
@@ -153,11 +144,10 @@ When channel streaming is `partial` or `block`, steering can look like several s
 - `block`: draft-sized blocks can create the same sequential appearance.
 - Without streaming, steering falls back to a followup after the active run when the runtime cannot accept same-turn steering.
 
-Ordinary `steer` does not abort in-flight tools. The Control UI's **Send now** link
-explicitly interrupts supported tools for a waiting steer while keeping the run
-alive; unsupported tools show why they must finish. Skipped OpenClaw tool calls
-receive synthetic paired error results so the transcript remains valid. Use
-`/queue interrupt` when the newest message should abort the current run.
+In the Control UI, **Queue** waits until the turn ends. **Steer** ends
+a wait for subagents or a background process and lets foreground commands
+finish. The model receives the message with the tool result.
+Use `/queue interrupt` to abort the current run on a new message.
 
 ## Answering a pending question
 
@@ -277,8 +267,6 @@ not a local-mode command.
 
 ## Input durability
 
-After a restart, messages from people and automation follow-ups do not wait for older command results. Those results arrive one at a time.
-
 Ordinary user input sent through `chat.send` to an existing session is stored in the per-agent database
 before the Gateway acknowledges it. This includes the Control UI, TUI, CLI, native apps, and RPC clients.
 Other connected clients can display the accepted input while it waits, without waiting for a new agent turn.
@@ -357,7 +345,7 @@ oldest pending message keeps its place ahead of later messages in the same lane.
 
 ## Background work
 
-Plugin background completions, including [dreaming](/concepts/dreaming), use the Gateway's `subagent` lane at background priority. Its concurrency follows `agents.defaults.subagents.maxConcurrent` across plugins and workspaces (default: `8`). Set it to `1` to run one completion at a time. Ordinary spawned sub-agent queues retain their per-spawning-session budgets.
+Plugin background completions use the Gateway's `subagent` lane at background priority. Its concurrency follows `agents.defaults.subagents.maxConcurrent` across plugins and workspaces (default: `8`). Set it to `1` to run one completion at a time. Ordinary spawned sub-agent queues retain their per-spawning-session budgets.
 
 Skill Workshop reviews use a separate background budget, with at most one review running at a time.
 

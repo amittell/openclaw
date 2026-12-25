@@ -50,6 +50,8 @@ export type ChatAttachment = {
   previewUrl?: string;
   mimeType: string;
   origin?: "paste" | "file";
+  recordedAudio?: true;
+  recordingRevision?: string;
   fileName?: string;
   sizeBytes?: number;
   browserAnnotation?: BrowserAnnotationAttachment;
@@ -166,6 +168,7 @@ export type { ToolApprovalReview } from "../../../../src/shared/tool-approval-re
 
 export type ChatQueueDisplayItem = ChatQueueItem & {
   serverQueued?: true;
+  waitingFor?: "automation" | "background";
   removing?: boolean;
   cancelled?: true;
 };
@@ -190,9 +193,14 @@ export type ChatQueueItem = {
   localCommandName?: string;
   widgetPrompt?: true;
   pendingRunId?: string;
+  offlineTarget?: "captured" | "guarded";
+  displayTargetRunId?: string | null;
+  waitingForInjection?: true;
   sendAttempts?: number;
   sendError?: string;
   sendRunId?: string;
+  retryAbortedAttempt?: string;
+  retryLifecycleRevision?: string | null;
   supersededFailureRunId?: string;
   queueMode?: QueueMode;
   intent?: ChatSendIntent;
@@ -210,6 +218,8 @@ export type ChatQueueItem = {
   sendSubmittedAtMs?: number;
   sendRequestStartedAtMs?: number;
   sessionKey?: string;
+  // The wire destination is distinct from the shipped durable bucket address.
+  routingSessionKey?: string;
   agentId?: string;
   sender?: SenderIdentity;
 };
@@ -271,6 +281,7 @@ export type ChatItem =
       runError?: RunFailureNotice;
       repeatCount?: number;
       permissionMissing?: NodePermissionRequest;
+      helperSessionKey?: string;
       retiredPendingInput?: { id: string; preview: string };
     }
   | {
@@ -438,6 +449,7 @@ export type MessageContentItem =
     }
   | {
       type: "attachment";
+      nativeAudio?: boolean;
       attachment: {
         url: string;
         kind: Exclude<MediaKind, "sticker" | "unknown">;

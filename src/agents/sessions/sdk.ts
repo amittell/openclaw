@@ -33,6 +33,7 @@ export interface CreateAgentSessionOptions extends Omit<
   AgentSessionConfig,
   "agent" | "cwd" | "extensionRunnerRef" | "allowedToolNames"
 > {
+  initialHistoryGuard?: boolean;
   toolRepeatPolicy?: Parameters<typeof setInternalToolRepeatPolicy>[1];
   cwd?: string;
 
@@ -128,7 +129,9 @@ export async function createAgentSession(
     }
   };
 
-  const existingSession = await sessionManager[sessionManagerReadInitialContext]();
+  const existingSession = await sessionManager[sessionManagerReadInitialContext]({
+    historyGuard: options.initialHistoryGuard,
+  });
   assertInitialSessionCurrent();
   const hasExistingSession = existingSession.messages.length > 0;
   const hasThinkingEntry = sessionManager[sessionManagerReadTranscriptBranch]().some(

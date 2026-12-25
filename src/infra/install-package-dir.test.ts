@@ -125,6 +125,31 @@ describe("installPackageDir", () => {
     },
   );
 
+  it.runIf(process.platform !== "win32")(
+    "protects an outward archive link when given an extracted source",
+    async () => {
+      const { fixtureRoot, sourceDir, targetDir } = await createFixture("archive-link");
+      const external = path.join(fixtureRoot, "outside.tgz");
+      const sourceArchivePath = path.join(targetDir, "local.tgz");
+      await fs.writeFile(external, "archive");
+      await fs.symlink(external, sourceArchivePath, "file");
+      const result = await installPackageDir({
+        ...updateOptions(sourceDir, targetDir),
+        sourceArchivePath,
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          `source ${sourceArchivePath} is inside the install directory`,
+        ),
+      });
+      await expectText(targetDir, "old");
+      expect((await fs.lstat(sourceArchivePath)).isSymbolicLink()).toBe(true);
+      expect(await fs.readlink(sourceArchivePath)).toBe(external);
+      expect(await fs.readFile(external, "utf8")).toBe("archive");
+    },
+  );
+
   it("preserves install input before creating a nested staging base", async () => {
     const { sourceDir, fixtureRoot } = await createSourceFixture();
     const alias = path.join(fixtureRoot, "alias");
@@ -321,7 +346,7 @@ describe("installPackageDir", () => {
 
     expect(await installPackageDir(updateOptions(sourceDir, targetDir))).toEqual({
       ok: false,
-      error: `failed to copy plugin: source ${sourceDir} contains ${path.dirname(targetDir)}, where the install is staged`,
+      error: `failed to copy plugin: source ${sourceDir} contains ${path.dirname(targetDir)}, where the install is staged. Copy the package to a separate directory outside the install tree and retry with that source path.`,
     });
     await expectMissingPath(path.join(sourceDir, "state"));
   });

@@ -129,9 +129,7 @@ export function createHovercard({
     className: triggerKind === "markdown" ? "chat-thread" : "sidebar-recent-session",
   });
   if (browser && triggerKind !== "markdown") {
-    // Keep a parked pointer from replacing the keyboard focus timer with a delayed hover.
-    row.style.cssText =
-      "position:fixed;left:20px;top:80px;width:200px;height:32px;pointer-events:none";
+    row.style.cssText = "position:fixed;left:20px;top:80px;width:200px;height:32px";
   }
   const trigger = Object.assign(document.createElement("a"), {
     className:

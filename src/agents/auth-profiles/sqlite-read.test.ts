@@ -325,7 +325,7 @@ describe("prepared auth profile row reads", () => {
     let requests = 0;
     child.read.mockImplementation(async () => {
       if (requests++ === 0) {
-        await cleanup.wait();
+        await cleanup.hold();
         throw failure;
       }
       return { ...structuredClone(rows), cacheable: false };
@@ -414,13 +414,11 @@ describe("prepared auth profile row reads", () => {
     expect(child.read).not.toHaveBeenCalled();
   });
   it("retains revocation while cold identity admission is pending", async () => {
-    const entered = createDeferredCore();
-    const release = createDeferredCore();
+    const enteredGate = createEnteredGate();
     const stat = fs.promises.stat;
     vi.spyOn(fs.promises, "stat").mockImplementation(async (...args) => {
       if (String(args[0]) === databasePath) {
-        entered.resolve();
-        await release.promise;
+        await enteredGate.hold();
       }
       return Reflect.apply(stat, fs.promises, args);
     });
@@ -428,19 +426,19 @@ describe("prepared auth profile row reads", () => {
     const preparing = prepare();
     try {
       await Promise.race([
-        entered.promise,
+        enteredGate.entered,
         preparing.then(() => {
           throw new Error("Cold identity admission did not enter the filesystem gate");
         }),
       ]);
       const closing = Promise.all(resources.revokeAgentDatabaseResources({ path: databasePath }));
-      release.resolve();
+      enteredGate.release();
       await closing;
       const reader = await preparing;
       await expect(reader.read()).rejects.toThrow(/closed|revoked/);
       expect(child.read).not.toHaveBeenCalled();
     } finally {
-      release.resolve();
+      enteredGate.release();
       await preparing;
     }
   });

@@ -362,7 +362,6 @@ async function fixture(row: Row, column: Column, signal: AbortSignal, password =
           )
         : await settled(sendChatAndWait(connected.client, ownKey, marker, signal));
       if (sent.ok) {
-        // agent.wait reports the reply before the session controller releases its work.
         await captureSessionControllerSettlement({
           scope: resolveSessionStorePathForScope({ sessionKey: ownKey }, getRuntimeConfig()),
           identities: [ownKey],

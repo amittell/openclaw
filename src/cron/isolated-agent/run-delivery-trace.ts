@@ -7,6 +7,7 @@ import type {
   SourceDeliveryVisibleDelivery,
 } from "../../infra/outbound/source-delivery-plan.js";
 import { createLazyImportLoader } from "../../shared/lazy-promise.js";
+import { type ToolGrant, toolGrantNames } from "../../shared/tool-grant.js";
 import { resolveCronDeliveryDefaultsScope } from "../delivery-defaults.js";
 import { resolveCronDeliveryPlan, type CronDeliveryPlan } from "../delivery-plan.js";
 import { hasExplicitCronDeliveryTarget } from "../delivery-target-validation.js";
@@ -20,7 +21,6 @@ import type {
   CronDeliveryTrace,
   CronDeliveryTraceMessageTarget,
   CronDeliveryTraceTarget,
-  CronJob,
   CronRunDiagnostics,
   CronStoredJob,
 } from "../types.js";
@@ -182,7 +182,7 @@ export async function createCronToolsAllowPreflightDiagnostics(params: {
   agentId?: string;
   agentDir?: string;
   sessionKey?: string;
-  agentPayload: Extract<CronJob["payload"], { kind: "agentTurn" }> | null;
+  agentPayload: { toolsAllow?: ToolGrant; toolsAllowIsDefault?: boolean } | null;
 }): Promise<CronRunDiagnostics | undefined> {
   const toolsAllow = params.agentPayload?.toolsAllow;
   if (
@@ -204,7 +204,7 @@ export async function createCronToolsAllowPreflightDiagnostics(params: {
         agentId: params.agentId,
         sessionKey: params.sessionKey,
         agentDir: params.agentDir,
-        runtimeToolAllowlist: toolsAllow,
+        runtimeToolAllowlist: toolGrantNames(toolsAllow),
       }).kind === "native"
     ) {
       return undefined;
@@ -313,7 +313,7 @@ export function finalizeCronPromptForResolvedTools(params: {
   execution: "conversation" | "detached";
   messageToolAvailable: boolean;
   deliveryRequested: boolean;
-  resolvedDelivery: SourceDeliveryPlan["target"] & { ok: boolean };
+  resolvedDelivery: ResolvedCronDeliveryTarget;
   sourceDelivery: SourceDeliveryPlan;
   messageToolFormatPrompt?: string;
 }): string {
@@ -344,7 +344,11 @@ export function finalizeCronPromptForResolvedTools(params: {
         : `Your final reply is not sent to anyone.${messageToolAvailable ? " Use the message tool to reach a person." : ""}`;
     promptWithDeliveryGuidance = `${params.prompt}\n\n${guidance}`.trim();
   }
+  const audience = resolvedDelivery.ok ? resolvedDelivery.sessionRoute?.chatType : undefined;
   const appended = [
+    params.deliveryRequested && (audience === "group" || audience === "channel")
+      ? "This reply goes to a shared chat. If the task explicitly asks about the user's projects, including project updates, use the relevant project names. Keep registered project names private in all other replies unless the task itself identifies the project."
+      : undefined,
     buildCronDeliveryTargetRuntimeContext({
       resolvedDeliveryOk: resolvedDelivery.ok,
       messageToolAvailable,

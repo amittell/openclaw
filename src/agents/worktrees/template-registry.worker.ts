@@ -306,7 +306,6 @@ export const worktreeTemplateOperations = {
         | {
             selection: Pick<WorktreeTemplateRecord, "cacheKey" | "contentKey" | "backend"> & {
               now?: number;
-              validatedId?: string;
             };
           }
       ),
@@ -331,13 +330,6 @@ export const worktreeTemplateOperations = {
         return undefined;
       }
       const unpublish = "id" in input && input.unpublish;
-      if (
-        "selection" in input &&
-        input.selection.validatedId !== row.id &&
-        !hasTemplateReaders(db, row.id)
-      ) {
-        return undefined;
-      }
       if (unpublish && hasTemplateReaders(db, row.id)) {
         return undefined;
       }

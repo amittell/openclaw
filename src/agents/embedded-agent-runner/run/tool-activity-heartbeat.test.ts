@@ -30,7 +30,7 @@ const wrap = (source: ReturnType<typeof createStubTool>) =>
 
 afterEach(() => clearToolActivityRun(RUN));
 
-it("notifies only the current run's listeners and clears its activity", () => {
+it("notifies only the current run's listeners and clears them", () => {
   const a = vi.fn();
   const b = vi.fn();
   const other = vi.fn();
@@ -87,6 +87,8 @@ it("preserves execution and presentation metadata on heartbeat-wrapped tools", (
 });
 
 it("applies heartbeat ownership to private preparation and execution", async () => {
+  const listener = vi.fn();
+  onToolActivity(RUN, listener);
   const body = vi.fn(async () => ({ content: [], details: {} }));
   const source = attachInternalToolExecutionPreparer(createStubTool("test-tool"), async () => ({
     kind: "ready",
@@ -99,15 +101,13 @@ it("applies heartbeat ownership to private preparation and execution", async () 
     "heartbeat-adapted preparer",
   );
 
-  const listener = vi.fn();
-  const unsubscribe = onToolActivity(RUN, listener);
   const prepared = await preparer({ toolCallId: "heartbeat-call", args: {} });
+  expect(listener).toHaveBeenCalledTimes(2);
   expect(prepared.kind).toBe("ready");
   if (prepared.kind === "ready") {
     await prepared.execute();
   }
 
   expect(body).toHaveBeenCalledOnce();
-  expect(listener).toHaveBeenCalled();
-  unsubscribe();
+  expect(listener).toHaveBeenCalledTimes(4);
 });

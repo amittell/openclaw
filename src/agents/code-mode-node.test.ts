@@ -8,11 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { BroadcastChannel, getEnvironmentData, setEnvironmentData } from "node:worker_threads";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
-import {
-  awaitGateBeforeSettlement,
-  createDeferred,
-  withinTest,
-} from "../../test/helpers/promise.js";
+import { createDeferred, withinTest } from "../../test/helpers/promise.js";
 import * as runtimeProcess from "../infra/runtime-process-url.js";
 import { sampleTrackedWorkerMemory } from "../infra/worker-cpu.js";
 import { LegacyPluginSdkResourceHost } from "../plugins/legacy-sdk-resource-host.js";
@@ -27,6 +23,7 @@ import type {
   CodeModeWorkerResult,
 } from "./code-mode-executor-types.js";
 import { nodeCodeModeExecutor } from "./code-mode-node.js";
+import { waitForGate } from "./entered-gate.test-support.js";
 
 const config = {
   timeoutMs: 5_000,
@@ -527,12 +524,10 @@ it("preserves published output when interrupting inherited JSON hooks", async ({
         },
       },
     );
-    await withinTest(
-      awaitGateBeforeSettlement(
-        Promise.all([published.promise, consumed.promise]),
-        operation,
-        "Execution ended before output publication",
-      ),
+    await waitForGate(
+      Promise.all([published.promise, consumed.promise]),
+      operation,
+      "Execution ended before output publication",
       signal,
     );
     await vi.advanceTimersByTimeAsync(30);

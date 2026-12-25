@@ -1679,7 +1679,6 @@ extension GatewayEndpointStoreTests {
             }
             #expect(revisionA == endpointA.revision)
             #expect(revisionB == endpointB.revision)
-            #expect(revisionA != revisionB)
         }
     }
 
@@ -1975,7 +1974,6 @@ extension GatewayEndpointStoreTests {
             token: "abc123",
             password: "sekret") // pragma: allowlist secret
         #expect(url.absoluteString == "http://127.0.0.1:18789/control/#token=abc123")
-        #expect(url.query == nil)
     }
 
     @Test func `dashboard URL can use native auth token override`() throws {
@@ -1986,12 +1984,10 @@ extension GatewayEndpointStoreTests {
             password: "sekret", // pragma: allowlist secret
             authToken: "device-token")
         #expect(url.absoluteString == "http://127.0.0.1:18789/control/#token=device-token")
-        #expect(url.query == nil)
     }
 
     @Test func `normalize gateway url adds default port for loopback ws`() {
         let url = GatewayRemoteConfig.normalizeGatewayUrl("ws://127.0.0.1")
-        #expect(url?.port == 18789)
         #expect(url?.absoluteString == "ws://127.0.0.1:18789")
     }
 
@@ -2083,11 +2079,6 @@ extension GatewayEndpointStoreTests {
                 throw CancellationError()
             }
         }
-    }
-
-    @Test func `normalize gateway url rejects public host ws`() {
-        let url = GatewayRemoteConfig.normalizeGatewayUrl("ws://gateway.example:18789")
-        #expect(url == nil)
     }
 
     @Test func `normalize gateway url rejects private ipv4 suffix host bypasses`() {

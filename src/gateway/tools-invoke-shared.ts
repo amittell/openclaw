@@ -51,6 +51,7 @@ import {
   isAgentHarnessSessionStoreEntryProtected,
 } from "../sessions/agent-harness-session-key.js";
 import { normalizeSessionKeyPreservingOpaquePeerIds } from "../sessions/session-key-utils.js";
+import { readOperatorToolRunAuthority } from "./operator-invocation-authority.js";
 import { isNamedOperatorRoleEnforcementEnabled } from "./operator-role-enforcement.js";
 import {
   authorizeGatewaySessionCreation,
@@ -494,6 +495,15 @@ async function invokeGatewayToolWithSignal(
   );
   const sessionModel = resolveSessionModelRef(params.cfg, sessionEntry, selectedAgentId);
   const authProfileId = sessionEntry?.authProfileOverride;
+  const nativeSearch =
+    toolName === "web_search" &&
+    sessionEntry &&
+    sessionModel &&
+    (sessionModel.provider === "anthropic" || sessionModel.provider === "claude-cli")
+      ? await (
+          await import("../agents/cli-runner/native-web-search.js")
+        ).resolveCliWebSearch(params.cfg, selectedAgentId, sessionEntry, sessionModel)
+      : undefined;
   const { resolved, mcpUnavailable } = await resolveToolsWithInvocationMcp({
     toolName,
     knownCoreTool,
@@ -508,6 +518,11 @@ async function invokeGatewayToolWithSignal(
         modelProvider: sessionModel?.provider,
         modelId: sessionModel?.model,
         webSearchModelSelection: sessionModel && { ...sessionModel, authProfileId },
+        webSearchDisabled: sessionEntry?.toolOverrides?.webSearch === false ? true : undefined,
+        spawnedBy: nativeSearch ? sessionEntry?.spawnedBy : undefined,
+        nativeWebSearch: nativeSearch
+          ? () => ({ ...nativeSearch, operatorAuthority: readOperatorToolRunAuthority() })
+          : undefined,
         messageProvider: params.messageChannel,
         accountId: params.accountId,
         agentTo: params.agentTo,
@@ -581,41 +596,7 @@ async function invokeGatewayToolWithSignal(
         readToolExecutionRefusal(result)?.reason ?? formatErrorMessage(result),
       );
     }
-    const hookResult = await runBeforeToolCallHook({
-      toolName,
-      params: toolArgs,
-      toolCallId,
-      ctx: {
-        agentId,
-        config: params.cfg,
-        sessionKey,
-        approvalReviewerDeviceId: params.approvalReviewerDeviceId,
-        requestOperatorHookApproval:
-          params.toolCallIdPrefix === "rpc" &&
-          !internalRpc &&
-          sourceClient?.connect.role === "operator"
-            ? async (request, timeoutMs) => {
-                const { dispatchTrustedPluginGatewayMethod } = await import("./server-plugins.js");
-                assertInvocationCurrent();
-                return dispatchTrustedPluginGatewayMethod("plugin.approval.request", request, {
-                  scopes: [APPROVALS_SCOPE],
-                  timeoutMs,
-                  signal: params.signal,
-                });
-              }
-            : undefined,
-        workspaceDir,
-      },
-      signal: params.signal,
-      approvalMode: params.approvalMode,
-    });
-    if (hookResult.blocked) {
-      return failure(403, "tool_call_blocked", hookResult.reason, {
-        requiresApproval: hookResult.deniedReason === "plugin-approval",
-      });
-    }
-    hasClientUploads ||= !internalRpc && isToolUploadRequest(toolName, hookResult.params);
-    const result = await withOperatorToolGatewayAuthority(
+    return await withOperatorToolGatewayAuthority(
       {
         authenticatedUserProfile,
         operatorRoleActor: params.operatorRoleActor,
@@ -624,9 +605,6 @@ async function invokeGatewayToolWithSignal(
         assertInputCommitAllowed: assertCapturedInputCommitAllowed,
       },
       async () => {
-        assertInvocationCurrent();
-        assertCapturedInputCommitAllowed();
-        createGatewayToolPolicyAssertion(tool, params.cfg)(hookResult.params);
         const scope = getPluginRuntimeGatewayRequestScope();
         const context = scope?.context;
         return await withGatewayToolCallerIdentity(
@@ -635,41 +613,84 @@ async function invokeGatewayToolWithSignal(
             sessionKey,
             gatewayContextResolver: scope?.resolveGatewayContext ?? (context && (() => context)),
           },
-          () =>
-            runWithSessionMcpToolCallAuthority(
+          async () => {
+            const hookResult = await runBeforeToolCallHook({
+              toolName,
+              params: toolArgs,
+              toolCallId,
+              ctx: {
+                agentId,
+                config: params.cfg,
+                sessionKey,
+                approvalReviewerDeviceId: params.approvalReviewerDeviceId,
+                requestOperatorHookApproval:
+                  params.toolCallIdPrefix === "rpc" &&
+                  !internalRpc &&
+                  sourceClient?.connect.role === "operator"
+                    ? async (request, timeoutMs) => {
+                        const { dispatchTrustedPluginGatewayMethod } =
+                          await import("./server-plugins.js");
+                        assertInvocationCurrent();
+                        return dispatchTrustedPluginGatewayMethod(
+                          "plugin.approval.request",
+                          request,
+                          {
+                            scopes: [APPROVALS_SCOPE],
+                            timeoutMs,
+                            signal: params.signal,
+                          },
+                        );
+                      }
+                    : undefined,
+                workspaceDir,
+              },
+              signal: params.signal,
+              approvalMode: params.approvalMode,
+            });
+            if (hookResult.blocked) {
+              return failure(403, "tool_call_blocked", hookResult.reason, {
+                requiresApproval: hookResult.deniedReason === "plugin-approval",
+              });
+            }
+            hasClientUploads ||= !internalRpc && isToolUploadRequest(toolName, hookResult.params);
+            assertInvocationCurrent();
+            assertCapturedInputCommitAllowed();
+            createGatewayToolPolicyAssertion(tool, params.cfg)(hookResult.params);
+            const result = await runWithSessionMcpToolCallAuthority(
               getPluginToolMeta(tool)?.mcp ? assertInvocationCurrent : undefined,
               () => tool.execute?.(toolCallId, hookResult.params, params.signal),
-            ),
+            );
+            const refusal = readToolExecutionRefusal(result);
+            if (refusal) {
+              return failure(403, "tool_call_blocked", refusal.reason);
+            }
+            const executedAction = asOptionalRecord(hookResult.params)?.action;
+            const delivery =
+              toolName === "message" &&
+              resolveToolSource(tool) === "core" &&
+              (isMessageToolSendActionName(executedAction) ||
+                executedAction === "poll" ||
+                executedAction === "broadcast")
+                ? readEmbeddedMessageDeliveryFact(
+                    asOptionalRecord(asOptionalRecord(result)?.details)?.messageDelivery,
+                  )
+                : undefined;
+            if (delivery?.status === "settled" || delivery?.partialDelivery === true) {
+              assertCallerCurrent();
+            } else {
+              assertInvocationCurrent();
+            }
+            return {
+              ok: true,
+              status: 200,
+              toolName,
+              source: resolveToolSource(tool),
+              result,
+            };
+          },
         );
       },
     );
-    const refusal = readToolExecutionRefusal(result);
-    if (refusal) {
-      return failure(403, "tool_call_blocked", refusal.reason);
-    }
-    const executedAction = asOptionalRecord(hookResult.params)?.action;
-    const delivery =
-      toolName === "message" &&
-      resolveToolSource(tool) === "core" &&
-      (isMessageToolSendActionName(executedAction) ||
-        executedAction === "poll" ||
-        executedAction === "broadcast")
-        ? readEmbeddedMessageDeliveryFact(
-            asOptionalRecord(asOptionalRecord(result)?.details)?.messageDelivery,
-          )
-        : undefined;
-    if (delivery?.status === "settled" || delivery?.partialDelivery === true) {
-      assertCallerCurrent();
-    } else {
-      assertInvocationCurrent();
-    }
-    return {
-      ok: true,
-      status: 200,
-      toolName,
-      source: resolveToolSource(tool),
-      result,
-    };
   } catch (err) {
     // Only the requested tool's own pre-entry refusal is safe to retry; a nested tool's is not.
     if (readPluginToolRefusedBeforeEntry(err) === toolName) {

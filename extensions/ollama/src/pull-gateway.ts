@@ -6,11 +6,13 @@ import { findNormalizedProviderKey } from "openclaw/plugin-sdk/provider-model-me
 import { isRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { OLLAMA_DEFAULT_API_KEY, OLLAMA_DEFAULT_BASE_URL } from "./defaults.js";
 import { hasExplicitRemoteOllamaApiProvider, type OllamaPluginConfig } from "./discovery-shared.js";
+import { normalizeModelRef } from "./model-ref.js";
 import { readProviderBaseUrl } from "./provider-base-url.js";
 import { isOllamaCloudModel, resolveOllamaApiBase } from "./provider-models.js";
 
 const OLLAMA_PULL_START_METHOD = "ollama.pull.start";
 const OLLAMA_PULL_CANCEL_METHOD = "ollama.pull.cancel";
+const OLLAMA_PULL_SEARCH_METHOD = "ollama.pull.search";
 const OLLAMA_PULL_PROGRESS_EVENT = "plugin.ollama.pull.progress";
 
 const PULL_SERVERS = {
@@ -24,7 +26,7 @@ const PULL_SERVERS = {
 
 type PullProvider = keyof typeof PULL_SERVERS;
 
-const MAX_MODEL_REF_LENGTH = 512;
+const MAX_SEARCH_QUERY_LENGTH = 200;
 const PROGRESS_INTERVAL_MS = 200;
 
 function isPullProvider(value: unknown): value is PullProvider {
@@ -33,6 +35,14 @@ function isPullProvider(value: unknown): value is PullProvider {
 
 function invalid(message: string) {
   return { code: "INVALID_REQUEST", message } as const;
+}
+
+function resolvePullBaseUrl(config: OpenClawConfig, provider: PullProvider): string {
+  const providers = config.models?.providers;
+  const configured = readProviderBaseUrl(
+    providers?.[findNormalizedProviderKey(providers, provider) ?? provider],
+  );
+  return resolveOllamaApiBase(configured ?? PULL_SERVERS[provider].defaultBaseUrl);
 }
 
 function canConnectLocalOllama(config: OpenClawConfig) {
@@ -92,7 +102,7 @@ export function registerOllamaPullGatewayMethods(api: OpenClawPluginApi) {
         return undefined;
       }
       const pullId = typeof params.pullId === "string" ? params.pullId : "";
-      const model = typeof params.model === "string" ? params.model.trim() : "";
+      const model = normalizeModelRef(params.model);
       const provider = params.provider;
       if (!pullId || pullId.length > 128) {
         respond(false, undefined, invalid("pullId must be a non-empty string."));
@@ -102,7 +112,7 @@ export function registerOllamaPullGatewayMethods(api: OpenClawPluginApi) {
         respond(false, undefined, invalid("provider must be llmman or ollama."));
         return undefined;
       }
-      if (!model || model.length > MAX_MODEL_REF_LENGTH || /[\s\p{Cc}]/u.test(model)) {
+      if (!model) {
         respond(false, undefined, invalid("Enter a model reference without spaces."));
         return undefined;
       }
@@ -112,11 +122,7 @@ export function registerOllamaPullGatewayMethods(api: OpenClawPluginApi) {
       }
       const server = PULL_SERVERS[provider];
       const config = context.getRuntimeConfig();
-      const providers = config.models?.providers;
-      const configured = readProviderBaseUrl(
-        providers?.[findNormalizedProviderKey(providers, provider) ?? provider],
-      );
-      const baseUrl = resolveOllamaApiBase(configured ?? server.defaultBaseUrl);
+      const baseUrl = resolvePullBaseUrl(config, provider);
 
       const connId = client?.connId;
       const controller = new AbortController();
@@ -194,6 +200,48 @@ export function registerOllamaPullGatewayMethods(api: OpenClawPluginApi) {
       }
       entry.controller.abort();
       return { cancelled: true };
+    },
+    { scope: "operator.admin" },
+  );
+
+  api.registerGatewayMethod(
+    OLLAMA_PULL_SEARCH_METHOD,
+    async ({ params, client, context, signal, respond }) => {
+      if (
+        !isRecord(params) ||
+        Object.keys(params).some((key) => key !== "provider" && key !== "query")
+      ) {
+        respond(false, undefined, invalid("Send provider and query."));
+        return undefined;
+      }
+      if (params.provider !== "llmman") {
+        respond(false, undefined, invalid("search is only available for llmman"));
+        return undefined;
+      }
+      const query = typeof params.query === "string" ? params.query.trim() : "";
+      if (!query || query.length > MAX_SEARCH_QUERY_LENGTH || /\p{Cc}/u.test(query)) {
+        respond(
+          false,
+          undefined,
+          invalid(
+            `query must be text of at most ${MAX_SEARCH_QUERY_LENGTH} characters without control characters.`,
+          ),
+        );
+        return undefined;
+      }
+      const { searchLlmmanModels } = await import("./pull-search.js");
+      const result = await searchLlmmanModels({
+        baseUrl: resolvePullBaseUrl(context.getRuntimeConfig(), "llmman"),
+        query,
+        signal: AbortSignal.any(
+          [signal, client?.connectionSignal].filter((candidate) => candidate !== undefined),
+        ),
+      });
+      if (!result.ok) {
+        respond(false, undefined, { code: "UNAVAILABLE", message: result.message });
+        return undefined;
+      }
+      return { models: result.models };
     },
     { scope: "operator.admin" },
   );

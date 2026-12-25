@@ -1,4 +1,4 @@
-import type { ToolCall } from "@openclaw/llm-core";
+import type { Model, ToolCall } from "@openclaw/llm-core";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions.js";
 import { isGoogleThinkingLevelModel } from "../internal/google-model-family.js";
 import { isNativeOpenAIEndpoint } from "./openai-completions-compat.js";
@@ -23,7 +23,7 @@ function hasGoogleCompatThoughtSignatureTruncationFootprint(value: string): bool
 
 export function replayCompletionsToolCall(
   tool: ToolCall,
-  model: Parameters<typeof isGoogleThinkingLevelModel>[0],
+  model: Pick<Model, "id" | "thinkingLevelMap">,
   google: boolean,
   sameRoute: boolean,
 ) {

@@ -142,7 +142,7 @@ it.skipIf(!isLiveTestEnabled() || !model || process.platform === "win32")(
         await page.goto(url.href);
         await page.getByRole("button", { name: "Copy memories…", exact: true }).click();
         await page.getByRole("button", { name: "Copy to Knowledge", exact: true }).click();
-        // Start resolves after tool preflight, session creation and chat.send admission.
+        // Copy resolves after tool preflight, session creation and chat.send admission.
         const dialog = page.getByRole("dialog");
         const rejected = dialog.locator(".knowledge-dialog-feedback.knowledge-error");
         await vi.waitFor(
@@ -185,17 +185,29 @@ it.skipIf(!isLiveTestEnabled() || !model || process.platform === "win32")(
         expect(instance.child?.pid).not.toBe(oldPid);
         console.log("Replacement Gateway started without another import request");
         observer = await connect();
-        await vi.waitFor(
-          async () => {
-            expect(completedFiles()).toEqual(expected);
-            expect(await findSession()).toMatchObject({
-              key: session.key,
-              status: "done",
-              hasActiveRun: false,
-            });
-          },
-          { timeout: 180_000, interval: 750 },
-        );
+        let completed: string[] = [];
+        await vi
+          .waitFor(
+            async () => {
+              completed = completedFiles();
+              expect(completed).toEqual(expected);
+              expect(await findSession()).toMatchObject({
+                key: session.key,
+                status: "done",
+                hasActiveRun: false,
+              });
+            },
+            { timeout: 180_000, interval: 750 },
+          )
+          .catch(async (error: unknown) => {
+            const row = await findSession().catch(() => undefined);
+            console.error(
+              `Memory import completed ${completed.length}/${expected.length} files: ` +
+                `expected=${JSON.stringify(expected)} completed=${JSON.stringify(completed)} ` +
+                `hasActiveRun=${row?.hasActiveRun ?? "unknown"} status=${row?.status ?? "unknown"}`,
+            );
+            throw error;
+          });
         const lastSave = await observer.request<{ ok: boolean; result: { hits: unknown[] } }>(
           "plugins.sessionAction",
           {

@@ -201,7 +201,7 @@ async function inspect(
       }
       const actual = stat.isSymbolicLink() ? await fs.stat(inspected, { bigint: true }) : stat;
       if (
-        (!shared.has(file) || linkedDropIn) &&
+        !shared.has(file) &&
         !(linkedDropIn && actual.uid === 0n) &&
         actual.uid !== BigInt(process.geteuid?.() ?? -1)
       ) {

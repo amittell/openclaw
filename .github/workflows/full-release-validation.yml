@@ -1034,7 +1034,10 @@ jobs:
           set -euo pipefail
           # Keep trusted setup files outside the target's untracked-source scan.
           mv .release-harness "$RUNNER_TEMP/source-preflight-harness"
-          pnpm check:test-mock-exports --base "$TARGET_SHA"
+          has_mock_check="$(node -p 'Boolean(require("./package.json").scripts?.["check:test-mock-exports"])')"
+          if [[ "$has_mock_check" == "true" ]]; then
+            pnpm check:test-mock-exports --base "$TARGET_SHA"
+          fi
 
       - name: Enforce target compatibility readiness
         if: needs.resolve_target.outputs.plugin_compatibility_required == 'true'
@@ -1727,6 +1730,9 @@ jobs:
               ;;
             npm-telegram)
               args=(-f package_spec="$PACKAGE_SPEC" -f harness_ref="$TARGET_SHA" -f provider_mode="$PROVIDER_MODE")
+              if [[ "${BETA2_HOSTED:-false}" == true ]]; then
+                args+=(-f beta2_hosted=true)
+              fi
               if [[ -n "${SCENARIO// }" ]]; then
                 args+=(-f scenario="$SCENARIO")
               fi
@@ -1964,6 +1970,7 @@ jobs:
         id: dispatch
         env:
           GH_TOKEN: ${{ github.token }}
+          BETA2_HOSTED: ${{ github.repository == 'openclaw/openclaw' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release-ci/') && (inputs.target_context_ref == 'release/2026.12.21' || inputs.target_context_ref == 'refs/heads/release/2026.12.21') && needs.resolve_target.outputs.sha == github.sha && ((inputs.release_profile == 'beta' && (needs.resolve_target.outputs.target_version == '2026.12.21-beta.2' || needs.resolve_target.outputs.target_version == '2026.12.21-beta.3')) || (inputs.release_profile == 'stable' && needs.resolve_target.outputs.target_version == '2026.12.21')) }}
           CHILD_WORKFLOW_KIND: npm-telegram
           CHILD_WORKFLOW_REF: ${{ github.ref_name }}
           PARENT_WORKFLOW_SHA: ${{ github.sha }}
@@ -2830,11 +2837,11 @@ jobs:
         release_execution_plan,
       ]
     if: always()
-    uses: openclaw/openclaw/.github/workflows/full-release-state-watcher.yml@ec3f0296a7df35dd69c5dd544dcf1ef93a16fe0b
+    uses: openclaw/openclaw/.github/workflows/full-release-state-watcher.yml@7c2b81b8648c4e02ec43948874c645330c112c9e
     with:
       mode: decision
       source_admitted: ${{ needs.resolve_target.result == 'success' }}
-      runner_label: boat
+      runner_label: ubuntu-24.04
       fail_fast: ${{ inputs.fail_fast }}
       release_profile: ${{ inputs.release_profile }}
       rerun_group: ${{ inputs.rerun_group }}
@@ -2844,9 +2851,6 @@ jobs:
       npm_qualification_result: ${{ needs.qualify_npm_package.result }}
       plugin_npm_preparation_result: ${{ needs.prepare_plugin_npm.result }}
       docker_preparation_result: ${{ needs.prepare_docker_release.result }}
-    secrets:
-      BOAT_API_KEY: ${{ secrets.BOAT_API_KEY }}
-      BOAT_RUNNER_APP_PRIVATE_KEY: ${{ secrets.BOAT_RUNNER_APP_PRIVATE_KEY }}
 
   diagnostic_drain:
     name: Diagnostic Drain
@@ -2861,11 +2865,11 @@ jobs:
         release_execution_plan,
       ]
     if: always()
-    uses: openclaw/openclaw/.github/workflows/full-release-state-watcher.yml@ec3f0296a7df35dd69c5dd544dcf1ef93a16fe0b
+    uses: openclaw/openclaw/.github/workflows/full-release-state-watcher.yml@7c2b81b8648c4e02ec43948874c645330c112c9e
     with:
       mode: drain
       source_admitted: ${{ needs.resolve_target.result == 'success' }}
-      runner_label: boat
+      runner_label: ubuntu-24.04
       fail_fast: ${{ inputs.fail_fast }}
       release_profile: ${{ inputs.release_profile }}
       rerun_group: ${{ inputs.rerun_group }}
@@ -2875,9 +2879,6 @@ jobs:
       npm_qualification_result: ${{ needs.qualify_npm_package.result }}
       plugin_npm_preparation_result: ${{ needs.prepare_plugin_npm.result }}
       docker_preparation_result: ${{ needs.prepare_docker_release.result }}
-    secrets:
-      BOAT_API_KEY: ${{ secrets.BOAT_API_KEY }}
-      BOAT_RUNNER_APP_PRIVATE_KEY: ${{ secrets.BOAT_RUNNER_APP_PRIVATE_KEY }}
 
   summary:
     name: Verify full validation

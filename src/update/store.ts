@@ -9,6 +9,7 @@ import { visitDirectoryTreeStrictSync } from "../infra/directory-walk.js";
 import { hasErrnoCode, ignoreMissingPath } from "../infra/errno.js";
 import { resolveGitReleasePrefix, servingGitReleaseSlot } from "../infra/git-release-paths.js";
 import { readJsonIfExists } from "../infra/json-files.js";
+import { resolveOpenClawPackageRootSync } from "../infra/openclaw-root.js";
 import { collectPackageReleases } from "../infra/package-release-retention.js";
 import { readPackageReleaseSlotSync } from "../infra/package-release-slot-path.js";
 import {
@@ -54,9 +55,7 @@ export type UpdateLock = {
 
 export const resolvePrefix = resolveGitReleasePrefix;
 
-export async function hasReleaseUpdateOwner(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> {
+export async function hasReleaseUpdateOwner(env = process.env) {
   const prefix = resolvePrefix(env);
   const selected = readPackageReleaseSlotSync(servingGitReleaseSlot(prefix));
   return Boolean(selected) || (await readTrial(prefix))?.v === 2;
@@ -271,11 +270,19 @@ export async function switchLink(target: string, prefix = resolvePrefix()): Prom
   });
 }
 
-export async function collectReleases(prefix = resolvePrefix()) {
+export async function collectReleases(
+  prefix = resolvePrefix(),
+  options: { env?: NodeJS.ProcessEnv; keep?: readonly string[]; reclaimSurplus?: boolean } = {},
+) {
   const trial = await readTrial(prefix);
+  const { env, keep = [], reclaimSurplus } = options;
+  const targets = trial ? [trial.target, trial.previous].map((p) => path.resolve(prefix, p)) : [];
+  const updater = reclaimSurplus && resolveOpenClawPackageRootSync({ moduleUrl: import.meta.url });
   return collectPackageReleases({
     prefix,
+    env,
     slot: path.join(prefix, "openclaw"),
-    keep: trial ? [trial.target, trial.previous].map((target) => path.resolve(prefix, target)) : [],
+    keep: [...keep, ...targets, ...(updater ? [updater] : [])],
+    reclaimSurplus: Boolean(reclaimSurplus && trial?.v === 2),
   });
 }

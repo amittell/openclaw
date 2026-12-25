@@ -9,12 +9,7 @@ import { asOptionalRecord, isRecord } from "openclaw/plugin-sdk/string-coerce-ru
 import { DEFAULT_CAPTURE_MAX_CHARS, DEFAULT_RECALL_MAX_CHARS } from "./memory-policy-data.js";
 
 type ProducedMemoryConfig = ReturnType<typeof memoryConfigSchema.parse>;
-type OptionalMemoryFields =
-  | "dreaming"
-  | "dbPath"
-  | "autoCapture"
-  | "autoRecall"
-  | "ownerRecallInGroups";
+type OptionalMemoryFields = "dbPath" | "autoCapture" | "autoRecall" | "ownerRecallInGroups";
 // `fallbackBaseUrl` is an optional secondary OpenAI-compatible endpoint. When set, the embedder
 // fails over to it if the primary baseUrl is unreachable (client-side failover; see
 // OpenAiCompatibleEmbeddings).
@@ -150,7 +145,6 @@ export const memoryConfigSchema = {
       cfg,
       [
         "embedding",
-        "dreaming",
         "dbPath",
         "autoCapture",
         "autoRecall",
@@ -212,11 +206,6 @@ export const memoryConfigSchema = {
       }
     }
 
-    const dreaming = cfg.dreaming;
-    if (dreaming !== undefined && !isRecord(dreaming)) {
-      throw new Error("dreaming config must be an object");
-    }
-
     let storageOptions: Record<string, string> | undefined;
     const storageOpts = cfg.storageOptions;
     if (storageOpts !== undefined && storageOpts !== null) {
@@ -239,7 +228,6 @@ export const memoryConfigSchema = {
             : undefined,
         dimensions,
       },
-      dreaming,
       dbPath: configuredDbPath(cfg.dbPath),
       autoCapture: cfg.autoCapture === true,
       autoRecall: cfg.autoRecall !== false,

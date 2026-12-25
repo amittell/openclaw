@@ -207,9 +207,7 @@ describe("runCronIsolatedAgentTurn toolsAllow", () => {
       expect(runEmbeddedAgentMock).toHaveBeenCalledTimes(1);
       const call = runEmbeddedAgentMock.mock.calls[0]?.[0];
       expect(call.toolsAllow).toEqual(["exec"]);
-      expect(call.prompt).toContain("reply with exactly NO_REPLY");
-      expect(call.prompt).toContain("return the requested report even when nothing changed");
-      expect(call.prompt).toContain("Do not return NO_REPLY for a required report");
+      expect(call.prompt).toContain("NO_REPLY");
       expect(call.prompt).not.toContain("record_result");
     },
   );

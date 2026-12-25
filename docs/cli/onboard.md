@@ -15,20 +15,14 @@ bare `openclaw setup` for system-agent chat. `openclaw setup --baseline` only
 writes the baseline config/workspace.
 
 <CardGroup cols={2}>
-  <Card title="CLI onboarding hub" href="/start/wizard" icon="rocket">
-    Walkthrough of the interactive CLI flow.
-  </Card>
-  <Card title="Onboarding overview" href="/start/onboarding-overview" icon="map">
-    How OpenClaw onboarding fits together.
+  <Card title="Onboarding" href="/start/onboarding" icon="rocket">
+    CLI, macOS app, and Linux app first-run setup.
   </Card>
   <Card title="CLI setup reference" href="/start/wizard-cli-reference" icon="book">
     Outputs, internals, and per-step behavior.
   </Card>
   <Card title="CLI automation" href="/start/wizard-cli-automation" icon="terminal">
     Non-interactive flags and scripted setups.
-  </Card>
-  <Card title="macOS app onboarding" href="/start/onboarding" icon="apple">
-    Onboarding flow for the macOS menu bar app.
   </Card>
 </CardGroup>
 
@@ -118,7 +112,7 @@ instead of writing `auth-profiles.json` or modifying SQLite directly.
   (`--flow import`, `--import-from`, `--import-source`) is rejected. If an agent
   roster already exists the run stops and points at
   `openclaw agents team create`. See
-  [CLI onboarding hub](/start/wizard#choose-one-agent-or-a-team) for the team
+  [Onboarding](/start/onboarding#choose-one-agent-or-a-team) for the team
   prompts, completion checks, and recovery.
 - `--flow quickstart`: opens the classic wizard with minimal prompts, uses
   a generated Gateway secret by default, without asking you to choose token or
@@ -196,7 +190,7 @@ tools: Claude Code auto-memory, Codex consolidated memories, and Hermes memory
 files. When it finds any, one page offers to copy them into the agent workspace
 under `memory/imports/` for indexed recall. Nothing is imported without
 confirmation, previously imported files are skipped, and you can always import
-later from the Control UI [Memory import page](/web/control-ui), which offers
+later from the Control UI [Memory import page](/web/control-ui/settings#import-agent-memory), which offers
 the same memory-only scope. (A full [`openclaw migrate`](/cli/migrate) run is
 broader: it can also import config, skills, and credentials.) The classic
 wizard shows the same page after it prepares the workspace.
@@ -462,6 +456,7 @@ openclaw onboard --non-interactive --accept-risk --skip-health \
 ### Local gateway health
 
 - Unless you pass `--skip-health`, onboarding waits for a reachable local gateway before exiting successfully.
+- In interactive setup, if the service install or restart you requested with `--install-daemon` fails, setup leaves the recovery steps on screen and exits with code 1. Terminal chat stays closed even if an older Gateway still responds.
 - `--install-daemon` starts the managed gateway install path first. With no daemon flag, a local gateway must already be running (for example `openclaw gateway run`).
 - Explicit `--skip-daemon` or `--no-install-daemon` performs one reachability check without waiting for Gateway startup. If none is listening, setup reports that the gateway was not started and exits successfully; a reachable but unhealthy gateway still fails the health check.
 - `--skip-health` skips the wait if you only want config/workspace/bootstrap writes in automation.
@@ -523,8 +518,6 @@ Token-based model auth (used with `--auth-choice token`):
 | `--token-expires-in <duration>` | Optional token expiry duration (e.g. `365d`, `12h`)                                                                         |
 
 Cloudflare AI Gateway: `--cloudflare-ai-gateway-account-id <id>`, `--cloudflare-ai-gateway-gateway-id <id>`.
-
-In interactive setup, if the service install or restart you requested with `--install-daemon` fails, setup leaves the recovery steps on screen and exits with code 1. Terminal chat stays closed even if an older Gateway still responds.
 
 Daemon install control: `--no-install-daemon` / `--skip-daemon` (aliases; skip gateway service install), `--daemon-runtime <node|bun>` (default: `node`). Bun 1.4.4+ with WAL-reset-safe `node:sqlite` is an explicit opt-in; Node remains recommended.
 

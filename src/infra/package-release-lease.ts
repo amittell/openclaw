@@ -7,7 +7,7 @@ import { resolveOpenClawPackageRootSync } from "./openclaw-root.js";
 import {
   PACKAGE_RELEASES_DIR,
   packageReleasePrefixOfRoot,
-  resolvePackageReleaseSlotForRootSync,
+  readPackageReleaseSlotSync,
 } from "./package-release-slot-path.js";
 
 export function packageReleaseLeaseDir(releasesDir: string, id: string): string {
@@ -46,9 +46,26 @@ export function readPackageReleaseLeases(
 
 const NO_LEASE = () => {};
 
+function retainedReleasePrefix(runningRoot: string): string | null {
+  const root = fsSync.realpathSync.native(runningRoot);
+  const releasePrefix = packageReleasePrefixOfRoot(root);
+  if (!releasePrefix || path.basename(releasePrefix).startsWith(".")) {
+    return null;
+  }
+  const releasesDir = path.dirname(releasePrefix);
+  const prefix = path.dirname(releasesDir);
+  const slot = readPackageReleaseSlotSync(path.join(prefix, path.relative(releasePrefix, root)));
+  return slot &&
+    path.join(slot.prefix, PACKAGE_RELEASES_DIR) === releasesDir &&
+    path.join(releasePrefix, path.relative(slot.prefix, slot.slot)) === root &&
+    fsSync.statSync(releasePrefix).uid === fsSync.statSync(slot.prefix).uid
+    ? releasePrefix
+    : null;
+}
+
 function acquirePackageReleaseLease(runningRoot: string): () => void {
-  const releasePrefix = packageReleasePrefixOfRoot(fsSync.realpathSync.native(runningRoot));
-  if (!releasePrefix || !resolvePackageReleaseSlotForRootSync(runningRoot)) {
+  const releasePrefix = retainedReleasePrefix(runningRoot);
+  if (!releasePrefix) {
     return NO_LEASE;
   }
   const releasesDir = path.dirname(releasePrefix);
@@ -71,7 +88,6 @@ export function holdPackageReleaseLeaseForModule(moduleUrl: string): void {
   } catch {}
 }
 
-// Every process that loads code from a release holds its lease until exit; a dead holder's lease is stale.
 export function holdPackageReleaseLease(runningRoot: string): void {
   try {
     const release = acquirePackageReleaseLease(runningRoot);

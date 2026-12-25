@@ -9,6 +9,7 @@ import {
   withOpenClawAgentDatabaseRuntime,
 } from "../../state/openclaw-agent-db.js";
 import type { AgentDatabaseExecutionFileIdentity } from "../../state/openclaw-agent-execution-contract.js";
+import { toAgentExecutionConstraints } from "../../state/openclaw-agent-execution-scope.js";
 import { captureOpenClawAgentDatabaseExecution } from "../../state/openclaw-agent-execution.js";
 import { prepareSessionMetaPatch } from "./metadata.js";
 import type {
@@ -75,6 +76,7 @@ import {
   type SessionSourceAssertion,
 } from "./session-source-authority.js";
 import { resolveSessionStorePathForScope } from "./session-store-path.js";
+import { captureSessionWriteCaller } from "./session-write-caller.js";
 import type { InternalSessionEntry as SessionEntry } from "./types.js";
 import { mergeSessionEntry } from "./types.js";
 
@@ -200,6 +202,7 @@ async function patchSessionEntryInScope(
   if (memory) {
     return (await memory).entry;
   }
+  const caller = captureSessionWriteCaller();
   const storePath = resolveSessionStorePathForScope(scope);
   return withPreparedSqliteScope(
     scope,
@@ -209,6 +212,7 @@ async function patchSessionEntryInScope(
       }
       assertCanonicalSessionKeyWrite(resolved.sessionKey, resolved.agentId);
       return patchSqliteSessionEntrySnapshot({
+        caller,
         operationLabel: "session-entry.patch",
         validateCanonicalKeys: options.replaceEntry !== true,
         options,
@@ -280,6 +284,7 @@ async function patchSessionEntryTargetInScope(
   if (memory) {
     return (await memory).entry;
   }
+  const caller = captureSessionWriteCaller();
   const source = scope.readSource;
   const target = {
     agentId: scope.agentId,
@@ -290,6 +295,7 @@ async function patchSessionEntryTargetInScope(
   const storePath = source?.path ?? resolveSessionStorePathForScope(target);
   const patch = (resolved: ResolvedSqliteScope, sharedWriteReserved = false) =>
     patchSqliteSessionEntrySnapshot({
+      caller,
       operationLabel: "session-entry-target.patch",
       capturedSource: source,
       validateCanonicalKeys: true,
@@ -401,11 +407,21 @@ async function patchSqliteSessionEntrySnapshot(
       : operation();
   };
   let writtenSource: AgentDatabaseExecutionFileIdentity | undefined;
-  const creatingExecution =
-    useWorker && !options.retainedExecution && targetIdentity.key.startsWith("path:")
-      ? captureOpenClawAgentDatabaseExecution(databaseOptions, {
-          expectedCreationIdentity: targetIdentity,
-        })
+  // Shutdown retires idle workers after each write. Hold the file-bound execution
+  // while lifecycle patches queue so overlapping writes share one generation.
+  const shutdownLifecycle =
+    typeof params.update !== "function" &&
+    params.update.kind === "lifecycle" &&
+    params.update.lifecycle.gatewayShutdown &&
+    typeof captured?.databaseIdentity === "string";
+  const queuedExecution =
+    useWorker &&
+    !options.retainedExecution &&
+    (targetIdentity.key.startsWith("path:") || shutdownLifecycle)
+      ? captureOpenClawAgentDatabaseExecution(
+          databaseOptions,
+          toAgentExecutionConstraints(targetIdentity),
+        )
       : undefined;
   const workerPatch = (source: PreparedSessionSourceAuthority, assertSource?: () => void) =>
     patchSessionEntryInWorker({
@@ -423,7 +439,7 @@ async function patchSqliteSessionEntrySnapshot(
       },
       shouldCommit: options.shouldCommit,
       preparedSource: source,
-      retainedExecution: options.retainedExecution ?? creatingExecution,
+      retainedExecution: options.retainedExecution ?? queuedExecution,
       reduction:
         typeof params.update === "function"
           ? undefined
@@ -576,7 +592,7 @@ async function patchSqliteSessionEntrySnapshot(
       return runWithSessionSourceScope(sourceAssertion, patchNative, { checkAfter: false });
     },
     params.operationLabel,
-    undefined,
+    { caller: params.caller },
     params.sharedWriteReserved || options.retainedExecution || (useWorker && !sourceAssertion)
       ? "foreground-reentrant"
       : "foreground",
@@ -586,7 +602,7 @@ async function patchSqliteSessionEntrySnapshot(
   try {
     committed = await pendingCommit;
   } finally {
-    await creatingExecution?.release();
+    await queuedExecution?.release();
   }
   if (writtenSource) {
     kickSessionEntryMaintenanceAfterWrite({

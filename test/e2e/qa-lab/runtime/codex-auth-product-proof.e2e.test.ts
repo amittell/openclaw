@@ -137,26 +137,47 @@ function chatgptAccessToken(accountId: string): string {
   ].join(".");
 }
 
-async function waitForAssistantHistory(testInstance: OpenClawTestInstance, sessionKey: string) {
+async function waitForAssistantHistory(testInstance: OpenClawTestInstance, expected: string) {
   const client = await connectGatewayStatusClient(testInstance);
   try {
-    await vi.waitFor(
+    return await vi.waitFor(
       async () => {
-        const history = await client.request<GatewayHistory>(
-          "chat.history",
-          { agentId: "main", sessionKey, limit: 50 },
-          { timeoutMs: 5_000 },
+        const result = await client.request<{
+          sessions?: Array<{ key?: unknown }>;
+        }>("sessions.list", { limit: 20 });
+        const sessionKeys = (result.sessions ?? []).flatMap((session) =>
+          typeof session.key === "string" ? [session.key] : [],
         );
-        const messages = Array.isArray(history.messages) ? history.messages : [];
-        expect(
-          messages.some(
-            (message) =>
-              isRecord(message) &&
-              message.role === "assistant" &&
-              JSON.stringify(message).includes(PRODUCT_OUTPUT),
-          ),
-          `waiting for assistant history text ${PRODUCT_OUTPUT} in ${sessionKey}`,
-        ).toBe(true);
+        const histories = await Promise.allSettled(
+          sessionKeys.map(async (sessionKey) => ({
+            history: await client.request<GatewayHistory>(
+              "chat.history",
+              { agentId: "main", sessionKey, limit: 50 },
+              { timeoutMs: 5_000 },
+            ),
+            sessionKey,
+          })),
+        );
+        for (const entry of histories) {
+          if (entry.status === "fulfilled") {
+            const { history, sessionKey } = entry.value;
+            const messages = Array.isArray(history.messages) ? history.messages : [];
+            if (
+              messages.some(
+                (message) =>
+                  isRecord(message) &&
+                  message.role === "assistant" &&
+                  JSON.stringify(message).includes(expected),
+              )
+            ) {
+              return { history, sessionKey };
+            }
+          }
+        }
+        const failed = histories.filter((entry) => entry.status === "rejected").length;
+        throw new Error(
+          `waiting for assistant history text ${expected}; ${failed}/${sessionKeys.length} history reads failed`,
+        );
       },
       { interval: 100, timeout: REQUEST_TIMEOUT_MS },
     );
@@ -314,7 +335,7 @@ describe("Codex auth product proof", () => {
         const login = await waitForRequest(appServerLog, requestLog, "account/login/start", signal);
         expect(login.params).toMatchObject(EXPECTED_LOGIN);
         expectRequestOrder(appServerLog.read(), "account/login/start", "turn/start");
-        await waitForAssistantHistory(instance, "agent:main:main");
+        await waitForAssistantHistory(instance, PRODUCT_OUTPUT);
       } finally {
         client.stop();
       }
@@ -326,19 +347,18 @@ describe("Codex auth product proof", () => {
     { timeout: 180_000 },
     async ({ signal }) => {
       instance = await createAuthGateway();
-
-      // Isolated hooks delete their run session on success, racing the history assertion.
-      const hookKey = "hook:qa-codex-auth-product-proof";
+      const sessionKey = "hook:qa-codex-auth";
       const config: OpenClawConfig = JSON.parse(await fs.readFile(instance.configPath, "utf8"));
       await instance.state.writeConfig({
         ...config,
         hooks: {
           ...config.hooks,
-          defaultSessionKey: hookKey,
           allowRequestSessionKey: true,
-          allowedSessionKeyPrefixes: [hookKey],
+          defaultSessionKey: sessionKey,
+          allowedSessionKeyPrefixes: [sessionKey],
         },
       });
+
       const requestLog = instance.state.path("codex-auth-app-server.jsonl");
       instance.env.OPENCLAW_QA_CODEX_AUTH_APP_SERVER_LOG = requestLog;
       const appServerLog = createJsonlRequestTailer<AppServerLogEntry>(requestLog);
@@ -355,7 +375,7 @@ describe("Codex auth product proof", () => {
           message: `Reply with ${PRODUCT_OUTPUT}.`,
           name: "Codex auth product proof",
           sessionMode: "persistent",
-          sessionKey: hookKey,
+          sessionKey,
           deliver: false,
         },
         { Authorization: `Bearer ${instance.hookToken}` },
@@ -372,7 +392,8 @@ describe("Codex auth product proof", () => {
 
       await waitForRequest(appServerLog, requestLog, "turn/start", signal);
       expectRequestOrder(appServerLog.read(), "thread/start", "turn/start");
-      await waitForAssistantHistory(instance, `agent:main:${hookKey}`);
+      const reply = await waitForAssistantHistory(instance, PRODUCT_OUTPUT);
+      expect(reply.sessionKey).toBe(`agent:main:${sessionKey}`);
 
       const usageRequestLog = instance.state.path("codex-auth-usage-app-server.jsonl");
       const usageLog = createJsonlRequestTailer<AppServerLogEntry>(usageRequestLog);
@@ -547,15 +568,13 @@ describe("Codex auth product proof", () => {
       expect(JSON.stringify(failedHistory)).not.toContain(MISSING_PROFILE_ID);
       expect(JSON.stringify(failedHistory)).not.toContain("Codex app-server auth profile");
 
-      const failureMethods = failureAppServerLog
-        .read()
-        .flatMap((entry) => (typeof entry.method === "string" ? [entry.method] : []));
-      const operationalMethods = failureMethods.filter(
-        (method) => method !== "initialize" && method !== "initialized",
-      );
-      expect(
-        operationalMethods.filter((method) => method !== "model/list" && method !== "account/read"),
-      ).toEqual([]);
+      for (const { method, params } of failureAppServerLog.read()) {
+        if (method === "config/read") {
+          expect(params).toEqual({ includeLayers: false, cwd: "." });
+        } else if (typeof method === "string") {
+          expect(["initialize", "initialized", "model/list", "account/read"]).toContain(method);
+        }
+      }
     },
   );
 });

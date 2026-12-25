@@ -270,6 +270,9 @@ async function runIsolatedCompletionOwned(
           "The check requires the selected host credential and model.",
         );
       }
+      if (request.onWebSearchResults && cliOwner !== "claude-cli") {
+        throw new IsolatedCompletionError("unsupported", "Native web search requires Claude CLI.");
+      }
       if (cliOwner) {
         return await withTempWorkspace(
           { rootDir: resolvePreferredOpenClawTmpDir(), prefix: "openclaw-isolated-completion-" },
@@ -329,7 +332,11 @@ async function runIsolatedCompletionOwned(
                   assertCurrent: request.assertCurrent,
                   mapOperatorAuthorizationError: request.mapOperatorAuthorizationError,
                   executionMode: "side-question",
-                  cliToolAvailability: { native: [], openClaw: [] },
+                  cliToolAvailability: {
+                    native: request.onWebSearchResults ? ["WebSearch"] : [],
+                    openClaw: [],
+                  },
+                  onWebSearchResults: request.onWebSearchResults,
                   disableTools: true,
                   disableCliLiveSession: true,
                   cleanupCliLiveSessionOnRunEnd: true,
@@ -597,6 +604,8 @@ async function runIsolatedCompletionOwned(
                   harness.runIsolatedCompletionV2!({
                     ...commonParams,
                     ...execution,
+                    purpose: request.purpose,
+                    allowProcessReuse: request.operatorAuthority === undefined,
                     onResult,
                     assertCurrent: execution.assertCurrent,
                     timeoutMs: remainingTimeoutMs(),

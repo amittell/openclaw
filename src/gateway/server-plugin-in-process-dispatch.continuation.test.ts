@@ -18,6 +18,7 @@ import {
   captureGatewayDeviceRevocation,
   invalidateGatewayDeviceRevocation,
 } from "./device-revocation.js";
+import { gatewayWithRole } from "./operator-role.test-support.js";
 import * as operatorCapture from "./operator-run-authority.js";
 import { retainGatewayOperatorRun } from "./operator-run-cancellation.js";
 import { createOperatorRecoveryFixture } from "./operator-run-recovery.test-support.js";
@@ -365,18 +366,11 @@ describe("typed in-process agent continuation authorization", () => {
         const context = createContext();
         context.getRuntimeConfig = () => ({
           agents: { entries: { main: {} } },
-          gateway: {
-            roles: {
-              default: "limited",
-              definitions: {
-                limited: {
-                  sessions: { others: "none" },
-                  agents: ["guest"],
-                  scopes: ["operator.write"],
-                },
-              },
-            },
-          },
+          gateway: gatewayWithRole("limited", {
+            sessions: { others: "none" },
+            agents: ["guest"],
+            scopes: ["operator.write"],
+          }),
         });
         setRuntimeConfigSnapshot(context.getRuntimeConfig());
         const sessionKey = "agent:main:requester";

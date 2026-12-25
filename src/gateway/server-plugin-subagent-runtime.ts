@@ -331,6 +331,7 @@ export function createGatewaySubagentRuntime(
                     prompt: params.message,
                     tools: [],
                     forkModel: "latest-turn",
+                    ...(pluginId === "advisor" ? { sideForkHistory: "recent" as const } : {}),
                     cfg,
                     agentId,
                     agentDir: resolveAgentDir(cfg, agentId),
@@ -364,7 +365,7 @@ export function createGatewaySubagentRuntime(
                           cacheReadTokens: usage.cacheRead,
                           cacheWriteTokens: usage.cacheWrite,
                           totalTokens: usage.total,
-                          costUsd: usage.cost?.total,
+                          costUsd: usage.costStatus === "partial" ? undefined : usage.cost?.total,
                         },
                       }
                     : {}),

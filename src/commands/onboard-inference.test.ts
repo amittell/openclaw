@@ -6,6 +6,7 @@ import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import * as cliCredentials from "../agents/cli-credentials.js";
 import * as facadeRuntime from "../plugin-sdk/facade-runtime.js";
 import * as probes from "../system-agent/probes.js";
+import { unstubEnvsAndRestoreMocks } from "../test-utils/mock-cleanup.js";
 import { detectInferenceBackends } from "./onboard-inference.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
@@ -53,10 +54,7 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-});
+afterEach(unstubEnvsAndRestoreMocks);
 
 function probeDeps(found: Record<string, boolean>) {
   return async (command: string): Promise<probes.LocalCommandProbe> => ({

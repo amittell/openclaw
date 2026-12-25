@@ -70,7 +70,6 @@ function selection(provider: string, model: string, runtime: string, profile: st
       providerOverride: provider,
       modelOverride: model,
       agentRuntimeOverride: runtime,
-      agentRuntimeOverrideSource: "user" as const,
       authProfileOverride: profile,
     },
     expectedTitleSelection: {

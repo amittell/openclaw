@@ -1,20 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import JSZip from "jszip";
+import { gzip } from "libdeflate";
 import { Header } from "tar/raw";
 import { afterEach, expect, it, vi } from "vitest";
 import * as npm from "../../scripts/npm-prepared-bundle.mjs";
 import { validatePreflightManifest } from "../../scripts/release-candidate-checklist.mts";
 import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 import { fixtureGit } from "./release-publish.test-support.js";
-
-vi.mock("node:zlib", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:zlib")>();
-  return { ...actual, gzipSync: vi.fn(actual.gzipSync) };
-});
 
 const pnpmPack = vi.hoisted(() => ({
   calls: [] as Array<{ args: string[]; cwd?: string; env: NodeJS.ProcessEnv }>,
@@ -604,15 +600,36 @@ it.each([false, true])(
   },
 );
 
-it.each(["content", "mode", "link", "duplicate", "malformed"])(
+it("seals the level 12 gzip for an already ordered core tarball", () => {
+  const fixture = packageSourceFixture("2026.8.33");
+  let original = Buffer.alloc(0);
+  const prepared = npm.prepareNpmPackageBundle({
+    ...fixture,
+    runRootPack(directory: string, destination: string) {
+      packSourcePackage(directory, destination);
+      const path = join(destination, "openclaw-2026.8.33.tgz");
+      original = gzipSync(gunzipSync(readFileSync(path)), { level: 0 });
+      writeFileSync(path, original);
+    },
+  });
+  const packed = readFileSync(join(fixture.outputDir, prepared.tarballName));
+  expect(packed).toEqual(Buffer.from(gzip(gunzipSync(original), 12)));
+  expect(packed.length).toBeLessThan(original.length);
+  expect(gunzipSync(packed)).toEqual(gunzipSync(original));
+  expect(prepared.tarballSha256).toBe(hash(packed));
+});
+
+it.each(["content", "mode", "link", "duplicate", "malformed", "larger"])(
   "protects the original core tarball when recompression yields %s",
   (scenario) => {
     const fixture = packageSourceFixture("2026.8.33");
     const path = join(fixture.outputDir, "openclaw-2026.8.33.tgz");
     let original = Buffer.alloc(0);
+    let candidate: Buffer;
     const prepare = () =>
       npm.prepareNpmPackageBundle({
         ...fixture,
+        gzipCore: () => candidate,
         runRootPack(directory: string, destination: string) {
           packSourcePackage(directory, destination);
           const tar = gunzipSync(readFileSync(path));
@@ -649,7 +666,7 @@ it.each(["content", "mode", "link", "duplicate", "malformed"])(
             }).encode(link);
             return Buffer.concat([
               inventory,
-              ...(change === "original" ? [omitted] : []),
+              ...(scenario !== "larger" && change === "original" ? [omitted] : []),
               file,
               link,
               ...(change === "duplicate" ? [file] : []),
@@ -658,24 +675,67 @@ it.each(["content", "mode", "link", "duplicate", "malformed"])(
           };
           original = gzipSync(archive("original"), { level: 0 });
           writeFileSync(path, original);
-          const candidate = gzipSync(archive(scenario));
+          candidate =
+            scenario === "larger"
+              ? Buffer.concat([original, Buffer.alloc(16)])
+              : gzipSync(archive(scenario));
           if (scenario === "malformed") {
             candidate[0] = 0;
           }
-          vi.mocked(gzipSync).mockReturnValueOnce(candidate);
         },
       });
-    expect(prepare).toThrow(
-      scenario === "malformed"
-        ? /incorrect header check/i
-        : /changed core tarball|duplicate tar entry/i,
-    );
-    expect(existsSync(join(fixture.outputDir, "package-bundle.json"))).toBe(false);
+    if (scenario === "larger") {
+      expect(prepare().tarballSha256).toBe(hash(original));
+    } else {
+      expect(prepare).toThrow(
+        scenario === "malformed"
+          ? /incorrect header check/i
+          : /changed core tarball|duplicate tar entry/i,
+      );
+      expect(existsSync(join(fixture.outputDir, "package-bundle.json"))).toBe(false);
+    }
     expect(readFileSync(path)).toEqual(original);
   },
 );
 
-it("drops bundled type and map files unless the package inventory lists them", () => {
+it("packs repeated core files together without changing any file", () => {
+  const fixture = packageSourceFixture("2026.8.33");
+  const icon = randomBytes(20_000);
+  const files = { "a.png": icon, "b.bin": randomBytes(40_000), "c.png": icon };
+  let originalBytes = 0;
+  const prepared = npm.prepareNpmPackageBundle({
+    ...fixture,
+    runRootPack(directory: string, destination: string) {
+      const staging = tempDirs.make("npm-package-staging-");
+      mkdirSync(join(staging, "package"));
+      copyFileSync(join(directory, "package.json"), join(staging, "package/package.json"));
+      for (const [name, contents] of Object.entries(files)) {
+        writeFileSync(join(staging, "package", name), contents);
+      }
+      const path = join(destination, "openclaw-2026.8.33.tgz");
+      const names = ["package.json", ...Object.keys(files)].map((name) => `package/${name}`);
+      execFileSync("tar", ["-czf", path, "-C", staging, ...names], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+      originalBytes = readFileSync(path).length;
+    },
+  });
+  const path = join(fixture.outputDir, prepared.tarballName);
+  const names = execFileSync("tar", ["-tzf", path], { encoding: "utf8" }).trim().split("\n");
+  expect(names).toEqual([
+    "package/package.json",
+    "package/a.png",
+    "package/c.png",
+    "package/b.bin",
+  ]);
+  for (const [name, contents] of Object.entries(files)) {
+    expect(execFileSync("tar", ["-xzOf", path, `package/${name}`]).equals(contents)).toBe(true);
+  }
+  expect(readFileSync(path).length).toBeLessThan(originalBytes - 15_000);
+  expect(prepared.tarballSha256).toBe(hash(readFileSync(path)));
+});
+
+it("trims only unlisted third-party development files even when recompression is larger", () => {
   const fixture = packageSourceFixture("2026.8.33");
   const files = [
     "dist/index.d.ts",
@@ -688,6 +748,7 @@ it("drops bundled type and map files unless the package inventory lists them", (
   ];
   const prepared = npm.prepareNpmPackageBundle({
     ...fixture,
+    gzipCore: (tar: Buffer) => gzipSync(tar, { level: 0 }),
     runRootPack(directory: string, destination: string) {
       const staging = tempDirs.make("npm-package-staging-");
       const add = (name: string, contents: Buffer | string) => {

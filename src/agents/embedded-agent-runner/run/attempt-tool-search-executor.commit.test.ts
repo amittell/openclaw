@@ -41,12 +41,6 @@ import type { AnyAgentTool } from "../../tools/common.js";
 import { readAttemptNestedToolActivity } from "./attempt-nested-tool-activity.js";
 import { createSubscribedToolSearchExecutor } from "./attempt-tool-search-executor.js";
 
-const callGatewayToolMock = vi.hoisted(() => vi.fn());
-vi.mock("../../tools/gateway.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../tools/gateway.js")>()),
-  callGatewayTool: callGatewayToolMock,
-}));
-
 afterEach(() => vi.restoreAllMocks());
 
 it.each(["accepted", "rejected", "superseded"] as const)(
@@ -346,11 +340,13 @@ it("rejects unsuccessful or unfinished reads on either side of result middleware
 });
 
 async function createNodeShellResult(exitCode: number, receipt: ShellCallReceipt) {
-  callGatewayToolMock.mockResolvedValueOnce({
-    payload: { success: exitCode === 0, exitCode, stdout: "synthetic output", stderr: "" },
-  });
   const result = await dispatchNodeSystemRun({
-    invoke: { nodeId: "synthetic-node", command: "system.run" },
+    invoke: async () => ({
+      success: exitCode === 0,
+      exitCode,
+      stdout: "synthetic output",
+      stderr: "",
+    }),
     request: {
       command: "synthetic-command",
       workdir: "/workspace/synthetic",

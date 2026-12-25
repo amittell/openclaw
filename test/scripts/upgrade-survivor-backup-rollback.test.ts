@@ -1,18 +1,10 @@
 import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { brotliCompressSync } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 import { resolveTestNodeExecPath } from "../../src/test-utils/node-process.js";
-import { embedTrajectoryLogsInSnapshot } from "../../src/trajectory/runtime-log-source.worker.js";
-import { copyTrajectoryLogForRepair, encodeLogRecord } from "../../src/trajectory/runtime-log.js";
 import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 import { readJson, runProcess, writeJson } from "./upgrade-survivor-shard.test-support.js";
 
@@ -33,26 +25,18 @@ const browserWarning = {
   message:
     "Legacy Browser Relay Authentication is enabled (browser.extensionRelay.allowLegacyAuth=true).",
 };
-const dreamingId = "4a2712d4-feee-435b-9dcb-21a8bfcb24f6";
-const dreamingWarning = {
+const cronWarning = {
   checkId: "core/doctor/cron-inference-accounts",
   severity: "warning",
-  requirement: "cron-inference-account",
-  message: `Automation Memory Dreaming Promotion (${dreamingId}): inference account was not migrated: Select the job's execution agent before adopting an inference account. Inspect available accounts with openclaw models auth list. To choose the account, run openclaw automations edit ${dreamingId} --model '<provider/model>@<profileId>'.`,
+  message: "Review the automation owner.",
 };
 
 it.skipIf(process.platform === "win32").each([
   { label: "clean", findings: [], code: 0, accepted: true },
   { label: "legacy browser", findings: [browserWarning], code: 1, accepted: true },
   {
-    label: "exact warning pair",
-    findings: [dreamingWarning, browserWarning],
-    code: 1,
-    accepted: true,
-  },
-  {
     label: "unrelated warning",
-    findings: [browserWarning, { ...dreamingWarning, message: "different" }],
+    findings: [browserWarning, { ...cronWarning, message: "different" }],
     code: 1,
     accepted: false,
   },
@@ -60,7 +44,7 @@ it.skipIf(process.platform === "win32").each([
     label: "unresolved model check",
     findings: [
       browserWarning,
-      dreamingWarning,
+      cronWarning,
       { checkId: "core/doctor/model-references", severity: "error" },
     ],
     code: 1,
@@ -68,58 +52,31 @@ it.skipIf(process.platform === "win32").each([
   },
   {
     label: "error disguised as expected warning",
-    findings: [browserWarning, { ...dreamingWarning, severity: "error" }],
+    findings: [browserWarning, { ...cronWarning, severity: "error" }],
     code: 1,
     accepted: false,
   },
-  { label: "wrong exit", findings: [browserWarning, dreamingWarning], code: 2, accepted: false },
-  {
-    label: "new Dreaming job",
-    findings: [browserWarning, dreamingWarning],
-    code: 1,
-    accepted: false,
-    baselineJobs: [],
-  },
-  {
-    label: "assigned Dreaming job",
-    findings: [browserWarning, dreamingWarning],
-    code: 1,
-    accepted: false,
-    effectiveAgentId: "ops",
-  },
+  { label: "wrong exit", findings: [browserWarning, cronWarning], code: 2, accepted: false },
   {
     label: "duplicate warning",
     findings: [browserWarning, browserWarning],
     code: 1,
     accepted: false,
   },
-])(
-  "checks the legacy Doctor gate for $label",
-  ({ findings, code, accepted, baselineJobs, effectiveAgentId }) => {
-    const root = tempDirs.make("legacy-doctor-lint-");
-    writeJson(join(root, "fixture-report.json"), { ok: code === 0, checksRun: 15, findings });
-    writeJson(join(root, "status.json"), { gateway: { version: "2026.12.2" } });
-    const dreamingJob = {
-      id: dreamingId,
-      name: "Memory Dreaming Promotion",
-      effectiveAgentId: null,
-    };
-    writeJson(join(root, "legacy-operator-baseline-cron.out"), {
-      jobs: baselineJobs ?? [dreamingJob],
-    });
-    writeJson(join(root, "legacy-operator-candidate-cron.out"), {
-      jobs: [{ ...dreamingJob, effectiveAgentId: effectiveAgentId ?? null }],
-    });
-    const source = readFileSync(runner, "utf8");
-    const doctorGate = source.slice(
-      source.indexOf("assert_legacy_operator_doctor_clean() {"),
-      source.indexOf("probe_legacy_operator_migration() {"),
-    );
-    const result = runProcess(
-      "/bin/bash",
-      [
-        "-c",
-        `set -euo pipefail
+])("checks the legacy Doctor gate for $label", ({ findings, code, accepted }) => {
+  const root = tempDirs.make("legacy-doctor-lint-");
+  writeJson(join(root, "fixture-report.json"), { ok: code === 0, checksRun: 15, findings });
+  writeJson(join(root, "status.json"), { gateway: { version: "2026.12.2" } });
+  const source = readFileSync(runner, "utf8");
+  const doctorGate = source.slice(
+    source.indexOf("assert_legacy_operator_doctor_clean() {"),
+    source.indexOf("probe_legacy_operator_migration() {"),
+  );
+  const result = runProcess(
+    "/bin/bash",
+    [
+      "-c",
+      `set -euo pipefail
 ARTIFACT_ROOT="$1"
 STATUS_JSON="$ARTIFACT_ROOT/status.json"
 COMMAND_TIMEOUT=1
@@ -130,21 +87,20 @@ openclaw_e2e_maybe_timeout() { cat "$ARTIFACT_ROOT/fixture-report.json"; return 
 ${doctorGate}
 assert_legacy_operator_doctor_clean
 `,
-        "fixture",
-        root,
-        String(code),
-      ],
-      { ...process.env, PATH: `${dirname(node)}:${process.env.PATH}` },
-      5000,
-    );
-    expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
-    expect(accepted ? result.stdout : result.stderr).toContain(
-      accepted
-        ? "Gateway serves candidate"
-        : "Doctor reported an unexpected exit/payload combination",
-    );
-  },
-);
+      "fixture",
+      root,
+      String(code),
+    ],
+    { ...process.env, PATH: `${dirname(node)}:${process.env.PATH}` },
+    5000,
+  );
+  expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
+  expect(accepted ? result.stdout : result.stderr).toContain(
+    accepted
+      ? "Gateway serves candidate"
+      : "Doctor reported an unexpected exit/payload combination",
+  );
+});
 
 const baselineProgram = String.raw`
 import assert from "node:assert/strict";
@@ -167,8 +123,18 @@ if (isCreate) {
   const snapshot = path.join(path.dirname(archive), "snapshot");
   fs.mkdirSync(path.join(snapshot, stateAsset), { recursive: true });
   fs.cpSync(controls.source, path.join(snapshot, stateAsset), { recursive: true });
-  if (controls.mode?.startsWith("trajectory-")) {
-    fs.copyFileSync(path.join(controls.source, "..", "embedded.sqlite"), path.join(snapshot, stateAsset, controls.agentRelative));
+  if (controls.mode === "embed-trajectory") {
+    const file = path.join(snapshot, stateAsset, controls.agentRelative);
+    fs.rmSync(file + ".trajectories", { recursive: true });
+    using db = new DatabaseSync(file);
+    const utf8 = db.prepare("PRAGMA encoding").get().encoding === "UTF-8";
+    db.exec("DELETE FROM trajectory_runtime_events WHERE session_id = 'session-one'");
+    for (let seq = 1; seq <= 7; seq++) {
+      const compressed = utf8 && seq === 7;
+      const line = JSON.stringify({ seq });
+      db.prepare("INSERT INTO trajectory_runtime_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run("session-one", seq, "run", seq, compressed ? "" : line, compressed ? (await import("node:zlib")).brotliCompressSync(line) : null, compressed ? "br" : null, utf8 ? line.length : null);
+    }
   }
   if (controls.transcriptRelative && controls.mode !== "retained-transcript") {
     fs.unlinkSync(path.join(snapshot, stateAsset, controls.transcriptRelative));
@@ -187,9 +153,7 @@ if (isCreate) {
   execFileSync("tar", ["-xzf", archive, "-C", target]);
   if (controls.mode === "lost-transcript") fs.unlinkSync(path.join(state, controls.transcriptRelative));
   using db = new DatabaseSync(path.join(state, controls.agentRelative));
-  if (controls.mode === "trajectory-missing") db.exec("DELETE FROM trajectory_runtime_events WHERE seq = 6");
-  if (controls.mode === "trajectory-extra") db.exec("INSERT INTO trajectory_runtime_events(session_id, seq, event_json) VALUES ('session-one', 7, '{}')");
-  if (controls.mode === "trajectory-changed") db.exec("UPDATE trajectory_runtime_events SET event_json = '{}' WHERE seq = 0");
+  if (controls.mode === "changed-trajectory") db.exec("UPDATE trajectory_runtime_events SET event_json = '{}' WHERE seq = 1");
   if (controls.mode === "changed-session") db.exec("UPDATE session_nodes SET current_session_id = 'different-session'");
   if (controls.mode === "missing-legacy") fs.unlinkSync(path.join(state, controls.legacyRelative));
   result = { ok: true, archivePath: archive, targetPath: target, archiveRoot };
@@ -220,7 +184,7 @@ if (isCreate) {
 process.stdout.write(JSON.stringify(result));
 `;
 
-function fixture(withTranscript = false) {
+function fixture(withTranscript = false, utf16 = false) {
   const root = tempDirs.make("survivor-backup-rollback-");
   const state = join(root, "source");
   const runtimeRoot = join(root, "runtime");
@@ -234,6 +198,9 @@ function fixture(withTranscript = false) {
   }
   writeJson(join(state, legacyRelative), { "agent:ops:main": { sessionId: "legacy-session" } });
   const agent = new DatabaseSync(join(state, agentRelative));
+  if (utf16) {
+    agent.exec("PRAGMA encoding = 'UTF-16le'");
+  }
   agent.exec(`
     PRAGMA user_version = 19;
     CREATE TABLE schema_meta (meta_key TEXT PRIMARY KEY, role TEXT, schema_version INTEGER, agent_id TEXT);
@@ -340,63 +307,65 @@ function fixture(withTranscript = false) {
   };
 }
 
-it.each(["exact", "extra", "changed", "missing", "sqlite-only"])(
-  "checks %s trajectory replay against pre-update logs",
-  async (mode) => {
-    const f = fixture();
-    const source = join(f.state, agentRelative);
-    const snapshot = join(f.state, "..", "embedded.sqlite");
-    const sessionId = "session-one";
-    {
-      using db = new DatabaseSync(source);
-      db.exec(`
-      CREATE TABLE session_windows (session_id TEXT PRIMARY KEY);
-      INSERT INTO session_windows VALUES ('session-one');
-      CREATE TABLE trajectory_runtime_events (session_id TEXT, seq INTEGER, run_id TEXT, event_json TEXT, created_at INTEGER, event_utf8_bytes INTEGER, event_payload BLOB, event_codec TEXT, PRIMARY KEY(session_id, seq));
-      CREATE TABLE trajectory_archive_runs (session_id TEXT, run_id TEXT, tail_seq INTEGER, completed_at INTEGER, ready_at INTEGER, archive_cursor INTEGER);
-      CREATE TABLE trajectory_archive_state (singleton INTEGER PRIMARY KEY);
-    `);
+it.each(["intact", "damaged", "utf16", "overlap", "partial", "deleted"])(
+  "checks embedded trajectory events (%s)",
+  (scenario) => {
+    const f = fixture(false, scenario === "utf16");
+    const file = join(f.state, agentRelative);
+    const db = new DatabaseSync(file);
+    db.exec(`CREATE TABLE session_windows (session_id TEXT PRIMARY KEY);
+    INSERT INTO session_windows VALUES ('session-one');
+    CREATE TABLE trajectory_runtime_events (session_id TEXT, seq INTEGER, run_id TEXT, created_at INTEGER, event_json TEXT, event_payload BLOB, event_codec TEXT, event_utf8_bytes INTEGER);`);
+    if (scenario === "overlap") {
+      db.exec(`INSERT INTO trajectory_runtime_events VALUES ('session-one', 1, 'run', 1, '{"seq":1}', NULL, NULL, 9);
+      INSERT INTO trajectory_runtime_events VALUES ('other', 1, 'run', 1, '{}', NULL, NULL, 2);`);
     }
-    const records = await Promise.all(
-      Array.from({ length: 7 }, (_, seq) =>
-        encodeLogRecord(
-          {
-            runId: "run",
-            ts: new Date(1000 + seq).toISOString(),
-            line: JSON.stringify({ seq, text: "é".repeat(seq === 6 ? 5000 : 1) }),
-          },
-          seq,
-          1000 + seq,
-        ),
-      ),
-    );
-    expect(records[6]?.compressed).toBe("br");
-    copyTrajectoryLogForRepair(source, { sessionId, records });
-    copyFileSync(source, snapshot);
-    {
-      using db = new DatabaseSync(snapshot);
-      await embedTrajectoryLogsInSnapshot(db, source);
-      expect(db.prepare("SELECT count(*) AS n FROM trajectory_runtime_events").get()?.n).toBe(7);
+    db.close();
+    mkdirSync(file + ".trajectories");
+    mkdirSync(join(file + ".trajectories", "a".repeat(64) + ".log"));
+    const name = createHash("sha256").update("session-one").digest("hex") + ".log";
+    const lines = [JSON.stringify({ sessionId: "session-one" })];
+    for (let seq = 1; seq <= 7; seq++) {
+      const line = JSON.stringify({ seq });
+      const meta = {
+        seq,
+        runId: "run",
+        at: seq,
+        observed: seq,
+        bytes: line.length + 1,
+        compressed: seq === 7 ? "br" : undefined,
+      };
+      const payload =
+        seq === 7
+          ? brotliCompressSync(line)
+              .toString("latin1")
+              .replaceAll("~", "~~")
+              .replaceAll("\n", "~n")
+              .replaceAll("\x1e", "~r")
+          : line;
+      lines.push(JSON.stringify(meta) + "\t" + payload);
     }
-    if (mode === "sqlite-only") {
-      copyFileSync(snapshot, source);
-      renameSync(`${source}.trajectories`, `${source}.unused`);
+    const tail = scenario === "partial" ? "unfinished append" : "";
+    writeFileSync(join(file + ".trajectories", name), lines.join("\x1e") + "\n" + tail, "latin1");
+    if (scenario === "deleted") {
+      const stale = createHash("sha256").update("deleted").digest("hex") + ".log";
+      writeFileSync(
+        join(file + ".trajectories", stale),
+        JSON.stringify({ sessionId: "deleted" }) + "\x1e" + lines[1] + "\n",
+      );
     }
-    f.mode(`trajectory-${mode}`);
+    const damaged = scenario === "damaged";
+    f.mode("embed-trajectory");
     f.captured();
-    using original = new DatabaseSync(source, { readOnly: true });
-    expect(original.prepare("SELECT count(*) AS n FROM trajectory_runtime_events").get()?.n).toBe(
-      mode === "sqlite-only" ? 7 : 0,
-    );
-    if (mode !== "sqlite-only") {
-      renameSync(`${source}.trajectories`, `${source}.after`);
+    if (damaged) {
+      f.mode("changed-trajectory");
     }
     const result = f.verify();
-    if (mode === "exact" || mode === "sqlite-only") {
-      expectSuccess(result);
-    } else {
+    if (damaged) {
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("restored baseline inventory differs");
+    } else {
+      expectSuccess(result);
     }
   },
 );

@@ -5,7 +5,7 @@ import {
   GatewayErrorDetailCodes,
 } from "../../../packages/gateway-protocol/src/index.js";
 import { cronJobUsesToolRuntime } from "../../cron/tools-allow.js";
-import type { CronJob, CronJobPatch, CronStoredJob } from "../../cron/types.js";
+import type { CronJob, CronJobPatch } from "../../cron/types.js";
 import {
   createAgentDatabaseAdmissionErrorShape,
   readAgentDatabaseAdmissionRefusal,
@@ -20,9 +20,8 @@ import {
   type CronCallerScope,
 } from "./cron-caller-scope.js";
 import {
-  canHumanManageCronJob,
-  cronTransferRecipient,
-  isHumanCronJobOwner,
+  captureHumanCronAccess,
+  type HumanCronAccess,
   isHumanCronMutation,
 } from "./cron-human-owner.js";
 import { requiresExplicitAgentRuntimeToolsAllow } from "./cron-input-validation.js";
@@ -195,7 +194,12 @@ export function scopedCronJobHandler<P extends CronJobIdParams>(
     options: Omit<GatewayRequestHandlerOptions, "params"> & {
       params: P;
     },
-    loaded: { jobId: string; callerScope: CronCallerScope | undefined; job: CronStoredJob },
+    loaded: {
+      human: HumanCronAccess;
+      jobId: string;
+      callerScope: CronCallerScope | undefined;
+      job: CronJob;
+    },
   ) => ReturnType<GatewayRequestHandler>,
   scope: {
     allowCurrentJob?: boolean;
@@ -215,6 +219,11 @@ export function scopedCronJobHandler<P extends CronJobIdParams>(
       respondMissingCronJobId(respond, method);
       return;
     }
+    const readAccess = () => ({
+      human: captureHumanCronAccess(client),
+      callerScope: readCronCallerScope(client),
+    });
+    const admitted = isHumanCronMutation(method) ? readAccess() : undefined;
     const visibilityRead = createCronSessionVisibility(client, context);
     const loaded = await context.cron.readJob(jobId);
     const prepareVisibility = scope.checkVisibility && visibilityRead.resolve() !== undefined;
@@ -224,7 +233,7 @@ export function scopedCronJobHandler<P extends CronJobIdParams>(
     if (scope.checkVisibility) {
       assertCronReadCurrent(options);
     }
-    const callerScope = readCronCallerScope(client);
+    const { human, callerScope } = admitted ?? readAccess();
     const job = prepareVisibility ? context.cron.getJob(jobId) : loaded;
     if (!job && !callerScope && scope.missingIsAlreadyGoneForUnscopedCaller) {
       respond(true, { removed: false, reason: "already-gone" }, undefined);
@@ -234,14 +243,11 @@ export function scopedCronJobHandler<P extends CronJobIdParams>(
     const personalRead = method === "cron.get" && job && cronPersonalJobMatches(job, callerScope);
     if (
       !job ||
-      (isHumanCronMutation(method) && !canHumanManageCronJob(client, job)) ||
+      (admitted && !human.canManage(job)) ||
       (scope.checkVisibility &&
         !personalRead &&
-        !(method === "cron.get" && cronTransferRecipient(client, job)) &&
-        !(
-          (method === "cron.get" || method === "cron.acknowledgeFailure") &&
-          isHumanCronJobOwner(client, job)
-        ) &&
+        !(method === "cron.get" && human.transferRecipient(job)) &&
+        !((method === "cron.get" || method === "cron.acknowledgeFailure") && human.owns(job)) &&
         !cronJobIsVisible(job, visibility, context.cron.getDefaultAgentId())) ||
       (!personalRead &&
         !cronJobMatchesCallerScope({
@@ -255,6 +261,6 @@ export function scopedCronJobHandler<P extends CronJobIdParams>(
       respondCronJobNotFound(respond, jobId, scope);
       return;
     }
-    return await run(options, { jobId, callerScope, job });
+    return await run(options, { human, jobId, callerScope, job });
   });
 }

@@ -10,6 +10,7 @@ import { extractErrorCode } from "@openclaw/normalization-core/error-coercion";
 import { sha256Hex } from "@openclaw/normalization-core/node-crypto";
 import { asNonNegativeFiniteNumber } from "@openclaw/normalization-core/number-coercion";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
+import { WorkerTaskError } from "@openclaw/worker-runtime";
 import type { ReplyMediaFailureCode } from "../auto-reply/reply-payload.js";
 import { getRuntimeConfig } from "../config/config.js";
 import { resolveStateDir } from "../config/paths.js";
@@ -32,7 +33,11 @@ import {
 } from "../media/playback-transcode.js";
 import { MEDIA_MAX_BYTES, saveMediaBuffer } from "../media/store.js";
 import { unlinkIfExists } from "../media/temp-files.js";
-import { normalizeAgentId, parseAgentSessionKey } from "../routing/session-key.js";
+import {
+  isIncognitoSessionKey,
+  normalizeAgentId,
+  parseAgentSessionKey,
+} from "../routing/session-key.js";
 import { readAssistantDisplayContent } from "../shared/assistant-display-content.js";
 import {
   captureChannelReadScope,
@@ -292,6 +297,15 @@ function parseMediaDataUrl(
   };
 }
 
+function isWaitableMediaReadError(error: unknown): error is WorkerTaskError {
+  return (
+    error instanceof WorkerTaskError &&
+    error.code === "overloaded" &&
+    error.capacityAvailable !== undefined &&
+    error.recheckCapacity !== undefined
+  );
+}
+
 export async function cleanupManagedOutgoingMediaRecords(params?: {
   stateDir?: string;
   nowMs?: number;
@@ -389,6 +403,7 @@ export async function cleanupManagedOutgoingMediaRecords(params?: {
     ? Math.min(500, Math.floor(scheduled.intervalMs / (2 * history.size)))
     : 0;
   let firstSession = true;
+  let deferredRead: WorkerTaskError["recheckCapacity"] | "resumed";
   const assertCallerCurrent = captureChannelReadScope()?.assertCurrent ?? (() => {});
   for (const { sessionKey, agentId, messageIds, records } of history.values()) {
     if (scheduled) {
@@ -405,27 +420,50 @@ export async function cleanupManagedOutgoingMediaRecords(params?: {
           throw error;
         }
       }
+      // Use the existing pause between sessions. Never queue another read while still full.
+      if (typeof deferredRead === "function") {
+        if (deferredRead()) {
+          break;
+        }
+        deferredRead = "resumed";
+      }
       firstSession = false;
     }
-    const matches = await withManagedImageSessionRead<Set<string> | false>(
-      {
-        cfg: getCleanupConfig(),
-        agentId,
-        sessionKey,
-        stateDir,
-        assertCurrent: assertCallerCurrent,
-        unavailable: false,
-      },
-      async (scope, assertCurrent) => {
-        const index = await readManagedOutgoingAttachmentIndex(
-          scope,
-          messageIds,
-          Boolean(scheduled),
-        );
-        assertCurrent();
-        return index ?? false;
-      },
-    );
+    let matches: Set<string> | false | null;
+    try {
+      matches = await withManagedImageSessionRead<Set<string> | false>(
+        {
+          cfg: getCleanupConfig(),
+          agentId,
+          sessionKey,
+          stateDir,
+          assertCurrent: assertCallerCurrent,
+          unavailable: false,
+          propagateReadError: scheduled ? isWaitableMediaReadError : undefined,
+        },
+        async (scope, assertCurrent) => {
+          const index = await readManagedOutgoingAttachmentIndex(
+            scope,
+            messageIds,
+            scheduled ? { records, assertCurrent } : undefined,
+          );
+          assertCurrent();
+          return index ?? false;
+        },
+      );
+    } catch (error) {
+      if (!scheduled || !isWaitableMediaReadError(error)) {
+        throw error;
+      }
+      if (deferredRead) {
+        break;
+      }
+      deferredRead = error.recheckCapacity;
+      createSubsystemLogger("media").warn(
+        "Keeping outgoing attachments until the next sweep because the session reader is busy",
+      );
+      continue;
+    }
     if (matches === false) {
       continue;
     }
@@ -436,6 +474,9 @@ export async function cleanupManagedOutgoingMediaRecords(params?: {
     }
   }
 
+  if (scheduled?.signal.aborted) {
+    return;
+  }
   await deleteAgedOrphanManagedImageFiles({
     stateDir,
     nowMs,
@@ -610,11 +651,42 @@ async function loadPendingPreparedAttachmentIds(stateDir: string): Promise<Set<s
 async function readManagedOutgoingAttachmentIndex(
   scope: SessionTranscriptReadScope,
   messageIds: Set<string>,
-  scheduled: boolean,
+  scheduled?: { records: ReadonlyMap<string, ManagedImageRecord>; assertCurrent: () => void },
 ): Promise<Set<string> | null> {
   const index = new Set<string>();
   const requestedIds = [...messageIds];
+  const collect = (messages: readonly unknown[]) => {
+    for (const message of messages) {
+      const messageId = asOptionalRecord(asOptionalRecord(message)?.["__openclaw"])?.id;
+      if (typeof messageId !== "string" || !messageIds.has(messageId)) {
+        continue;
+      }
+      for (const ref of collectManagedOutgoingAttachmentRefs(
+        readAssistantDisplayContent(message),
+        scope.sessionKey,
+      )) {
+        index.add(buildManagedOutgoingAttachmentRefKey(messageId, ref.attachmentId));
+      }
+    }
+  };
   try {
+    if (
+      scheduled &&
+      requestedIds.length <= SOURCE_PAGE_MAX_MESSAGES &&
+      !isIncognitoSessionKey(scope.sessionKey)
+    ) {
+      const candidates = await readSessionMessagesWithSourceAsync(scope, {
+        mode: "probe-active-ids",
+        messageIds: requestedIds,
+      });
+      collect(candidates.messages);
+      if ([...scheduled.records.keys()].every((ref) => index.has(ref))) {
+        return index;
+      }
+      // A partial match can never authorize deletion. Check the usual source pages again.
+      scheduled.assertCurrent();
+      index.clear();
+    }
     for (let start = 0; start < requestedIds.length; start += SOURCE_PAGE_MAX_MESSAGES) {
       const pages = iterateSessionTranscriptSourcePages(readSessionMessagesWithSourceAsync, scope, {
         allowResetArchiveFallback: true,
@@ -622,18 +694,7 @@ async function readManagedOutgoingAttachmentIndex(
         messageIds: requestedIds.slice(start, start + SOURCE_PAGE_MAX_MESSAGES),
       });
       for await (const { messages } of pages) {
-        for (const message of messages) {
-          const messageId = asOptionalRecord(asOptionalRecord(message)?.["__openclaw"])?.id;
-          if (typeof messageId !== "string" || !messageIds.has(messageId)) {
-            continue;
-          }
-          for (const ref of collectManagedOutgoingAttachmentRefs(
-            readAssistantDisplayContent(message),
-            scope.sessionKey,
-          )) {
-            index.add(buildManagedOutgoingAttachmentRefKey(messageId, ref.attachmentId));
-          }
-        }
+        collect(messages);
       }
     }
   } catch (error) {

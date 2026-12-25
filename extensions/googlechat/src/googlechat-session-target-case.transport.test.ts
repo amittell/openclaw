@@ -116,7 +116,6 @@ describe("session-derived Google Chat delivery", () => {
         requests.length = 0;
 
         const tools = await createOpenClawCodingToolsAsync({
-          // Exercise the real message tool without constructing unrelated plugin and shell tools.
           toolConstructionPlan: {
             includeBaseCodingTools: false,
             includeShellTools: false,

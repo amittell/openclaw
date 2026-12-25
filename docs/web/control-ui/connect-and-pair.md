@@ -29,7 +29,7 @@ old device token does not replace browser pairing.
 
 ## Device pairing (first connection)
 
-After gateway auth succeeds, connecting from a new browser or device usually requires a **one-time pairing approval**, shown as `disconnected (1008): pairing required`. On the Gateway host, `openclaw dashboard` is the preferred owner path: it opens a short-lived, single-use pairing link and leaves that exact signed browser with a durable administrator credential. Opening a fresh link in the same browser also repairs a previously limited credential; another browser profile cannot inherit or replay the grant.
+After authentication, new browsers or devices usually need **one-time pairing approval** (`disconnected (1008): pairing required`). Owners should run `openclaw dashboard` on the Gateway host. Its short-lived, single-use link grants that signed browser a persistent administrator credential or repairs limited access. Other profiles cannot inherit or replay it.
 
 <Steps>
   <Step title="List pending requests">
@@ -44,7 +44,9 @@ After gateway auth succeeds, connecting from a new browser or device usually req
   </Step>
 </Steps>
 
-If the Gateway runs under a named CLI profile, use that profile on the host. For example, for a Gateway started with `--profile work`, run `openclaw --profile work devices approve <requestId>` to approve the browser or `openclaw --profile work gateway auth-token --show` to retrieve its token. Without `--profile`, a fresh shell targets the default profile.
+<a id="sign-in-with-the-gateway-secret" />
+
+Match the Gateway’s CLI profile on the host. For `--profile work`, approve with `openclaw --profile work devices approve <requestId>` or retrieve the token with `openclaw --profile work gateway auth-token --show`. Without `--profile`, fresh shells target the default profile.
 
 Keep the page open while approval is pending. It waits for the decision and connects on its own once the request is approved; **Check now** lets you retry immediately.
 
@@ -118,6 +120,8 @@ Code pairing is for a direct connection to the Gateway serving the page, not an 
 
 Approval pairs that browser as an operator device with the Control UI's administrator scopes, the same result as approving it with `openclaw devices approve`. It then appears in `openclaw devices list` and the Devices page, where you can remove it. **Only approve a code you requested yourself.** A code is not a secret: it names a waiting browser, and anyone can display one. Running a code someone else sent you gives their browser control of your Gateway, so answer no unless the code in the terminal matches the page in front of you.
 
+If the browser's saved sign-in requires a proxy, the page keeps waiting when approval fails. Try the proxy address if you know it, or follow the [pairing instructions for administrator access](/cli/pair#requirements).
+
 Connection interruptions keep the same request and code while the page shows that it is retrying. Approval can still complete during an interruption; the page checks the recorded result when connectivity returns.
 
 **Cancel** withdraws a pending request on the Gateway. The page confirms cancellation only after the Gateway answers, and that code can no longer be approved. If withdrawal cannot be confirmed, retry cancellation. If approval finished first, the page explains that access was already granted and offers **Continue**; cancellation does not revoke an approved device. Remove the browser in Devices to revoke its access. Leaving the page or switching Gateway URLs only stops local waiting and does not claim to withdraw the request.
@@ -164,12 +168,13 @@ See [Notifications](/web/notifications) for the browser and macOS setup steps.
 
 If the page shows **Protocol mismatch** right after an OpenClaw update, first reopen the dashboard with `openclaw dashboard` and hard-refresh. If it still fails, clear site data for the dashboard origin or test in a private browser window; an old tab or browser service-worker cache can keep running a pre-update Control UI bundle against the newer Gateway.
 
-| Surface                                                                | What it does                                                                |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `ui/public/manifest.webmanifest`                                       | PWA manifest. Browsers offer "Install app" once it is reachable.            |
-| `ui/public/sw.js`                                                      | Service worker that handles `push` events and notification clicks.          |
-| `state/openclaw.sqlite` → `config_machine_state` (`webPush.vapidKeys`) | Auto-generated VAPID keypair used to sign Web Push payloads.                |
-| `state/openclaw.sqlite` → `web_push_subscriptions`                     | Persisted browser endpoints, keys, device/profile bindings, and timestamps. |
+| Surface                                                                | What it does                                                                      |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `ui/public/manifest.webmanifest`                                       | PWA manifest. Browsers offer "Install app" once it is reachable.                  |
+| `ui/public/sw.js`                                                      | Service worker that handles `push` events and notification clicks.                |
+| `state/openclaw.sqlite` → `config_machine_state` (`webPush.vapidKeys`) | Auto-generated VAPID keypair used to sign Web Push payloads.                      |
+| `state/openclaw.sqlite` → `web_push_subscriptions`                     | Persisted browser endpoints, keys, device/profile bindings, and timestamps.       |
+| `state/openclaw.sqlite` → `web_push_subscription_openclaw_id_grants`   | The OpenClaw ID v2 device and grant a channel-connected browser subscribed under. |
 
 Upgrades from the retired `push/vapid-keys.json` and `push/web-push-subscriptions.json` stores are imported by `openclaw doctor --fix`. Stop the Gateway before running that repair so an older process cannot recreate retired state during import. Run the repair before using Web Push after an upgrade; registration, delivery, deletion, and key resolution refuse to proceed while either retired source or an interrupted Doctor claim remains. The Gateway runtime reads and writes SQLite only.
 

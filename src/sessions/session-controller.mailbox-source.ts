@@ -50,6 +50,18 @@ export function isSessionControllerSourceQueued(input: SessionControllerInput): 
   return input.phase === "preparing" || input.phase === "waiting" || input.phase === "injecting";
 }
 
+export function hasEarlierWaitingInput(input: SessionControllerInput): boolean {
+  return input.mailbox.entries.some(
+    (earlier) =>
+      earlier.sequence < input.sequence &&
+      isSessionControllerSourceQueued(earlier) &&
+      !earlier.claim &&
+      !earlier.injection?.accepted &&
+      !earlier.retirementRequested &&
+      !earlier.abortSignal.aborted,
+  );
+}
+
 export function settleSessionControllerSourceInjectionOrder(
   input: SessionControllerInput,
   consumed: boolean,
@@ -107,7 +119,7 @@ export function beginSessionControllerSourceInjection(
     input.custody.cancellationRetired ||
     input.abortSignal.aborted
   ) {
-    return { admit: async () => false, accepted() {}, finish() {} };
+    return { admit: async () => false, submitted() {}, accepted() {}, finish() {} };
   }
   const phase = input.phase;
   const olderReservations = input.mailbox.entries
@@ -115,7 +127,7 @@ export function beginSessionControllerSourceInjection(
       (entry) =>
         entry.sequence < input.sequence && entry.phase !== "consumed" && entry.claim === undefined,
     )
-    .map((entry) => entry.injectionOrder.settled);
+    .map((entry) => entry.injectionOrder.submitted);
   const predecessor =
     input.policy.mode === "interrupt" || olderReservations.length === 0
       ? Promise.resolve(true)
@@ -234,6 +246,11 @@ export function beginSessionControllerSourceInjection(
           return false;
         }
         throw error;
+      }
+    },
+    submitted() {
+      if (started && !finished && input.injection === pending) {
+        input.injectionOrder.submit();
       }
     },
     accepted(accepted, steerNow) {
@@ -522,17 +539,22 @@ export function holdSessionControllerSourceWithdrawal(
   }
   input.withdrawalHolds++;
   let released = false;
+  const cancellation = input[inputCancellation].signal;
+  // Cancellation invokes adapters while the input is still marked as cancelling.
+  const releaseCancelled = () => queueMicrotask(release);
   const release = () => {
     if (released || input.cancelling) {
       return;
     }
     released = true;
+    cancellation.removeEventListener("abort", releaseCancelled);
     input.withdrawalHolds--;
     if (input.retirementRequested || input.abortSignal.aborted) {
       retireSessionControllerInput(input);
     }
     input.mailbox.wake();
   };
+  cancellation.addEventListener("abort", releaseCancelled, { once: true });
   const commit = (reason?: unknown): boolean => {
     if (released || input.cancelling) {
       return false;

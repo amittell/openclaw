@@ -352,18 +352,7 @@ describe("X publication production-owner composition", () => {
       builder.registry.channels.find((entry) => entry.pluginId === "x"),
       "registered X channel",
     );
-    let dispatched = observedDeferred<void>();
-    const childReply = observedDeferred<unknown>();
-    gatewayReplyMock.mockImplementation((...args) => {
-      if (!args[0].SessionKey?.includes(":dashboard:")) {
-        return getReplyFromConfig(...args);
-      }
-      // sessions.create accepts before the child reply runs. Finish the parent dispatch
-      // before starting the synthetic child, and observe even pre-model failures.
-      const reply = withinTest(dispatched.promise, signal).then(() => getReplyFromConfig(...args));
-      childReply.resolve(reply);
-      return reply;
-    });
+    gatewayReplyMock.mockImplementation(getReplyFromConfig);
     await prepareGatewayReplyRuntimeForTest({ config: cfg() });
 
     let activeCase: Case = "allowed";
@@ -648,6 +637,7 @@ describe("X publication production-owner composition", () => {
     });
     const channel = api.runtime.channel;
     const originalDispatch = channel.inbound.dispatch;
+    let dispatched = observedDeferred<void>();
     channel.inbound.dispatch = async (...args) => {
       try {
         if (
@@ -828,14 +818,7 @@ describe("X publication production-owner composition", () => {
           expect(staleSnapshots.has(kind)).toBe(true);
         }
         if (kind === "allowed") {
-          const key = await waitFor(
-            "child transcript write",
-            awaitGateBeforeSettlement(
-              childWritten.promise,
-              childReply.promise,
-              "Child reply ended before writing its transcript",
-            ),
-          );
+          const key = await waitFor("child transcript write", childWritten.promise);
           const entry = expectDefined(
             loadSessionEntry({ agentId: "coder", sessionKey: key, storePath: childStore }),
             "committed child row",

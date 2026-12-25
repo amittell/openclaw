@@ -1,3 +1,4 @@
+import { isStringObject } from "node:util/types";
 import { promptCachePrewarmRefusal } from "@openclaw/ai/internal/shared";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { SessionTranscriptTargetBinding } from "../../config/sessions/transcript-target-binding.js";
@@ -10,7 +11,7 @@ import { supportsModelTools } from "../model-tool-support.js";
 import type { AnyAgentTool } from "../tools/common.js";
 import { isCurrentEmbeddedRunAttachment } from "./run-state.js";
 import { resolveActiveEmbeddedRunBySessionFile } from "./runs.js";
-import { replayData } from "./session-fork-data.js";
+import { isRawJson, replayData } from "./session-fork-data.js";
 import {
   indexSessionTools,
   isLegacyNodeTool,
@@ -29,7 +30,12 @@ const TOOL_CHOICE_NONE = new Map<Model["api"], "object" | "string">([
 ]);
 const OUTPUT_LIMIT_KEYS = ["max_tokens", "max_output_tokens", "max_completion_tokens"] as const;
 
-const serializeItem = (item: unknown, id: (value: string) => unknown, textBlocks = false) =>
+const serializeItem = (
+  item: unknown,
+  id: (value: string) => unknown,
+  textBlocks = false,
+  compareValue?: (value: unknown) => unknown,
+) =>
   JSON.stringify(item, (key, value: unknown) => {
     if (key === "cache_control") {
       return undefined;
@@ -37,21 +43,24 @@ const serializeItem = (item: unknown, id: (value: string) => unknown, textBlocks
     if (typeof value === "string" && TOOL_CALL_ID_KEYS.has(key)) {
       return id(value);
     }
-    return textBlocks && key === "content" && typeof value === "string"
-      ? [{ type: "text", text: value }]
-      : value;
+    if (textBlocks && key === "content" && typeof value === "string") {
+      return [{ type: "text", text: value }];
+    }
+    return compareValue ? compareValue(value) : value;
   });
 
-function compareItems(items: unknown[]) {
-  const ids: string[] = [];
-  const keys = items.map((item) =>
-    serializeItem(
-      item,
-      (value) => (ids.includes(value) ? ids.indexOf(value) : ids.push(value) - 1),
-      true,
-    ),
-  );
-  return { ids, keys };
+function compareItems(items: unknown[], compareValue: (value: unknown) => unknown) {
+  const ids = new Map<string, number>();
+  const id = (value: string) => {
+    const index = ids.get(value);
+    if (index !== undefined) {
+      return index;
+    }
+    ids.set(value, ids.size);
+    return ids.size - 1;
+  };
+  const keys = items.map((item) => serializeItem(item, id, true, compareValue));
+  return { ids: [...ids.keys()], keys };
 }
 
 function replayPreparedRequest(
@@ -71,8 +80,37 @@ function replayPreparedRequest(
   ) {
     return;
   }
-  const parent = compareItems(sentItems);
-  const own = compareItems(ownItems);
+  const largeStrings = new Map<string, string>();
+  const compareText = (value: string) => {
+    if (value.length < 256) {
+      return value.startsWith("\0") ? "\0" + value : value;
+    }
+    let token = largeStrings.get(value);
+    if (token === undefined) {
+      token = "\0" + largeStrings.size;
+      largeStrings.set(value, token);
+    }
+    return token;
+  };
+  const compareValue = (value: unknown) => {
+    if (typeof value === "string" || isStringObject(value)) {
+      return compareText(String(value));
+    }
+    if (
+      isRawJson?.(value) &&
+      isRecord(value) &&
+      typeof value.rawJSON === "string" &&
+      value.rawJSON.startsWith('"')
+    ) {
+      const decoded: unknown = JSON.parse(value.rawJSON);
+      return typeof decoded === "string" && JSON.stringify(decoded) === value.rawJSON
+        ? compareText(decoded)
+        : "\0raw" + value.rawJSON;
+    }
+    return value;
+  };
+  const parent = compareItems(sentItems, compareValue);
+  const own = compareItems(ownItems, compareValue);
   const unmatched = new Map<string, number>();
   for (const item of parent.keys) {
     unmatched.set(item, (unmatched.get(item) ?? 0) + 1);
@@ -163,6 +201,8 @@ export type SessionForkRequest = {
   livePromptCacheKey?: string;
   pin?: SessionForkPin;
   ownOutputLimit: boolean;
+  onContextLimit?: (recentContextWindow?: number) => void;
+  recentHistory?: true;
   cachePrewarm?: true;
   sourceTarget?: SessionTranscriptTargetBinding;
   cachedReply?: true;

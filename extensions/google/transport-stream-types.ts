@@ -74,6 +74,8 @@ export type GoogleSseAttemptParams = {
   headers: Record<string, string>;
   request: GoogleGenerateContentRequest;
   videoSlots: Record<string, unknown>[];
+  historicalAudio?: WeakSet<object>;
+  originalContents?: GoogleGenerateContentRequest["contents"];
   finalJson?: ReturnType<typeof prepareFinalModelRequestJson>;
   parentSignal?: AbortSignal;
   firstResponseTimeoutMs: number;

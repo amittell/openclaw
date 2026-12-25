@@ -218,6 +218,7 @@ export function buildFallbackCandidateTurnParams(params: AgentFallbackCandidateC
     transcriptPrompt: turn.transcriptCommandBody,
     media: turn.followupRun.media,
     userTurnTranscriptRecorder: params.userTurnTranscriptRecorder,
+    modelWorkState: params.modelWorkState,
     contextEngineLogicalTurnLease: params.contextEngineLogicalTurnLease,
     onContextEngineTurnCandidate: params.onContextEngineTurnCandidate,
     currentInboundEventKind: turn.followupRun.currentInboundEventKind,

@@ -231,10 +231,17 @@ what is never included.
 | --------------------------- | ------------------------------------------------------------------- |
 | `CLAWHUB_DISABLE_TELEMETRY` | Disable ClawHub install reporting with `1`, `true`, `yes`, or `on`. |
 
-This setting also removes analytics attribution from Control UI plugin searches.
+This setting also removes analytics attribution from Control UI plugin searches and the
+install source label that plugin installs add to their ClawHub download request. The label
+says where the install started: `openclaw-control-ui`, `openclaw-chat`, `openclaw-cli`, or
+`openclaw-welcome`. It is sent whether or not you are signed in to ClawHub.
 See [Telemetry controls](/gateway/telemetry#telemetry-controls).
 
 `CLAWDHUB_DISABLE_TELEMETRY` is accepted when `CLAWHUB_DISABLE_TELEMETRY` is unset or blank.
+
+## uv package links
+
+OpenClaw ignores `UV_FIND_LINKS` in the workspace `.env`. If you rely on a local wheel directory or another package source, set `UV_FIND_LINKS` in the shell that starts OpenClaw or in the trusted global `.env` before restarting. Otherwise, uv may use a different source or fail to find a package.
 
 ## Yarn registry settings
 

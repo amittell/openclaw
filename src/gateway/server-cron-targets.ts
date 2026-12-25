@@ -72,11 +72,12 @@ import {
   toAgentStoreSessionKey,
 } from "../routing/session-key.js";
 import { parseAgentSessionKey } from "../sessions/session-key-utils.js";
+import { SCRIPT_NOTICE_IDEMPOTENCY_PREFIX } from "../shared/transcript-model-context.js";
 import { assertAgentDatabaseAdmitted } from "../state/agent-database-admission.js";
 import { captureCronJobTurnTarget } from "./cron-job-turn-target.js";
 import { OperatorRefusalError } from "./operator-refusal.js";
 import type { QueuedOperatorRecoverySource } from "./operator-run-recovery-source.codec.js";
-import { captureQueuedOperatorRecoverySource } from "./operator-run-recovery-source.js";
+import { captureOrdinaryOperatorRecoverySource } from "./operator-run-recovery-source.js";
 import { restoreGatewayQueuedOperatorRecovery } from "./operator-run-recovery.js";
 import type { GatewayRequestContext } from "./server-methods/shared-types.js";
 
@@ -935,7 +936,7 @@ export function createGatewayCronTargetResolver(
     const scheduledRequester =
       expectedTarget && readSessionEventTargetScheduledRequesterRef(expectedTarget);
     const authority = expectedTarget && readSessionEventTargetOperatorAuthority(expectedTarget);
-    const source = captureQueuedOperatorRecoverySource(authority);
+    const source = captureOrdinaryOperatorRecoverySource(authority);
     await restoreAndEnqueueNotices(job, {
       id: uuidv7(),
       runNoticeIds:
@@ -1168,7 +1169,7 @@ export function createGatewayCronTargetResolver(
           lifecycleRevision: lifecycleRevision ?? null,
         },
         notice: { type: "system-notice", text, data: {} },
-        idempotencyKey: `cron-script-notice:${randomUUID()}`,
+        idempotencyKey: `${SCRIPT_NOTICE_IDEMPOTENCY_PREFIX}${randomUUID()}`,
       });
       if (result.status !== "posted") {
         throw new Error(

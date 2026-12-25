@@ -20,6 +20,7 @@ import {
   withPluginRuntimeGatewayRequestScope,
 } from "../../plugins/runtime/gateway-request-scope.js";
 import { warnPluginSdkDeprecation } from "../../plugins/sdk-deprecation.js";
+import { readCommittedSteeredInputs } from "../../sessions/reply-operation-steered-input.js";
 import { bindUserTurnTranscriptAnnotation } from "../../sessions/user-turn-transcript-annotation.js";
 import { getAsyncWorkSignal } from "../../shared/async-work-scope.js";
 import { isDeeplyFrozenPlainData } from "../../shared/immutable-data.js";
@@ -42,6 +43,10 @@ import {
   retainAdmittedRunBeforeToolCallRecovery,
 } from "../admitted-run-context.js";
 import { createOpenClawCodingToolsInternalAsync } from "../agent-tools.async.js";
+import {
+  findSkillReadMatch,
+  recordSkillUsed,
+} from "../agent-tools.before-tool-call.diagnostics.js";
 import { runBeforeToolCallHook } from "../agent-tools.before-tool-call.js";
 import { createOpenClawCodingToolsInternal } from "../agent-tools.js";
 import { log } from "../embedded-agent-runner/logger.js";
@@ -181,8 +186,11 @@ export function createAgentHarnessHostCapabilities(params: AgentHarnessHostCapab
     if (loopbackAttempt.skipPreparedUserTurnMessage || loopbackAttempt.trigger === "memory") {
       return [];
     }
-    const message = loopbackAttempt.userTurnTranscriptRecorder?.getPersistedMessage?.();
-    return message ? [message] : [];
+    const opener = loopbackAttempt.userTurnTranscriptRecorder?.getPersistedMessage?.();
+    return [
+      ...(opener ? [opener] : []),
+      ...readCommittedSteeredInputs(loopbackAttempt.replyOperation),
+    ];
   };
   const callerSource = {
     agentId: attempt.agentId,
@@ -234,6 +242,7 @@ export function createAgentHarnessHostCapabilities(params: AgentHarnessHostCapab
   const capturedWorkspaceOptions = requiredWorkspace?.apply();
   const media = bindHarnessMedia({
     attempt,
+    inputAudio: params.inputAudio,
     config,
     assertActive,
     signal: lifetime.signal,
@@ -729,6 +738,21 @@ export function createAgentHarnessHostCapabilities(params: AgentHarnessHostCapab
       });
     },
     runBeforeToolCall,
+    recordNativeSkillUse: (use) => {
+      if (lifetime.signal.aborted) {
+        return;
+      }
+      const ctx = hookContextForOperation(use.cwd === undefined ? undefined : { cwd: use.cwd });
+      const match = findSkillReadMatch(use.path, ctx);
+      if (match) {
+        recordSkillUsed({
+          ctx,
+          match: { ...match, activation: use.activation },
+          toolName: use.toolName,
+          toolCallId: use.toolCallId,
+        });
+      }
+    },
     requestApproval: async (request) => {
       assertActive();
       request.signal?.throwIfAborted();

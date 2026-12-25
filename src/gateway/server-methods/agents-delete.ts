@@ -197,7 +197,7 @@ async function deleteGatewayAgentAttempt(
         }
         if (agentId === context.startupRequiredAgentId) {
           throw new AgentConfigPreconditionError(
-            `Agent "${agentId}" is required by --dangerously-allow-sessions-as-user and cannot be deleted. Restart the Gateway without that option, then retry.`,
+            `Agent "${agentId}" is required by --dangerously-allow-worker-messages-as-user and cannot be deleted. Restart the Gateway without that option, then retry.`,
           );
         }
         if (agentId === tryResolveSoleAgentId(lockedConfig)) {

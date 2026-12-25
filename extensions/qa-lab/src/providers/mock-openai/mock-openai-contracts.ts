@@ -393,12 +393,12 @@ export type MockScenarioState = {
   repeatedRequestRecoveryAttempts: number;
   stalledTurnRecoveryAttempts: number;
   toolLoopReadAttempts: number;
-  rateLimitAfterToolInjected: boolean;
+  rateLimitInjected: boolean;
 };
 
 export function sourceDiscoveryReadPathForProvider(providerVariant: MockProviderVariant) {
   return providerVariant === "anthropic"
-    ? "repo/docs/help/testing.md"
+    ? "repo/contributing/help/testing.md"
     : "repo/qa/scenarios/index.yaml";
 }
 

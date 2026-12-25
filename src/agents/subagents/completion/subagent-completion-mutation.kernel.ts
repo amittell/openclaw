@@ -169,6 +169,8 @@ function prepareHistorySettledCompletion(
   recordPrivateConsumption(subagent, false);
   Object.assign(ensureDeliveryState(subagent), { queueId: undefined });
   subagent.wakeOnDescendantSettle = undefined;
+  // Disk decoding resets this flag, but the caller still owns its active cleanup.
+  subagent.cleanupHandled = expected.cleanupHandled;
   return { subagent };
 }
 

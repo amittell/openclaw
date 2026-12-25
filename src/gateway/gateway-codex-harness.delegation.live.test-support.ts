@@ -267,7 +267,7 @@ async function seedNativeChildResults(params: {
     ],
     {
       ...nativeOptions,
-      // Codex exec resume reads supplemental stdin even with an argv prompt. Send EOF.
+      // The prompt is in argv; close stdin so Codex does not wait for extra context.
       input: "",
       baseEnv: { ...nativeOptions.baseEnv, CODEX_API_KEY: instance.env.OPENAI_API_KEY },
     },

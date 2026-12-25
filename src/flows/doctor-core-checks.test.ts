@@ -93,6 +93,24 @@ describe("CORE_HEALTH_CHECKS", () => {
     tmp = undefined;
   });
 
+  it.each(["work", "default"])(
+    "keeps the checked profile in Gateway mode repairs (%s)",
+    async (profile) => {
+      const check = getCheck(CORE_HEALTH_CHECKS, "core/doctor/gateway-config");
+      const findings = await withEnvAsync(
+        { OPENCLAW_PROFILE: "other", OPENCLAW_CONTAINER_HINT: "other-container" },
+        () => check.detect({ ...context({}), env: { OPENCLAW_PROFILE: profile } }),
+      );
+      const commands = [...(findings[0]?.fixHint?.matchAll(/`([^`]+)`/g) ?? [])].map(
+        (match) => match[1],
+      );
+      expect(commands).toEqual([
+        `openclaw --profile ${profile} configure`,
+        `openclaw --profile ${profile} config set gateway.mode local`,
+      ]);
+    },
+  );
+
   it("does not discover unavailable skills without an unambiguous workspace", async () => {
     const check = getCheck(createCoreHealthChecks(), "core/doctor/skills-readiness");
     expect(check).toMatchObject({ defaultEnabled: false, repair: expect.any(Function) });

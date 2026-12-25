@@ -7,11 +7,7 @@ import {
   createCronRegressionState,
   noopLogger,
 } from "../../../test/helpers/cron/service-regression-fixtures.js";
-import {
-  awaitGateBeforeSettlement,
-  createDeferred,
-  withinTest,
-} from "../../../test/helpers/promise.js";
+import { createDeferred, withinTest } from "../../../test/helpers/promise.js";
 import {
   admitModelTurn,
   completionConfig,
@@ -19,6 +15,7 @@ import {
 import { acceptCompactionSuccessor } from "../../agents/embedded-agent-runner/compaction-successor.js";
 import type { RunEmbeddedAgentInternalParams } from "../../agents/embedded-agent-runner/run/internal-params.js";
 import { runEmbeddedAgent } from "../../agents/embedded-agent.js";
+import { createTestCheckpoint } from "../../agents/entered-gate.test-support.js";
 import {
   createAgentRunDirectAbortError,
   createAgentRunRestartAbortError,
@@ -309,7 +306,7 @@ it("keeps a stopped event input in preparation through committed staging", ({
       incarnation: sessionId,
     });
     const rows = () => listSessionPendingInputs({ ...scope, sessionId, storePath });
-    const committed = createDeferred();
+    const committed = createTestCheckpoint();
     const release = createDeferred();
     const stage = eventContext.stageSessionEventInput;
     using stageSpy = vi.spyOn(eventContext, "stageSessionEventInput");
@@ -328,10 +325,7 @@ it("keeps a stopped event input in preparation through committed staging", ({
     });
     let sourceSettlement: Promise<void> | undefined;
     try {
-      await withinTest(
-        awaitGateBeforeSettlement(committed.promise, receipt.settled, "input never staged"),
-        signal,
-      );
+      await committed.waitBefore(receipt.settled, "input never staged", signal);
       const { queuedInputs } = captureSessionControllerStop({ targets: [target] });
       const input = expectDefined(queuedInputs[0], "preparing event source");
       sourceSettlement = input.settlement.promise;
@@ -431,7 +425,7 @@ it.for(["compaction", "two owners", "replacement"] as const)(
         });
         const pending: ReturnType<typeof runCronSessionTurn>[] = [];
         const queue = async (message: string) => {
-          const queued = createDeferred();
+          const queued = createTestCheckpoint();
           const scheduled = createScheduledGatewayRunner()(() =>
             runCronSessionTurn({
               ...TEST_SCHEDULED_TURN,
@@ -455,10 +449,7 @@ it.for(["compaction", "two owners", "replacement"] as const)(
             }),
           );
           pending.push(scheduled);
-          await withinTest(
-            awaitGateBeforeSettlement(queued.promise, scheduled, "automation never queued"),
-            signal,
-          );
+          await queued.waitBefore(scheduled, "automation never queued", signal);
         };
         try {
           if (change === "two owners") {
@@ -512,7 +503,7 @@ it.for(["resume", "cancel", "membership removal"] as const)(
       async (state) => {
         const scope = { agentId: "main", sessionKey: "agent:main:provider-wait" };
         const stopWaiting = new AbortController();
-        const parked = createDeferred();
+        const parked = createTestCheckpoint();
         const release = createDeferred();
         let allowed = false;
         const prompts: string[] = [];
@@ -597,10 +588,7 @@ it.for(["resume", "cancel", "membership removal"] as const)(
               },
             }),
           );
-          await withinTest(
-            awaitGateBeforeSettlement(parked.promise, scheduled, "automation never parked"),
-            signal,
-          );
+          await parked.waitBefore(scheduled, "automation never parked", signal);
           expect(peekDeliverableSystemEventEntries(scope.sessionKey)).toEqual([]);
           const other = enqueueSessionEventForHost("Unrelated conversation turn", {
             ...scope,
@@ -671,6 +659,7 @@ it.for([
   { result: "thrown" },
   { result: "progress", notification: "none" },
   { result: "progress", notification: "stale" },
+  { result: "progress", notification: "late-one-shot" },
   { result: "progress", notification: "conversation" },
   { result: "no_change", notification: "conversation" },
   { result: "progress", notification: "unavailable" },
@@ -695,6 +684,7 @@ it.for([
     const notificationDisabled = notification === "none";
     const unavailable = notification === "unavailable";
     const stale = notification === "stale";
+    const lateOneShot = notification === "late-one-shot";
     const deliveryFails = stale || unavailable || nativeOnly;
     const alias = "alias" in scenario ? scenario.alias : undefined;
     const globalScope = alias === "global-main";
@@ -761,7 +751,7 @@ it.for([
                 ? "agent:main:primary"
                 : "agent:main:automation-result",
         };
-        if (stale) {
+        if (stale || lateOneShot) {
           scope.sessionKey = "agent:main:main";
         }
         const sessionId = "automation-result-session";
@@ -819,11 +809,13 @@ it.for([
           }),
           sourceConversation: alias ? undefined : source,
         };
-        if (stale) {
+        if (stale || lateOneShot) {
           const started = Date.now();
           const due = started - 4 * 60 * 60_000;
           job.sessionTarget = "main";
-          job.schedule = { kind: "at", at: new Date(due).toISOString() };
+          job.schedule = lateOneShot
+            ? { kind: "at", at: new Date(due).toISOString() }
+            : { kind: "every", everyMs: 24 * 60 * 60_000, anchorMs: due };
           job.state = { runningAtMs: started, nextRunAtMs: due };
         }
         let automationRunId: string | undefined;
@@ -959,7 +951,7 @@ it.for([
               }
             }
             expect(sendText.mock.calls.map(([sent]) => sent.text)).toEqual(
-              "notification" in scenario || "messageTool" in scenario
+              ("notification" in scenario && !lateOneShot) || "messageTool" in scenario
                 ? []
                 : [`${labelResults ? `[${job.name}]\n` : ""}Reasoning for the report.`, summary],
             );

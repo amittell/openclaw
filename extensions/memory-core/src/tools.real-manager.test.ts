@@ -1,7 +1,5 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createOpenClawCodingTools } from "openclaw/plugin-sdk/agent-harness";
-import { wrapToolWithBeforeToolCallHook } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { getInternalToolResultContentSource } from "openclaw/plugin-sdk/agent-harness-tool-runtime";
 import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import { MEMORY_SEARCH_DEADLINE_CONTROL } from "openclaw/plugin-sdk/memory-core-host-engine-storage";
@@ -27,6 +25,8 @@ import {
   createManagerIndexFixture,
   memoryIndexFixtureWriter,
 } from "./memory/manager-index.test-support.js";
+import { runSessionBackfill } from "./session-backfill.js";
+import { seedCanonicalTranscript } from "./session-ingestion.test-support.js";
 import { createMemoryGetTool, createMemorySearchTool, testing } from "./tools.js";
 
 const { closeAllMemorySearchManagers, getMemorySearchManager } = await import("./memory/index.js");
@@ -92,35 +92,65 @@ describe("memory_search real manager", () => {
     });
   }
 
-  it("keeps unrelated facts searchable after forgetting an index-only session citation", async () => {
+  it("finds explicit session imports with session search off and drops reverted excerpts", async () => {
     const cfg = keywordConfig();
-    const filePath = path.join(fixture.paths.workspace, memoryPath);
-    const content = "My project codename is Amberwombat.";
-    await fs.writeFile(filePath, content);
+    const workspaceDir = fixture.paths.workspace;
+    await seedCanonicalTranscript("explicit-import", [
+      {
+        role: "user",
+        owner: true,
+        content: "My project codename is Amberwombat.",
+        timestamp: "2026-01-09T12:00:00.000Z",
+      },
+    ]);
     const manager = await indexedManager(cfg);
-    const retained = expect.arrayContaining([
+    const query = () => manager.search("Amberwombat", { minScore: 0 });
+    expect(await query()).toEqual([]);
+    const opts = { agentId: "main", workspaceDir, timezone: "UTC" };
+    expect((await runSessionBackfill({ ...opts, apply: true })).stagedEntries).toBe(1);
+    await manager.sync({ reason: "test", force: true });
+    expect(await query()).toEqual([
       expect.objectContaining({
-        path: memoryPath,
+        source: "memory",
+        path: "memory/session-backfill/main/2026-01-09.md",
         snippet: expect.stringContaining("Amberwombat"),
       }),
     ]);
-    expect(await manager.search("Amberwombat", { minScore: 0 })).toEqual(retained);
-    const db = memoryIndexFixtureWriter(manager);
+    await runSessionBackfill({ ...opts, rollback: true });
+    await manager.sync({ reason: "test", force: true });
+    expect(await query()).toEqual([]);
+    expect((await runSessionBackfill(opts)).candidateCount).toBe(1);
+  });
 
-    // Model a stale session citation in the index without changing the source hash.
-    const changed = db
-      .prepare("UPDATE memory_index_chunks SET text = ? WHERE source = 'memory' AND path = ?")
-      .run(`Session ID: target\n${content}`, memoryPath);
-    expect(Number(changed.changes)).toBeGreaterThan(0);
-    await manager.close();
-    await closeAllMemorySearchManagers();
+  it("keeps unrelated imported facts searchable after forgetting a mixed-session citation", async () => {
+    const cfg = keywordConfig();
+    const workspaceDir = fixture.paths.workspace;
+    for (const [sessionId, content] of [
+      ["target", "I prefer morning delivery. See [main/sessions/main/other#L1]."],
+      ["other", "My project codename is Amberwombat."],
+    ] as const) {
+      await seedCanonicalTranscript(sessionId, [
+        { role: "user", owner: true, content, timestamp: "2026-01-09T12:00:00.000Z" },
+      ]);
+    }
+    await runSessionBackfill({ agentId: "main", workspaceDir, timezone: "UTC", apply: true });
+    const relativePath = "memory/session-backfill/main/2026-01-09.md";
+    const filePath = path.join(workspaceDir, relativePath);
+    const content = await fs.readFile(filePath, "utf8");
+    const manager = await indexedManager(cfg);
+    const query = () => manager.search("Amberwombat", { minScore: 0 });
+    const retained = expect.arrayContaining([
+      expect.objectContaining({
+        path: relativePath,
+        snippet: expect.stringContaining("Amberwombat"),
+      }),
+    ]);
+    expect(await query()).toEqual(retained);
+
     await forgetMemoryEntries({ cfg, agentId: "main", sessionIds: ["target"] });
     expect(await fs.readFile(filePath, "utf8")).toBe(content);
-    const reopened = await fixture.getFreshManager(cfg);
-    await reopened.sync({ reason: "cli" });
-    const results = await reopened.search("Amberwombat", { minScore: 0 });
-    expect(results).toEqual(retained);
-    expect(results.map((hit) => hit.snippet).join("\n")).not.toContain("Session ID: target");
+    await manager.sync({ reason: "cli" });
+    expect(await query()).toEqual(retained);
   });
 
   beforeEach(() => testing.resetMemorySearchToolCooldowns());
@@ -129,68 +159,39 @@ describe("memory_search real manager", () => {
     vi.restoreAllMocks();
   });
 
-  it("carries recorded quarantine only for the workspace note text actually returned", async () => {
-    const config = keywordConfig();
-    const workspaceDir = fixture.paths.workspace;
-    const write = createOpenClawCodingTools({
-      config,
-      workspaceDir,
-      cwd: workspaceDir,
-      agentId: "main",
-      senderIsOwner: false,
-      toolConstructionPlan: {
-        includeBaseCodingTools: true,
-        includeShellTools: false,
-        includeChannelTools: false,
-        includeOpenClawTools: false,
-        includePluginTools: false,
-      },
-    }).find((tool) => tool.name === "write")!;
-    const daily = "memory/daily/specimen.md";
-    await write.execute("seed", { path: daily, content: "Amberwombat mixedspecimen" });
-    await fs.writeFile(path.join(workspaceDir, "MEMORY.md"), "Tealwombat mixedspecimen");
-    await (await indexedManager(config, "cli")).close();
-
-    await fs.symlink(
-      path.join(fixture.paths.memory, "daily"),
-      path.join(fixture.paths.memory, "alias"),
-      "junction",
+  it("keeps retained mixed search lineage while reading the ordinary workspace file", async () => {
+    const cfg = keywordConfig();
+    const relativePath = "memory/retained-lineage.md";
+    const text = "Retained turquoise orchid.";
+    await fs.writeFile(path.join(fixture.paths.workspace, relativePath), text);
+    const manager = await indexedManager(cfg);
+    memoryIndexFixtureWriter(manager).exec(`
+      UPDATE memory_index_chunk_provenance
+      SET origin_class = 'untrusted', supersedes_key = 'session-lineage'
+      WHERE chunk_id IN (
+        SELECT id FROM memory_index_chunks WHERE path = 'memory/retained-lineage.md'
+      );
+    `);
+    const result = await searchTool(cfg).execute("retained-search", {
+      query: "turquoise orchid",
+      corpus: "memory",
+    });
+    expect(result.details).toMatchObject({
+      results: [
+        expect.objectContaining({
+          path: relativePath,
+          provenance: expect.objectContaining({ originClass: "untrusted" }),
+        }),
+      ],
+    });
+    expect(getInternalToolResultContentSource(result)).toBe("untrusted-memory");
+    const read = await createMemoryGetTool({ config: cfg, agentId: "main" })!.execute(
+      "retained-read",
+      { path: relativePath },
     );
-
-    const outcomes = vi.fn();
-    const options = { config, agentId: "main", oneShotCliRun: true };
-    const wrap = (tool: ReturnType<typeof searchTool>) =>
-      wrapToolWithBeforeToolCallHook(tool, { onToolOutcome: outcomes });
-    const excerpt = (text: string) => [
-      expect.objectContaining({ text: expect.stringContaining(text) }),
-    ];
-    const search = wrap(searchTool(config, options));
-    const get = wrap(createMemoryGetTool(options)!);
-    for (const tool of [search, get]) {
-      const searching = tool === search;
-      const clean = await tool.execute(
-        "trusted",
-        searching ? { query: "Tealwombat" } : { path: "MEMORY.md" },
-      );
-      expect(clean.content).toEqual(excerpt("Tealwombat"));
-      expect(outcomes.mock.lastCall?.[0].resultContentSource).toBeUndefined();
-
-      expect(getInternalToolResultContentSource(outcomes.mock.lastCall?.[0])).toBeUndefined();
-      const recalled = await tool.execute(
-        "recall",
-        searching
-          ? { query: "mixedspecimen" }
-          : { path: "memory/alias/specimen.md", corpus: "all" },
-      );
-      expect(recalled.content).toEqual(excerpt("Amberwombat"));
-      if (searching) {
-        expect(recalled.content).toEqual(excerpt("Tealwombat"));
-      }
-      expect(outcomes.mock.lastCall?.[0].resultContentSource).toBeUndefined();
-      expect(getInternalToolResultContentSource(outcomes.mock.lastCall?.[0])).toBe(
-        "untrusted-memory",
-      );
-    }
+    expect(read.details).toMatchObject({ status: "ok", text });
+    expect(getInternalToolResultContentSource(read)).toBeUndefined();
+    expect(await fs.readFile(path.join(fixture.paths.workspace, relativePath), "utf8")).toBe(text);
   });
 
   it.each([
@@ -265,7 +266,7 @@ describe("memory_search real manager", () => {
     cfg.memory = { ...cfg.memory, citations: "on" };
     cfg.plugins = {
       ...cfg.plugins,
-      entries: { "memory-core": { config: { dreaming: { enabled: false } } } },
+      entries: { "memory-core": { config: {} } },
     };
     await (await indexedManager(cfg, "cli")).close();
 

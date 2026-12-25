@@ -178,7 +178,7 @@ Use `--prefix <p>` to namespace all team ids, `--coordinator <id>` to rename the
 coordinator, and `--workspace-root <dir>` to choose the parent directory for the
 separate workspaces. All ids are checked for conflicts before creation. See
 [`agents team create`](/cli/agents#agents-team-create) for flags and examples,
-or use the team choice during [onboarding](/start/wizard#choose-one-agent-or-a-team).
+or use the team choice during [onboarding](/start/onboarding#choose-one-agent-or-a-team).
 
 ## Quick start
 
@@ -468,7 +468,7 @@ shared credential source independently of channel routing.
     - Create one bot per agent with BotFather and copy each token.
     - Tokens live in `channels.telegram.accounts.<id>.botToken` (default account can use `TELEGRAM_BOT_TOKEN`).
     - For multiple bots in the same Telegram group, invite each bot and mention the one that should answer.
-    - Disable BotFather Privacy Mode for each group bot (`/setprivacy` -> Disable), then remove and re-add the bot so Telegram applies the setting.
+    - Disable BotFather Privacy Mode for each group bot (`/setprivacy` -> Disable). If messages still do not arrive, remove and re-add the bot.
     - Allow groups with `channels.telegram.groups`, or use `groupPolicy: "open"` only for trusted group deployments.
     - Put sender user IDs in `groupAllowFrom`. Group and supergroup IDs belong in `channels.telegram.groups`, not `groupAllowFrom`.
     - Bind by `accountId` so each bot routes to its own agent.

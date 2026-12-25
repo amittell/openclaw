@@ -93,7 +93,7 @@ export async function promptWhatsAppDmAccess(params: {
       "- disabled: ignore WhatsApp DMs",
       "",
       `Current: dmPolicy=${existingPolicy}, allowFrom=${existingLabel}`,
-      t("wizard.channels.docs", { link: formatDocsLink("/whatsapp", "whatsapp") }),
+      t("wizard.channels.docs", { link: formatDocsLink("/channels/whatsapp", "whatsapp") }),
     ].join("\n"),
     t("wizard.whatsapp.dmAccessTitle"),
   );

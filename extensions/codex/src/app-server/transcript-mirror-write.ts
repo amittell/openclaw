@@ -294,6 +294,7 @@ async function mirrorBatch(
       messageId: string;
       message: AgentMessage;
       messageSeq?: number;
+      anchor?: TranscriptEntryAnchor;
       assistantItemIds?: readonly string[];
     },
   ) => {
@@ -393,7 +394,7 @@ async function mirrorBatch(
             ) {
               await publishCommitted(transcript.publishCommittedUpdate, {
                 messageId: persistedAnchor.entryId,
-                messageSeq: persistedAnchor.activeMessagePosition + 1,
+                anchor: persistedAnchor,
                 message: persistedMessage,
                 assistantItemIds,
               });
@@ -521,7 +522,11 @@ async function mirrorBatch(
             lifecycleRevision,
             messageId,
             message: appendedMessage,
-            ...(messageSeq !== undefined ? { messageSeq } : {}),
+            ...(appended.anchor
+              ? { anchor: appended.anchor }
+              : messageSeq !== undefined
+                ? { messageSeq }
+                : {}),
             ...(committedItemIds ? { assistantItemIds: committedItemIds } : {}),
           });
         }

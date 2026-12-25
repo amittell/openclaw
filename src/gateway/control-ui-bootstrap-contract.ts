@@ -78,6 +78,7 @@ export type ControlUiBootstrapConfig = {
   allowExternalEmbedUrls?: boolean;
   automaticallyFetchFavicons?: boolean;
   chatBubblesEnabled?: boolean;
+  audioRecordingsEnabled?: boolean;
   openclawIdEnabled?: boolean;
   composerPredictionsEnabled?: boolean;
   seamColor?: string;
@@ -92,4 +93,6 @@ export type ControlUiBootstrapConfig = {
   pluginAssetsRequireAuth?: boolean;
   pluginFrameGrants?: ControlUiPluginFrameGrantAck[];
   pluginControlUiModules?: PluginControlUiModule[];
+  /** Present only when `diagnostics.otel.controlUi` is effective; absent means no browser telemetry. */
+  browserTelemetry?: { sampleRate: number };
 };

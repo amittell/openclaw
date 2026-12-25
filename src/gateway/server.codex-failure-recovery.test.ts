@@ -37,7 +37,7 @@ const { startClaimedGateway } = requireHost(
 const { acquireTestPortBlock } = requireHost(
   "../test-utils/port-claims.ts",
 ) as typeof import("../test-utils/port-claims.js");
-const { clearConfigCache, clearRuntimeConfigSnapshot } = requireHost(
+const { clearRuntimeConfigSnapshot } = requireHost(
   "../config/config.ts",
 ) as typeof import("../config/config.js");
 const { clearSessionStoreCacheForTest } = requireHost(
@@ -52,9 +52,6 @@ const { getRpcSource } = requireHost(
 const { captureSessionControllerSourceSettlement, sessionControllerMailboxes } = requireHost(
   "../sessions/session-controller.mailbox.ts",
 ) as typeof import("../sessions/session-controller.mailbox.js");
-const { getSpawnBroker } = requireHost(
-  "../process/spawn-broker/context.ts",
-) as typeof import("../process/spawn-broker/context.js");
 const { onGatewayWorkMetricsChanged } = requireHost(
   "../infra/gateway-work-metrics-events.ts",
 ) as typeof import("../infra/gateway-work-metrics-events.js");
@@ -75,7 +72,6 @@ async function startNativeGatewayWithClient(
     await fs.writeFile(params.configPath, `${JSON.stringify(params.cfg, null, 2)}\n`);
     process.env.OPENCLAW_CONFIG_PATH = params.configPath;
     clearRuntimeConfigSnapshot();
-    clearConfigCache();
     clearSessionStoreCacheForTest();
     const claim = await acquireTestPortBlock({ offsets: [0, 1, 2, 3, 4] });
     server = await startClaimedGateway(claim, () =>
@@ -170,15 +166,6 @@ module.exports = {
     );
 
     const nativeProcesses = new Map<NativeProcess, { output: string }>();
-    const holdThread = <T>(arg: T) =>
-      arg === "thread_unload_delay_secs=0" ? "thread_unload_delay_secs=1800" : arg;
-    const capture = (child: NativeProcess) => {
-      const captured = { output: "" };
-      nativeProcesses.set(child, captured);
-      child.stdout?.on("data", (chunk: Buffer) => {
-        captured.output += chunk.toString();
-      });
-    };
     if (shutdown) {
       const workerInputs = new Set<Worker["stdin"]>();
       const onWorker = (worker: Worker) => workerInputs.add(worker.stdin);
@@ -191,7 +178,11 @@ module.exports = {
       ) {
         const child = this as NativeProcess;
         if (event === "spawn" && child.stdin && workerInputs.has(child.stdin)) {
-          capture(child);
+          const captured = { output: "" };
+          nativeProcesses.set(child, captured);
+          child.stdout?.on("data", (chunk: Buffer) => {
+            captured.output += chunk.toString();
+          });
         }
         return emit.call(this, event, ...args);
       });
@@ -202,7 +193,9 @@ module.exports = {
         transferList,
       ) {
         if (isRecord(message) && message.type === "launch" && Array.isArray(message.args)) {
-          message.args = message.args.map(holdThread);
+          message.args = message.args.map((arg: unknown) =>
+            arg === "thread_unload_delay_secs=0" ? "thread_unload_delay_secs=1800" : arg,
+          );
         }
         postMessage.call(this, message, transferList);
       });
@@ -416,22 +409,6 @@ module.exports = {
       await disconnectGatewayClient(gateway.client);
       await gateway.server.close();
     });
-    // Linux can launch Codex through the gateway broker instead of the stdio worker.
-    const broker = shutdown && getSpawnBroker();
-    if (broker) {
-      const spawn = broker.spawn.bind(broker);
-      const launch = vi.spyOn(broker, "spawn").mockImplementation((command, args, ...rest) => {
-        if (!args.includes("thread_unload_delay_secs=0")) {
-          return spawn(command, args, ...rest);
-        }
-        const child = spawn(command, args.map(holdThread), ...rest);
-        child.once("spawn", () => capture(child));
-        return child;
-      });
-      onTestFinished(() => {
-        launch.mockRestore();
-      });
-    }
     const runPrefix = randomUUID();
     const sessionKey = `agent:main:recovery-proof-${runPrefix}`;
     let siblingSessionKey = `agent:main:recovery-sibling-${runPrefix}`;

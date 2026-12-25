@@ -183,6 +183,8 @@ export interface ToolCall {
   thoughtSignature?: string;
   thoughtSignatureFormat?: "google" | "provider_specific_fields" | "tool_call" | "function";
   executionMode?: "sequential" | "parallel";
+  /** Display-only link to the enclosing call, such as a Code Mode script; never sent to providers. */
+  parentToolCallId?: string;
 }
 
 export interface Usage {
@@ -191,6 +193,8 @@ export interface Usage {
   cacheRead: number;
   cacheWrite: number;
   cacheTelemetry?: { state: "available" | "unavailable" };
+  /** Input and writes without a read measurement in a mixed set of calls. */
+  cacheUnmeasuredInput?: number;
   cacheWrite1h?: number;
   cacheWrite5m?: number;
   usageReport?: { state: "available" | "unavailable" };
@@ -218,8 +222,17 @@ export type PricingTier = ModelCostRates & {
 
 export type RawPricingTier = ModelDataRawPricingTier;
 
-export type ModelCostConfig = ModelCostRates & { tieredPricing?: PricingTier[] };
-export type RawModelCostConfig = ModelCostRates & { tieredPricing?: RawPricingTier[] };
+type ModelCostCoverage = {
+  /** Numeric transport placeholders for these buckets do not declare a price. */
+  unpriced?: (keyof ModelCostRates)[];
+};
+/** Normalized pricing used by token accounting and usage summaries. */
+export type ModelCostConfig = ModelCostRates &
+  ModelCostCoverage & { tieredPricing?: PricingTier[] };
+export type RawModelCostConfig = ModelCostRates &
+  ModelCostCoverage & {
+    tieredPricing?: RawPricingTier[];
+  };
 
 export type StopReason = "stop" | "length" | "toolUse" | "error" | "aborted";
 
@@ -242,13 +255,14 @@ export interface UserMessage {
     retained?: boolean;
   };
   /**
-   * @deprecated Shipped through v2026.9.7. Use `runtimeContext`; remove after
-   * the minimum supported plugin API no longer includes that release.
+   * @deprecated Use `runtimeContext` for text. Workers through v2026.9.35 still
+   * need this marker. Remove only after the minimum supported plugin API
+   * no longer includes v2026.9.7.
    */
   runtimeContextCarrier?: boolean;
   /**
-   * @deprecated Shipped through v2026.9.7. Use `runtimeContext.retained`;
-   * remove with `runtimeContextCarrier`.
+   * @deprecated Use `runtimeContext.retained`. Keep this flag for legacy
+   * readers and remove it with `runtimeContextCarrier`.
    */
   runtimeContextCarrierRetained?: boolean;
   operatorMessage?: { turnScoped: boolean };

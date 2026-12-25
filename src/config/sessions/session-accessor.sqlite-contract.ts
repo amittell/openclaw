@@ -1,6 +1,7 @@
 import type { SqliteWalHealth } from "../../infra/sqlite-wal-checkpoint.js";
 import type {
   SessionEntrySummary,
+  SessionTranscriptVisibleMessageDeltaLimits,
   TranscriptEvent,
   TranscriptMessageAppendResult,
 } from "./session-accessor.types.js";
@@ -38,6 +39,10 @@ export type TranscriptEventAppendResult =
   | { appended: false }
   | { appended: true; effectiveParentId?: string | null };
 
+export type VisibleMessageDeltaReadOptions = SessionTranscriptVisibleMessageDeltaLimits & {
+  projection?: "touched-files";
+};
+
 export type TranscriptEventReadOptions = {
   beforeEventSeq?: number;
   afterEventSeq?: number;
@@ -64,6 +69,7 @@ export type SessionTranscriptBoundedActiveContext = {
   totalEvents: number;
   transcriptMutationAt: number | null;
   truncated: boolean;
+  omittedAfterBoundary?: true;
   completeActivePath?: true;
 };
 
@@ -153,6 +159,7 @@ export type SqliteSessionArchivePruningDiagnostics = {
 export type SqliteSessionWriteDiagnostics = SqliteSessionReclamationDiagnostics & {
   artifactPreparation?: SqliteSessionArtifactPreparationDiagnostics;
   reclamationAdmission?: SqliteSessionReclamationAdmissionDiagnostics;
+  caller?: Error;
 };
 
 export type SessionTranscriptInstance = SessionEntrySummary & {

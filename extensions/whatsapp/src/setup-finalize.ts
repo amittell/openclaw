@@ -138,7 +138,7 @@ export async function finalizeWhatsAppSetup(params: {
         [
           t("wizard.whatsapp.scanQr"),
           t("wizard.whatsapp.credentialsStored", { authDir }),
-          t("wizard.channels.docs", { link: formatDocsLink("/whatsapp", "whatsapp") }),
+          t("wizard.channels.docs", { link: formatDocsLink("/channels/whatsapp", "whatsapp") }),
         ].join("\n"),
         t("wizard.whatsapp.linkingTitle"),
       );
@@ -171,7 +171,7 @@ export async function finalizeWhatsAppSetup(params: {
         }
         params.runtime.error(`WhatsApp login failed: ${String(error)}`);
         await params.prompter.note(
-          t("wizard.channels.docs", { link: formatDocsLink("/whatsapp", "whatsapp") }),
+          t("wizard.channels.docs", { link: formatDocsLink("/channels/whatsapp", "whatsapp") }),
           t("wizard.whatsapp.helpTitle"),
         );
       }

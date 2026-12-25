@@ -1,7 +1,6 @@
 import { projectChatErrorDetail } from "../../../packages/gateway-protocol/src/schema/logs-chat.js";
 import { classifyAgentRunTerminalOutcome } from "../../agents/agent-run-terminal-outcome.js";
 import { hasCompletedSourceReplyDeliveryEvidence } from "../../agents/embedded-agent-runner/delivery-evidence.js";
-import { renderAssistantRequestFailureCopy } from "../../agents/failover/assistant-request-failure-copy.js";
 import { isContextOverflowError } from "../../agents/failover/context-overflow.js";
 import { isProviderRequestSizeCeilingError } from "../../agents/failover/message-patterns.js";
 import {
@@ -65,6 +64,7 @@ export async function settleAgentFallbackCycle(params: {
     error: attempt.error,
     errorIsProviderDiagnostic: attempt.errorIsProviderDiagnostic,
     reason: attempt.reason ?? "unknown",
+    authProfileReason: attempt.authProfileReason,
     status: attempt.status,
     code: attempt.code || undefined,
   }));
@@ -213,38 +213,10 @@ export async function settleAgentFallbackCycle(params: {
       embeddedError.notice === undefined &&
       runResult.meta?.terminalReply?.disposition === "empty" &&
       (deferredTerminal.error === undefined || deferredTerminal.error === hostMissingReplyError);
-    // This release also projects transport timeouts as 502 and attaches route
-    // metadata to an otherwise empty host reply. Never defer a provider refusal.
-    const gatewayTimeout =
-      failureReason === "server_error" &&
-      failureObservation?.httpStatus === 502 &&
-      failureObservation.providerRuntimeFailureKind === "timeout";
-    const emptyHostProjection =
-      hostMissingReplyError !== undefined &&
-      embeddedError?.kind === "incomplete_turn" &&
-      embeddedError.reason === undefined &&
-      embeddedError.notice === undefined &&
-      runResult.meta.terminalReply?.disposition === "empty" &&
-      !Object.hasOwn(deferredTerminal.metadata, "errorObservation") &&
-      failureReason === undefined &&
-      failureObservation?.providerRuntimeFailureKind === "unclassified" &&
-      !failureObservation.httpStatus &&
-      !failureObservation.providerErrorCode &&
-      !failureObservation.providerErrorType &&
-      !failureObservation.providerErrorMessagePreview &&
-      deferredTerminal.error !== undefined &&
-      deferredTerminal.error ===
-        renderAssistantRequestFailureCopy({
-          provider: failureObservation.provider,
-          model: failureObservation.model,
-        });
     if (
-      embeddedError?.reason !== "model_not_found" &&
-      (gatewayTimeout ||
-        emptyHostProjection ||
-        ((terminalOutcome.status === "timeout" || hostMissingFinal) &&
-          !Object.hasOwn(deferredTerminal.metadata, "errorObservation") &&
-          failureObservation === undefined) ||
+      (((terminalOutcome.status === "timeout" || hostMissingFinal) &&
+        !Object.hasOwn(deferredTerminal.metadata, "errorObservation") &&
+        failureObservation === undefined) ||
         failureReason === "timeout" ||
         failureReason === "unknown") &&
       suppressPendingExecFailureNotice(turn, cycle.runId)

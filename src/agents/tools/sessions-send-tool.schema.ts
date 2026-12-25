@@ -30,6 +30,16 @@ export const SessionsSendToolSchema = Type.Object({
   ),
 });
 
+export const WorkerReviewSendSchema = Type.Object({
+  ...SessionsSendToolSchema.properties,
+  revisionOf: Type.Optional(
+    Type.String({
+      minLength: 1,
+      description: "Only for a revision request. Use the result ID supplied in this review.",
+    }),
+  ),
+});
+
 const SessionsSendDeliverySchema = Type.Object(
   {
     status: Type.Union([Type.Literal("pending"), Type.Literal("skipped")]),
@@ -108,6 +118,7 @@ export const SessionsSendOutputSchema = Type.Union([
       sessionKey: Type.String(),
       targetDisposition: Type.Union([Type.Literal("queued"), Type.Literal("steered")]),
       delivery: SessionsSendDeliverySchema,
+      note: Type.Optional(Type.String()),
       replyWait: Type.Optional(
         Type.Object(
           { status: Type.Literal("unavailable"), reason: Type.String() },

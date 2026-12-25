@@ -60,6 +60,7 @@ export function createWorkerPlacementRedispatch(params: {
     const profileSnapshot = resolveWorkerRetryProfile(previousEnvironment, {
       configured: workers?.profiles?.[profileId],
       requiredProfile: workers?.requiredProfile,
+      sandboxExec: devicePlacement?.sandboxExec,
     });
     signal?.throwIfAborted();
     assertCurrent();

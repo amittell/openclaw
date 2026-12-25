@@ -56,6 +56,7 @@ import {
   TelegramPairingStoreReadError,
 } from "./bot/helpers.js";
 import type { TelegramGetChat } from "./bot/types.js";
+import { isTelegramForumTopicTitleUpdate } from "./forum-service-message.js";
 import {
   resolveTelegramCommandIngressAuthorization,
   resolveTelegramCommandText,
@@ -224,7 +225,11 @@ export function createTelegramInboundPipeline({
         chatId,
         isGroup,
         threadSpec,
-        botHasTopicsEnabled: resolveTelegramBotHasTopicsEnabled(syntheticContext.me),
+        botHasTopicsEnabled:
+          (threadSpec.scope === "dm" &&
+            (normalizedMsg.is_topic_message === true ||
+              isTelegramForumTopicTitleUpdate(normalizedMsg))) ||
+          resolveTelegramBotHasTopicsEnabled(syntheticContext.me),
         senderId,
         runtimeCfg: gate.context.cfg,
       });
@@ -245,7 +250,16 @@ export function createTelegramInboundPipeline({
       }
       dispatchDedupeClaims = dispatchDedupe.claims;
       await recordMessageForReplyChain(normalizedMsg, gate.context.threadSpec, botUserId);
+      const commandContext = {
+        agentId: sessionState.agentId,
+        skillContext: {
+          sessionKey: sessionState.sessionKey,
+          storePath: sessionState.storePath,
+          ...(sessionState.route ? { route: sessionState.route } : {}),
+        },
+      };
       const mediaInput = {
+        commandContext,
         authorizationCfg: gate.context.cfg,
         ctx: syntheticContext,
         msg: normalizedMsg,
@@ -433,6 +447,7 @@ export function createTelegramInboundPipeline({
           })
         : null;
       const createDebounceEntry = (allMedia: TelegramMediaRef[]): TelegramDebounceEntry => ({
+        commandContext,
         ctx: syntheticContext,
         msg: normalizedMsg,
         allMedia,
@@ -533,12 +548,7 @@ export function createTelegramInboundPipeline({
       dmAccess: "silent",
     });
     if (gate.allowed) {
-      await recordMessageForReplyChain(
-        normalizedMsg,
-        gate.context.threadSpec,
-        botUserId,
-        normalizedMsg.chat.type === "private" ? updateId : undefined,
-      );
+      await recordMessageForReplyChain(normalizedMsg, gate.context.threadSpec, botUserId, updateId);
       if (typeof updateId === "number") {
         emitTelegramLiveLocationMessageHook({
           accountId,

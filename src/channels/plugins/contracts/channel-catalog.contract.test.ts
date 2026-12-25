@@ -6,7 +6,10 @@ import { isAgentToolExecutionAvailable } from "../../../agents/agent-tool-availa
 import { createOpenClawCodingToolsInternalAsync } from "../../../agents/agent-tools.js";
 import { resolveRuntimeChannelPromptContext } from "../../../agents/runtime-capabilities.js";
 import { buildAgentSystemPrompt } from "../../../agents/system-prompt.js";
-import { createBaseOnlyToolConstructionPlan } from "../../../agents/test-helpers/tool-construction-plan.js";
+import {
+  createBaseOnlyToolConstructionPlan,
+  createOpenClawOnlyToolConstructionPlan,
+} from "../../../agents/test-helpers/tool-construction-plan.js";
 import { clearRuntimeConfigSnapshot, setRuntimeConfigSnapshot } from "../../../config/io.js";
 import type { OpenClawConfig } from "../../../config/types.openclaw.js";
 import { isPrereleaseSemverVersion } from "../../../infra/npm-registry-spec.js";
@@ -111,13 +114,7 @@ it.each([
       sessionKey: "agent:main:run",
       messageChannel,
       messageProvider: "discord",
-      toolConstructionPlan: {
-        includeBaseCodingTools: false,
-        includeShellTools: false,
-        includeChannelTools: false,
-        includeOpenClawTools: true,
-        includePluginTools: false,
-      },
+      toolConstructionPlan: createOpenClawOnlyToolConstructionPlan(),
     });
     const askUser = tools.find((tool) => tool.name === "ask_user");
     expect(askUser !== undefined).toBe(!deny);

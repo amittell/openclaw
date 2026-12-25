@@ -29,6 +29,7 @@ import {
 } from "../bootstrap-files.js";
 import { prepareConversationCapabilityProfile } from "../conversation-capability-profile.js";
 import { resolveOpenClawReferencePaths } from "../docs-path.js";
+import { prepareBootstrapProfileBudget } from "../embedded-agent-helpers/bootstrap.js";
 import { resolveExecConfigState } from "../exec-defaults.js";
 import { prepareAgentMemoryPrompt } from "../memory-prompt-prepare.js";
 import { applyAuthHeaderOverride, applyLocalNoAuthHeaderOverride } from "../model-auth.js";
@@ -72,7 +73,6 @@ import { resolveEmbeddedBootstrapWorkspace } from "./run/bootstrap-workspace.js"
 import { buildEmbeddedSandboxInfo, resolveEmbeddedSandboxInfoExecPolicy } from "./sandbox-info.js";
 import { prepareEmbeddedSkills } from "./skill-runtime.js";
 import { collectAllowedToolNames } from "./tool-name-allowlist.js";
-import { mapThinkingLevelForProvider } from "./utils.js";
 
 export type PreparedCompactionCleanup = {
   disposeToolRuntimes: () => Promise<void>;
@@ -91,7 +91,7 @@ export async function buildPreparedCompactionRuntime(
     contextConfigProvider,
     modelId,
     preparedHarnessRuntime,
-    thinkLevel,
+    thinking,
     runtimeModel,
     apiKeyInfo,
     runtimeApiKey,
@@ -168,39 +168,6 @@ export async function buildPreparedCompactionRuntime(
     const sessionLabel = params.sessionKey ?? params.sessionId;
     const resolvedMessageProvider = params.messageChannel ?? params.messageProvider;
     const contextInjectionMode = resolveContextInjectionMode(params.config, sessionAgentId);
-    const workspace =
-      contextInjectionMode === "never"
-        ? undefined
-        : await resolveEmbeddedBootstrapWorkspace({ ...params, sessionRoot: root }, prepared);
-    const { bootstrapFiles, contextFiles } = !workspace
-      ? { bootstrapFiles: [], contextFiles: [] }
-      : await resolveBootstrapContextForRun({
-          workspaceDir: workspace.workspaceDir,
-          executionWorkspaceDir: workspace.executionWorkspaceDir,
-          config: params.config,
-          sessionKey: params.sessionKey,
-          sessionId: params.sessionId,
-          chatType: params.chatType,
-          agentId: sessionAgentId,
-          warn: makeBootstrapWarn({
-            sessionLabel,
-            workspaceDir: workspace.workspaceDir,
-            warn: (message) => log.warn(message),
-          }),
-        });
-    const bootstrapInjectionStats = buildBootstrapInjectionStats({
-      bootstrapFiles,
-      injectedFiles: contextFiles,
-    });
-    const bootstrapBudget = buildBootstrapBudgetState({
-      config: params.config,
-      agentId: sessionAgentId,
-      files: bootstrapInjectionStats,
-    });
-    const bootstrapTruncationNotice = buildBootstrapPromptWarningNotice(
-      bootstrapBudget.bootstrapPromptWarning.lines,
-    );
-    const promptContextFiles = workspace?.remapContextFiles(contextFiles) ?? contextFiles;
     const contextTokenBudget = resolveCompactionContextTokenBudget({
       config: params.config,
       provider: contextConfigProvider,
@@ -257,7 +224,7 @@ export async function buildPreparedCompactionRuntime(
         workspaceDir: effectiveWorkspace,
         agentDir,
         agentId: sessionAgentId,
-        thinkingLevel: mapThinkingLevelForProvider(thinkLevel, effectiveModel),
+        thinkingLevel: thinking.initial.providerThinkingLevel,
         cyberAccessPrograms: accessPrograms?.(),
         permittedCyberAccessPrograms: resolvePermittedOperatorCyberAccessPrograms(
           params.pluginExecutionAuthority,
@@ -266,6 +233,44 @@ export async function buildPreparedCompactionRuntime(
     const runtimePlan = reuseFullRuntimePlan
       ? preparedRuntimePlan
       : { ...preparedRuntimePlan, auth: resolvedRuntimeAuthPlan };
+    const profileBudget = prepareBootstrapProfileBudget(
+      runtimePlan.modelProfile?.workspaceContext?.defaults,
+    );
+    const workspace =
+      contextInjectionMode === "never"
+        ? undefined
+        : await resolveEmbeddedBootstrapWorkspace({ ...params, sessionRoot: root }, prepared);
+    const { bootstrapFiles, contextFiles } = !workspace
+      ? { bootstrapFiles: [], contextFiles: [] }
+      : await resolveBootstrapContextForRun({
+          profileBudget,
+          workspaceDir: workspace.workspaceDir,
+          executionWorkspaceDir: workspace.executionWorkspaceDir,
+          config: params.config,
+          sessionKey: params.sessionKey,
+          sessionId: params.sessionId,
+          chatType: params.chatType,
+          agentId: sessionAgentId,
+          warn: makeBootstrapWarn({
+            sessionLabel,
+            workspaceDir: workspace.workspaceDir,
+            warn: (message) => log.warn(message),
+          }),
+        });
+    const bootstrapInjectionStats = buildBootstrapInjectionStats({
+      bootstrapFiles,
+      injectedFiles: contextFiles,
+      profileBudget,
+    });
+    const bootstrapBudget = buildBootstrapBudgetState({
+      config: params.config,
+      agentId: sessionAgentId,
+      files: bootstrapInjectionStats,
+    });
+    const bootstrapTruncationNotice = buildBootstrapPromptWarningNotice(
+      bootstrapBudget.bootstrapPromptWarning.lines,
+    );
+    const promptContextFiles = workspace?.remapContextFiles(contextFiles) ?? contextFiles;
     const spawnWorkspaceDir =
       effectiveCwd !== effectiveWorkspace
         ? resolvedWorkspace

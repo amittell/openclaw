@@ -1,4 +1,4 @@
-const isRawJson =
+export const isRawJson =
   "isRawJSON" in JSON && typeof JSON.isRawJSON === "function" ? JSON.isRawJSON : undefined;
 
 const isPlainContainer = (value: unknown): value is Record<string, unknown> | unknown[] =>

@@ -4,7 +4,7 @@ import { expectDefined } from "@openclaw/normalization-core";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
 import { expect, it, vi } from "vitest";
 import type { CronHistoryResult } from "../../../packages/gateway-protocol/src/index.js";
-import { awaitGateBeforeSettlement, createDeferred } from "../../../test/helpers/promise.js";
+import { createTestCheckpoint } from "../../agents/entered-gate.test-support.js";
 import { setRuntimeConfigSnapshot } from "../../config/runtime-snapshot.js";
 import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
 import {
@@ -45,6 +45,7 @@ import {
 import { withOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { prepareGatewayRecipientProfile } from "../expected-profile.js";
 import { operatorSessionCap } from "../operator-role-policy.js";
+import { gatewayWithRole } from "../operator-role.test-support.js";
 import * as sharingFactsRead from "../session-sharing-facts-read.js";
 import { sharingPolicyClient } from "../session-sharing.test-utils.js";
 import { broadcastChatDelta } from "./chat-broadcast.js";
@@ -63,14 +64,11 @@ import type { GatewayRequestHandlerOptions } from "./types.js";
 type ReaderOptions = Pick<GatewayRequestHandlerOptions, "client">;
 
 const limitedConfig = (): OpenClawConfig => ({
-  gateway: {
-    roles: {
-      default: "limited",
-      definitions: {
-        limited: { sessions: { others: "none" }, agents: "*", scopes: ["operator.read"] },
-      },
-    },
-  },
+  gateway: gatewayWithRole("limited", {
+    sessions: { others: "none" },
+    agents: "*",
+    scopes: ["operator.read"],
+  }),
 });
 
 async function callCron(
@@ -579,13 +577,13 @@ it("reads retained history while the successor's root write is pending", () =>
       .mockImplementationOnce(readBinding)
       .mockImplementationOnce(async (...args) => {
         const selected = await readBinding(...args);
-        const granted = createDeferred();
+        const granted = createTestCheckpoint();
         write = upsertSessionEntryCore(
           latest,
           { sessionId: "queued-successor", updatedAt: 3 },
           { assertCommitAllowed: granted.resolve },
         );
-        await awaitGateBeforeSettlement(granted.promise, write, "successor skipped commit grant");
+        await granted.waitBefore(write, "successor skipped commit grant");
         return selected;
       });
     try {
@@ -689,7 +687,7 @@ it.each([
         })
         .mockImplementationOnce(async (...args) => {
           const selected = await readBinding(...args);
-          const granted = createDeferred();
+          const granted = createTestCheckpoint();
           write = upsertSessionEntryCore(
             latest,
             {
@@ -700,7 +698,7 @@ it.each([
             },
             { assertCommitAllowed: granted.resolve },
           );
-          await awaitGateBeforeSettlement(granted.promise, write, "successor skipped commit grant");
+          await granted.waitBefore(write, "successor skipped commit grant");
           return selected;
         })
         .mockImplementationOnce(async (...args) => {
@@ -708,7 +706,7 @@ it.each([
           if (!initialize) {
             return selected;
           }
-          const granted = createDeferred();
+          const granted = createTestCheckpoint();
           await write;
           write = upsertSessionEntryCore(
             latest,
@@ -720,11 +718,7 @@ it.each([
             },
             { assertCommitAllowed: granted.resolve },
           );
-          await awaitGateBeforeSettlement(
-            granted.promise,
-            write,
-            "initialization skipped commit grant",
-          );
+          await granted.waitBefore(write, "initialization skipped commit grant");
           return selected;
         });
       try {

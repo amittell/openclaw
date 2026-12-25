@@ -69,7 +69,7 @@ const SCENARIOS = {
     title: "Codex inbound-audio message TTS delivery",
     run: runCodexInboundMessageAutoTtsProof,
     sourcePath: "qa/scenarios/media/codex-inbound-message-auto-tts.yaml",
-    docsRefs: ["docs/tools/tts.md", "docs/channels/qa-channel.md"],
+    docsRefs: ["docs/tools/tts.md", "contributing/channels/qa-channel.md"],
     codeRefs: [
       SOURCE_PATH,
       "src/agents/embedded-agent-runner/run/attempt-tool-run-context.ts",
@@ -646,7 +646,7 @@ async function waitForQueuedTalkSteer(client: GatewayClient, sessionKey: string)
   throw new Error(`timed out waiting for steerable Talk run: ${JSON.stringify(lastResult)}`);
 }
 
-export async function waitForTalkIdle(gateway: Pick<QaGatewayChild, "call">) {
+async function waitForTalkIdle(gateway: Pick<QaGatewayChild, "call">) {
   const deadline = Date.now() + 20_000;
   for (;;) {
     const { events } = (await gateway.call("diagnostics.stability", {

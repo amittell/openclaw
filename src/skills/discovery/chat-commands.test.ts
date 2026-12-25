@@ -147,7 +147,7 @@ describe("skill commands", () => {
   });
 
   it("expands positional bundle arguments once and preserves the original argument string", () => {
-    const command = makeCommand("diffdocs");
+    const command: SkillCommandSpec = { ...makeCommand("diffdocs"), bundleFormat: "claude" };
     const promptTemplate = "Compare $ARGUMENTS[0] against $ARGUMENTS[1].";
     expect(expand("/diffdocs old.md new.md", [{ ...command, promptTemplate }]).body).toBe(
       "Compare old.md against new.md.",
@@ -239,14 +239,24 @@ describe("skill commands", () => {
 
   it("skips agents with missing workspaces gracefully", async () => {
     const validWorkspace = await workspace("research");
+    const cfg = agentConfig({
+      valid: { workspace: validWorkspace },
+      broken: { workspace: path.join(validWorkspace, "nonexistent") },
+    });
     const commands = listSkillCommandsForAgents({
-      cfg: agentConfig({
-        valid: { workspace: validWorkspace },
-        broken: { workspace: path.join(validWorkspace, "nonexistent") },
-      }),
+      cfg,
       agentIds: ["valid", "broken"],
     });
     expect(commands.map((entry) => entry.skillName)).toContain("demo-skill");
+    resolveNodeExecEligibilityMock.mockClear();
+    expect(
+      listSkillCommandsForAgents({
+        cfg,
+        agentIds: ["broken"],
+        sessionEntry: { skillLibrarySelections: [] },
+      }),
+    ).toEqual([]);
+    expect(resolveNodeExecEligibilityMock).not.toHaveBeenCalled();
   });
   it("inherits defaults while preserving session context and the admitted plugin generation", async () => {
     const sharedWorkspace = await workspace("shared-defaults");

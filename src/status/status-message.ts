@@ -107,6 +107,7 @@ type StatusArgs = StatusMessageUsageArgs & {
   groupActivation?: "mention" | "always";
   resolvedThink?: ThinkLevel;
   requestedThink?: ThinkLevel;
+  requestedProfileDefault?: true;
   resolvedFast?: FastMode;
   resolvedHarness?: string;
   resolvedVerbose?: VerboseLevel;
@@ -327,8 +328,10 @@ export function buildStatusMessageParts(args: StatusArgs) {
     contextLookupModel,
     inputTokens,
     outputTokens,
+    cacheInput,
     cacheRead,
     cacheWrite,
+    cacheUnmeasuredInput,
     usageReport,
     totalTokens,
     estimatedCostUsd,
@@ -523,7 +526,9 @@ export function buildStatusMessageParts(args: StatusArgs) {
   const optionFlagsValue = [verboseLabel, traceLabel, elevatedLabel].filter(Boolean).join(" · ");
   const modesValue = [
     args.requestedThink && args.requestedThink !== thinkLevel
-      ? `think ${thinkLevel} (requested ${args.requestedThink}; clamped)`
+      ? args.requestedProfileDefault
+        ? `think ${thinkLevel} (profile prefers ${args.requestedThink})`
+        : `think ${thinkLevel} (requested ${args.requestedThink}; clamped)`
       : `think ${thinkLevel}`,
     `fast ${fastModeValue}`,
     textVerbosity ? `text ${textVerbosity}` : null,
@@ -612,7 +617,7 @@ export function buildStatusMessageParts(args: StatusArgs) {
       ? "unavailable (incomplete response)"
       : formatTokensPairValue(inputTokens, outputTokens);
   const usagePair = tokensValue ? `🧮 Tokens: ${tokensValue}` : null;
-  const cacheValue = formatCacheHitValue(inputTokens, cacheRead, cacheWrite);
+  const cacheValue = formatCacheHitValue(cacheInput, cacheRead, cacheWrite, cacheUnmeasuredInput);
   const cacheLine = cacheValue ? `🗄️ Cache: ${cacheValue}` : null;
   const costLine = costLabel ? `💵 Cost: ${costLabel}` : null;
   const queueHasSignal = (args.queue?.depth ?? 0) > 0 || args.queue?.showDetails === true;

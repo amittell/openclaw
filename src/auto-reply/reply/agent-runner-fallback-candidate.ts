@@ -320,7 +320,7 @@ export async function runAgentFallbackCandidates(params: AgentFallbackCycleParam
             !getAgentRunContext(params.runId)?.transcriptContinuation) &&
           !shouldPreserveUserFacingSessionStateForInputProvenance(queuedRun.inputProvenance)
         ) {
-          const audience = resolveFallbackNoticeAudience(turn);
+          const audience = resolveFallbackNoticeAudience(runtimeConfig, turn);
           if (audience.visible) {
             const notice = {
               selectedProvider: fallbackOrigin?.provider ?? route.requestedProvider,
@@ -332,6 +332,7 @@ export async function runAgentFallbackCandidates(params: AgentFallbackCycleParam
                 reason: attempt.reason ?? ("unknown" as const),
               })),
               cfg: runtimeConfig,
+              includeErrorDetails: audience.includeErrorDetails,
             };
             const transition = resolveFallbackTransition({
               ...notice,

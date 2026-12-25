@@ -49,6 +49,8 @@ backends retain and revalidate each item's assertion, including before retries;
 omit revoked items without cancelling independently accepted work or poisoning
 later authorized controls.
 
+If the provider confirms reading later than it receives the input, call `options.onInputSubmitted()` once it has the input. A waiting sender then knows it was sent, and the next queued input can follow.
+
 When supplied, call `options.onQueueSettled()` once after that input commits,
 is canceled, or is terminally rejected. `onQueueAccepted(true)` only reports
 admission. A backend that returns early for `waitForTranscriptCommit: false`
@@ -208,7 +210,9 @@ question answer text. Conversation fields are model context, not tool authority.
 and tool authority. Pass the admitted message as `currentUserMessage`; the helper
 extracts its text parts and `idempotencyKey` for ordinary and authorized hooks.
 String input and a separate `currentUserMessageId` remain supported. The harness
-owns the fallback when no admitted message exists.
+owns the fallback when no admitted message exists. Pass `execContext` (callable tool
+names, `execOverrides`, `bashElevated`) to get per-turn exec guidance, such as the
+pending-update `background: true` hint.
 
 Supply `messages` as an array or an async loader, which runs only when a `before_prompt_build`
 hook needs history. Heartbeat-only contributions do not read conversation history.

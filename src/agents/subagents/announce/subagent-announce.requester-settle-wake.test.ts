@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDeferred } from "../../../../test/helpers/promise.js";
 import {
+  createMainThreadStallMonitor,
+  getMainThreadTaskName,
+} from "../../../infra/main-thread-stall.js";
+import {
   markGatewayRestartDraining,
   resetGatewayWorkAdmission,
 } from "../../../process/gateway-work-admission.js";
@@ -426,6 +430,24 @@ describe("maybeWakeRequesterAfterAllChildrenSettled", () => {
     ]);
     await expectNoWake();
   });
+  it("names its main-thread work instead of inheriting the label of whatever scheduled it", async () => {
+    const monitor = createMainThreadStallMonitor();
+    const labels = new Set<string | undefined>();
+    try {
+      setChildren();
+      await wake({
+        isSourceCurrent: () => {
+          labels.add(getMainThreadTaskName());
+          return true;
+        },
+      });
+      expect([...labels]).toEqual(["subagents:requester-settle-wake"]);
+      expect(getMainThreadTaskName()).toBeUndefined();
+    } finally {
+      monitor.stop();
+    }
+  });
+
   it("does not wake while other children still await settle", async () => {
     const children = setChildren();
     readDescendantFacts.mockResolvedValue({ unsettled: true, active: 0 });

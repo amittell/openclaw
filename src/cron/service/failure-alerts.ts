@@ -15,6 +15,7 @@ import { deliveryRoutesShareConversation } from "../../channels/conversation-res
 import { findChatChannelLabel } from "../../channels/ids.js";
 import { loadOptionalBundledChannelPublicArtifact } from "../../channels/plugins/optional-public-artifact.js";
 import { normalizeAnyChannelId } from "../../channels/registry-normalize.js";
+import { MAX_AUTOMATION_CHECKS } from "../../config/cron-limits.js";
 import {
   operatorRefusalGuidance,
   readOperatorRefusalCause,
@@ -24,6 +25,7 @@ import { formatZonedTimestamp } from "../../infra/format-time/format-datetime.js
 import { resolveTargetPrefixedChannel } from "../../infra/outbound/channel-target-prefix.js";
 import { normalizeTargetForProvider } from "../../infra/outbound/target-normalization.js";
 import { DEFAULT_ACCOUNT_ID } from "../../routing/account-id.js";
+import type { AutomationChecks } from "../automation-checks-schema.js";
 import {
   resolveCronDeliveryDefaultsScope,
   resolveCronFailureAlertDefaults,
@@ -872,6 +874,92 @@ function hasJobFailureDestination(job: CronJob, mode: ResolvedFailureAlert["mode
   );
 }
 
+function canRequestOwnerRepair(job: CronJob, alertConfig: ResolvedFailureAlert, terminal: boolean) {
+  return (
+    !hasJobFailureDestination(job, alertConfig.mode) &&
+    (terminal || alertConfig.mode === "announce") &&
+    hasFailureRepairOwner(job) &&
+    (terminal || isJobEnabled(job))
+  );
+}
+
+export function finalizeAutomationChecks(
+  state: CronJobPolicyContext,
+  job: CronJob,
+  params: {
+    checks?: AutomationChecks;
+    triggerChecks?: AutomationChecks;
+    scheduled: boolean;
+    terminalOneShot?: boolean;
+    runAtMs: number;
+    deferredNotifications: DeferredCronNotifications;
+  },
+): void {
+  if (!params.checks?.length && !params.triggerChecks?.length) {
+    return;
+  }
+  const terminal = params.terminalOneShot === true;
+  const config = resolveFailureAlert(state, job);
+  const eligible =
+    config &&
+    (!job.delivery?.bestEffort || job.failureAlert) &&
+    canRequestOwnerRepair(job, config, terminal);
+  if (!eligible && !job.state.checkFailures?.length) {
+    return;
+  }
+  const failures = new Map((job.state.checkFailures ?? []).map((failure) => [failure.id, failure]));
+  const broken = new Map<string, string>();
+  const reports = [...(params.triggerChecks ?? []), ...(params.checks ?? [])];
+  for (const check of reports) {
+    if ("requestRepair" in check) {
+      broken.set(check.id, check.requestRepair);
+    }
+  }
+  if (params.scheduled) {
+    for (const check of reports) {
+      if ("verified" in check && !broken.has(check.id)) {
+        failures.delete(check.id);
+      }
+    }
+  }
+  let repairId: string | undefined;
+  const due: string[] = [];
+  for (const id of broken.keys()) {
+    const previous = failures.get(id);
+    if (!eligible || previous?.repairId || (!previous && failures.size >= MAX_AUTOMATION_CHECKS)) {
+      continue;
+    }
+    const count = (previous?.reports ?? 0) + 1;
+    if (!terminal && count < config.after) {
+      failures.set(id, { id, reports: count });
+      continue;
+    }
+    repairId ??= randomUUID();
+    failures.set(id, { ...previous, id, repairId });
+    due.push(id);
+  }
+  if (failures.size) {
+    job.state.checkFailures = [...failures.values()];
+  } else {
+    delete job.state.checkFailures;
+  }
+  if (repairId) {
+    params.deferredNotifications.push({
+      kind: "failure-repair",
+      repairId,
+      job: cronNotificationJob(job),
+      text: buildCronFailureRepairBrief({
+        job,
+        consecutiveErrors: 0,
+        error: due.map((id) => `${id}: ${broken.get(id)}`).join("\n"),
+        checkIds: due,
+        runAtMs: params.runAtMs,
+        terminal,
+      }),
+    });
+  }
+}
+
 function maybeEmitFailureAlert(
   state: CronJobPolicyContext,
   params: {
@@ -967,12 +1055,9 @@ function maybeEmitFailureAlert(
     params.hadPotentialSideEffects === true ||
     params.failureNotificationDetail?.kind === "human-owner-unavailable";
   const ownerConversation =
-    !hasJobFailureDestination(params.job, alertConfig.mode) &&
-    (terminal || alertConfig.mode === "announce") &&
     params.status === "error" &&
     !plainOnly &&
-    hasFailureRepairOwner(params.job) &&
-    (terminal || isJobEnabled(params.job));
+    canRequestOwnerRepair(params.job, alertConfig, terminal);
   const repairPending =
     params.job.state.failureAlertIncident?.signature?.split("~")[0] === REPAIR_SIGNATURE;
   const repair =

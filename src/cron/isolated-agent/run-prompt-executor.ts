@@ -394,12 +394,14 @@ export function createCronPromptExecutor(
                 model: modelOverride,
               });
             },
-            onExecutionPhase: (info) =>
-              params.onExecutionPhase?.({
+            onExecutionPhase: (info) => {
+              runOptions.observeMeteredPhase?.(info.phase);
+              return params.onExecutionPhase?.({
                 ...info,
                 provider: providerOverride,
                 model: modelOverride,
-              }),
+              });
+            },
             bootstrapContextMode,
             bootstrapContextRunKind: "cron",
             bootstrapPromptWarningSignaturesSeen,
@@ -410,6 +412,7 @@ export function createCronPromptExecutor(
             fastModeAutoProgressState,
             isFinalFallbackAttempt: runOptions.isFinalFallbackAttempt,
             modelRoutingProvenance: runOptions.modelRoutingProvenance,
+            modelWorkState: runOptions.modelWorkState,
             contextEngineLogicalTurnLease: runOptions.contextEngineLogicalTurnLease,
             onContextEngineTurnCandidate: runOptions.onContextEngineTurnCandidate,
             userTurnTranscriptRecorder,
@@ -551,6 +554,7 @@ export function createCronPromptExecutor(
           provider: providerOverride,
           agentHarnessRuntimeOverride: sessionRuntimeOverride,
           modelThinkingCapability: plan.modelThinkingCapability,
+          requestedThinkLevel: plan.requestedThinkLevel,
           requestedRouteResolution: "resolved",
           modelFallbacksOverride: runOptions.modelFallbacksOverride,
           resolvedModelSelection: runOptions.resolvedModelSelection,

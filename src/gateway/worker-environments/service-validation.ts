@@ -52,17 +52,13 @@ export function resolveWorkerRetryProfile(
   options: {
     configured?: CloudWorkerProfileConfig;
     requiredProfile?: string;
+    sandboxExec?: boolean;
   },
 ): WorkerProfile {
   const { profileId, providerId, profileSnapshot, nodeDeviceId } = environment;
-  const { configured, requiredProfile } = options;
-  // This release still supports worker-local inference. An unspecified preference
-  // must not replace the recorded profile during recovery.
-  if (
-    configured?.settings?.inference !== "gateway" ||
-    workerInferencePlacement(environment) !== "worker"
-  ) {
-    return profileSnapshot;
+  const { configured, requiredProfile, sandboxExec } = options;
+  if (!sandboxExec || workerInferencePlacement(environment) !== "worker") {
+    return { ...profileSnapshot, executionMode: "remote-exec" };
   }
   const settings = profileSnapshot.settings;
   const recordedDevice =
@@ -72,18 +68,22 @@ export function resolveWorkerRetryProfile(
       "This session's worker-local inference placement has a missing or inconsistent device binding. Ask an operator to repair the recorded device identity before retrying.",
     );
   }
-  const configuredDevice = configured.settings.device;
+  const configuredDevice = configured?.settings?.device;
   if (
+    configured &&
     normalizeCapabilityProviderId(configured.provider) === providerId &&
     typeof configuredDevice === "string" &&
     configuredDevice.trim() === recordedDevice
   ) {
-    return structuredClone(snapshotWorkerAllocationProfile(configured));
+    const repaired = snapshotWorkerAllocationProfile(configured);
+    if (workerInferencePlacement({ providerId, profileSnapshot: repaired }) !== "worker") {
+      return structuredClone(repaired);
+    }
   }
   throw new Error(
     requiredProfile === profileId
-      ? `This session was placed with worker-local inference. Ask an operator to configure required profile "${profileId}" for Gateway inference on the original device, then retry.`
-      : `This session was placed with worker-local inference. Dispatch it to another cloud device or run it on the Gateway; an operator can switch profile "${profileId}" to Gateway inference.`,
+      ? `This session was placed with worker-local inference, which OpenClaw sessions no longer support. Ask an operator to configure required profile "${profileId}" for Gateway inference on the original device, then retry.`
+      : `This session was placed with worker-local inference, which OpenClaw sessions no longer support. Dispatch it to another cloud device or run it on the Gateway; an operator can switch profile "${profileId}" to Gateway inference.`,
   );
 }
 
@@ -226,6 +226,16 @@ export function requireWorkerLeaseStatus(value: unknown): WorkerLeaseStatus {
   return { status, ...receipt };
 }
 
+export function requiresWorkerNodeLease(
+  provider: WorkerProvider | undefined,
+  executionMode: unknown,
+): boolean {
+  return (
+    executionMode === "worker-turn" ||
+    provider?.supportedExecutionModes?.includes("remote-exec") === false
+  );
+}
+
 export function resolveWorkerLeaseTransportError(
   provider: WorkerProvider,
   transport: "node" | "ssh",
@@ -239,10 +249,7 @@ export function resolveWorkerLeaseTransportError(
   ) {
     return new WorkerProviderError("Worker environment has an invalid placement execution mode");
   }
-  if (
-    transport === "ssh" &&
-    (executionMode === "worker-turn" || (modes !== undefined && !modes.includes("remote-exec")))
-  ) {
+  if (transport === "ssh" && requiresWorkerNodeLease(provider, executionMode)) {
     return new WorkerProviderError("worker-turn providers must return a node lease");
   }
   if (executionMode !== undefined && !modes?.includes(executionMode)) {

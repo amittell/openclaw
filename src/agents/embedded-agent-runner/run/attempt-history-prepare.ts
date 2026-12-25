@@ -112,7 +112,12 @@ export async function prepareEmbeddedAttemptHistory(
 ) {
   const { attempt, activeContextEngine, isRawModelRun } = input;
   const {
-    agentSession: { activeSession, settingsManager, setActiveSessionSystemPrompt },
+    agentSession: {
+      activeSession,
+      compactionEnabled,
+      settingsManager,
+      setActiveSessionSystemPrompt,
+    },
     boundary: { orphanRepair },
     cacheTrace,
     isOpenAIResponsesApi,
@@ -186,11 +191,19 @@ export async function prepareEmbeddedAttemptHistory(
         ? sessionManager[sessionManagerInheritedMessages]?.()
         : undefined;
     explicitChatFork = inherited !== undefined;
+    let copiedHistory = inherited;
+    if (attempt.sessionForkRequest?.recentHistory) {
+      const messages = activeSession.messages;
+      const lastUser = messages.findLastIndex(
+        (message) => message.role === "user" && !message.operatorMessage,
+      );
+      copiedHistory = new WeakSet(messages.slice(0, Math.max(0, lastUser)));
+    }
     const replaySource =
       isSettledTurnFinalization && attempt.settledTurnFinalizationMessages
         ? boundSettledFinalizationMessages(attempt)
-        : inherited
-          ? projectCopiedForkMessages(activeSession.messages, inherited)
+        : copiedHistory
+          ? projectCopiedForkMessages(activeSession.messages, copiedHistory)
           : activeSession.messages;
     const replayBound = bindToolResultPromptProjectionKeys(
       replaySource,
@@ -208,6 +221,7 @@ export async function prepareEmbeddedAttemptHistory(
     const prior = await sanitizeSessionHistory({
       ...replayContext(),
       messages: replayBound,
+      currentTurn: input.prepared.sessionRuntime.preparedUserTurnMessage,
       allowedToolNames: replayAllowedToolNames,
       sessionManager,
     });
@@ -326,7 +340,16 @@ export async function prepareEmbeddedAttemptHistory(
       sourceEntry?.forkSource !== undefined &&
       sourceEntry.forkSource.entryId === undefined &&
       isExplicitChatFork(viewSessionKey, sourceEntry.createdVia, sourceEntry.spawnDepth);
+    const historyGuardRequiresCompaction =
+      !cacheReadFork &&
+      !isSettledTurnFinalization &&
+      compactionEnabled &&
+      attempt.trigger !== "memory" &&
+      !activeContextEngine?.info.ownsCompaction &&
+      sessionManager.getHistoryGuardPressure?.(resolveEmbeddedSessionContextLimits(attempt))
+        ?.shouldCompact;
     const switchViewEligible =
+      !historyGuardRequiresCompaction &&
       !isSettledTurnFinalization &&
       viewSessionKey !== undefined &&
       (cacheReadFork || attempt.sessionPersistence !== "detached") &&
@@ -343,7 +366,7 @@ export async function prepareEmbeddedAttemptHistory(
       const start = historyLengthBeforeUser(
         heartbeatFiltered,
         activeContextEngine &&
-          (attempt.resumeAfterEngineCompaction ||
+          (attempt.preserveActiveTurn ||
             (switchViewEligible && mayUseSwitchView(heartbeatFiltered, route, replaySource)))
           ? admission?.idempotencyKey
           : undefined,

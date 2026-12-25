@@ -1,4 +1,4 @@
-import { sha256HexPrefixCore } from "@openclaw/normalization-core/node-crypto";
+import { sha256Hex, sha256HexPrefixCore } from "@openclaw/normalization-core/node-crypto";
 import { copyChannelSourceTurnContext } from "../../auto-reply/reply/source-turn-id.js";
 import { readRuntimeConfig } from "../../config/runtime-snapshot.js";
 import { hasInternalHookListeners } from "../../hooks/internal-hooks.js";
@@ -18,7 +18,10 @@ import {
   runWithTurnObjectCensus,
 } from "../../infra/turn-object-census.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
+import { promptAudioInput } from "../../media/prompt-image-input.js";
 import { hasGlobalHooks } from "../../plugins/hook-runner-global.js";
+import { readUnsentTurnRecordings } from "../../sessions/reply-operation-steered-input.js";
+import { readRecordingDestination } from "../../sessions/user-turn-transcript-admission.js";
 import { projectToolGrant, readToolGrant } from "../../shared/tool-grant.js";
 import {
   assertOperatorAccessProgramAllowed,
@@ -35,6 +38,7 @@ import {
   isHostScopedAgentToolActive,
   runWithAgentRingZeroTools,
 } from "../agent-tools.ring-zero-context.js";
+import { withAudioUploadPrompt } from "../audio-upload-fallback.js";
 import type { EmbeddedRunAttemptInternalParams } from "../embedded-agent-runner/run/internal-params.js";
 import type {
   NativeAwareEmbeddedRunAttemptParams,
@@ -278,6 +282,95 @@ export async function runAgentHarnessAttempt(
           preparedModelProvider: params.runtimePlan?.auth !== undefined,
         });
   const harness = selection.harness;
+  const retained =
+    !selection.builtIn && params.skipPreparedUserTurnMessage
+      ? readRecordingDestination(params.userTurnTranscriptRecorder)
+      : undefined;
+  const promptAudio = selection.builtIn
+    ? undefined
+    : promptAudioInput(
+        params.skipPreparedUserTurnMessage ? { replyOperation: params.replyOperation } : params,
+      );
+  const requestedAudio = retained?.submitted ? "recording" : promptAudio;
+  let inputAudio = false;
+  let recordingAccount: string | undefined;
+  if (requestedAudio && selection.ownerPluginId === harness.id) {
+    const {
+      supportsRecordingRuntime,
+      runtimeRejectsRecording,
+      resolveAttemptProviderInput,
+      matchRecordingAttempt,
+    } = await import("../model-input.js");
+    if (supportsRecordingRuntime(harness.id)) {
+      const runtime = params.preparedModelRuntime;
+      const profileId = params.authProfileId;
+      const credential = profileId ? params.authProfileStore?.profiles[profileId] : undefined;
+      const privateOutcomes =
+        profileId && credential
+          ? runtime?.accountCatalog?.readPublishedOutcomes(profileId, credential)
+          : undefined;
+      const admitted = runtime?.capturedModelCatalog?.admitted ?? runtime?.modelCatalog;
+      const route = params.runtimePlan?.auth.modelRoute;
+      const model = route
+        ? { ...params.model, api: route.api, baseUrl: route.baseUrl }
+        : params.model;
+      inputAudio =
+        (!route || (route.provider === params.provider && route.modelId === params.modelId)) &&
+        resolveAttemptProviderInput(
+          model,
+          params.config,
+          admitted,
+          runtime?.metadataSnapshot?.manifestRegistry,
+          profileId,
+          privateOutcomes,
+          harness.id,
+          { authStore: params.authProfileStore, cfg: params.config, agentDir: params.agentDir },
+        )?.includes("audio") === true;
+      if (inputAudio && requestedAudio === "recording") {
+        const agentId = resolveSessionAgentId({
+          config: params.config,
+          agentId: params.agentId,
+          sessionKey: params.sessionKey,
+        });
+        const recorder = params.userTurnTranscriptRecorder;
+        const recording = params.skipPreparedUserTurnMessage
+          ? retained?.submitted && retained
+          : readRecordingDestination(recorder);
+        const destination =
+          recording &&
+          !readUnsentTurnRecordings(params.replyOperation).some(
+            (pending) => pending.recorder !== recorder,
+          ) &&
+          (await matchRecordingAttempt(recording, { ...params, model }, agentId, harness.id));
+        if (!destination) {
+          const message =
+            "The recording destination changed. Select the intended model and send the recording again.";
+          throw new AgentHarnessPreflightError(message, { userMessage: message });
+        }
+        if (destination.identity) {
+          recordingAccount = sha256Hex(JSON.stringify(destination.identity));
+        }
+      }
+      if (
+        inputAudio &&
+        runtimeRejectsRecording(
+          harness.routeSupport,
+          resolveAgentHarnessPreparedAuthSupport({ plan: params.runtimePlan?.auth }),
+          credential,
+          profileId,
+          params.config,
+          params.agentDir,
+        )
+      ) {
+        inputAudio = false;
+      }
+    }
+  }
+  const audio = inputAudio ? undefined : requestedAudio;
+  if (audio === "recording") {
+    const message = "Choose a model and runtime that accept recording input, then try again.";
+    throw new AgentHarnessPreflightError(message, { userMessage: message });
+  }
   const censusHarness = selection.builtIn
     ? "embedded"
     : harness.id === "codex"
@@ -416,6 +509,7 @@ export async function runAgentHarnessAttempt(
   const awaitBaseline = internalParams.awaitSessionDiffBaseline;
   if (
     recorder ||
+    audio ||
     (awaitBaseline &&
       (!selection.builtIn ||
         WORKSPACE_EFFECT_HOOKS.some((hook) => hasGlobalHooks(hook)) ||
@@ -432,6 +526,15 @@ export async function runAgentHarnessAttempt(
     await awaitBaseline?.();
     internalParams.abortSignal?.throwIfAborted();
     assertCurrent();
+    if (audio) {
+      internalParams = await withAudioUploadPrompt(internalParams, audio, {
+        ...params,
+        api: params.model.api,
+        signal: params.abortSignal,
+        assertCurrent,
+      });
+      assertCurrent();
+    }
     if (recorder) {
       await recorder.persistApproved({ cwd: internalParams.cwd ?? internalParams.workspaceDir });
       assertCurrent();
@@ -456,7 +559,11 @@ export async function runAgentHarnessAttempt(
     harness,
     selection.builtIn,
     selection.ownerPluginId,
+    inputAudio,
   );
+  if (recordingAccount) {
+    pluginAttempt.params.recordingAccount = recordingAccount;
+  }
   let result: EmbeddedRunAttemptResult;
   let assembly: ContextEngineAssemblySnapshot | undefined;
   try {
@@ -744,6 +851,7 @@ async function withoutInternalHarnessAuthority(
   harness: AgentHarnessImplementation,
   builtIn: boolean,
   ownerPluginId: string | undefined,
+  inputAudio: boolean,
 ): Promise<{
   params: import("./types.js").AgentHarnessAttemptParamsV3;
   closeHostCapabilities: () => void;
@@ -770,6 +878,7 @@ async function withoutInternalHarnessAuthority(
   const pluginParams = withoutPluginHarnessPrivateState(params);
   const host = createAgentHarnessHostCapabilities({
     attempt: params,
+    inputAudio,
     requiredNodeCommands: harness.cloudPlacement?.devicePlacement?.requiredNodeCommands,
     nativeModelPolicySupport: harness.nativeModelPolicySupport,
     nativeTools:

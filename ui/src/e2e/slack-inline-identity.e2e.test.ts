@@ -131,6 +131,7 @@ suite.define(() => {
           expectDefined(proxy.resolvedUrls?.local[0], "Slack proof proxy URL"),
         );
         gatewayUrl.protocol = "ws:";
+        // Load the bundled parser before the first timed RPC, not on its history projection path.
         expect(getChannelPlugin("slack")?.mentions?.readDisplayMentions).toBeTypeOf("function");
         const historyClient = await connectGatewayClient({
           url: gatewayUrl.href,

@@ -583,6 +583,7 @@ async function resolveTrustedToolsEffectiveContext(
         sessionKey: canonicalKey,
         sessionEntry: loaded.entry,
         context: params.context,
+        agentRuntime: context.agentRuntime,
       }),
       agentId: context.agentId,
       modelProvider: context.modelProvider,

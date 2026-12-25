@@ -19,6 +19,7 @@ import { scheduledNoticeWrites } from "../../infra/scheduled-notice.js";
 import { hasSqliteWorkerOutcomeUnknown } from "../../infra/sqlite-worker-contract.js";
 import { cancelSelfSnoozeForUserInput } from "../../sessions/session-self-snooze.js";
 import type { PersistedUserTurnMessage } from "../../sessions/user-turn-input.types.js";
+import type { VoiceTranscriptRedelivery } from "../../sessions/user-turn-transcript.types.js";
 import { rethrowIncognitoSessionError } from "../../state/incognito-session-error.js";
 import { runOpenClawAgentWriteAdmission } from "../../state/openclaw-agent-write-admission.js";
 import {
@@ -27,6 +28,7 @@ import {
 } from "./session-accessor.pending-input-replay.js";
 import {
   preparePendingInputRequest,
+  matchRedeliveredVoiceTranscript,
   resolveCommittedPendingInputRequestHash,
   resolvePendingInputReplayRequest,
   matchesSessionPendingInputRequest,
@@ -251,6 +253,7 @@ type PendingInputStageOptions = PendingInputRequest & {
   retryCancelled?: boolean;
   reattachInputId?: string;
   reclaimCancelledSourceTurn?: boolean;
+  voiceRedelivery?: VoiceTranscriptRedelivery;
   sourceMedia?: {
     identities: unknown[];
     legacyIdentities?: unknown[];
@@ -486,6 +489,7 @@ async function stagePreparedPendingInput(
         ? existing
         : undefined;
     let redeliveredMedia: SessionPendingInputOwner["redeliveredMedia"];
+    let reclaimedVoiceTranscript: string | undefined;
     if (
       options.reclaimCancelledSourceTurn &&
       options.sourceMedia &&
@@ -508,6 +512,25 @@ async function stagePreparedPendingInput(
         );
         if (legacyHash === existing?.request_hash) {
           sourceHash = legacyHash;
+        }
+      }
+      if (
+        cancelledSourceTurn?.end_cause === "failed" &&
+        sourceHash !== cancelledSourceTurn.request_hash &&
+        options.voiceRedelivery &&
+        options.sourceMedia.locations.length === 1 &&
+        options.sourceMedia.locations[0]
+      ) {
+        const accepted = parseSessionPendingInputMessage(cancelledSourceTurn.message_json);
+        reclaimedVoiceTranscript = matchRedeliveredVoiceTranscript(
+          message,
+          options.voiceRedelivery.transcript,
+          options.sourceMedia.identities,
+          accepted.content,
+          cancelledSourceTurn.request_hash,
+        );
+        if (reclaimedVoiceTranscript !== undefined) {
+          sourceHash = cancelledSourceTurn.request_hash;
         }
       }
       if (fresh || sourceHash === existing?.request_hash) {
@@ -606,7 +629,12 @@ async function stagePreparedPendingInput(
         owner.settling = true;
       }
       const settleDisposition = async () => {
-        if (terminal && owner && !owner.consumed && !owner.preserveQueuedForRestart) {
+        if (
+          terminal &&
+          owner &&
+          !owner.consumed &&
+          (!owner.preserveQueuedForRestart || terminal.endCause === "reset")
+        ) {
           const receipt = await store.mutate(
             {
               ...settlementIdentity(),
@@ -845,6 +873,9 @@ async function stagePreparedPendingInput(
           throw new SessionPendingInputCustodyError(
             "Pending input did not publish its committed owner",
           );
+        }
+        if (reclaimedVoiceTranscript !== undefined) {
+          options.voiceRedelivery?.restore(reclaimedVoiceTranscript);
         }
         return Object.assign(ownerReceipt(owner, undefined, requestHash), completionMethods);
       },

@@ -11,6 +11,7 @@ import type { PluginHookAgentContext } from "../../plugins/hook-types.js";
 import { AgentHarnessModelRequestPolicyError } from "../harness/errors.js";
 import type { StreamFn } from "../runtime/index.js";
 import {
+  checkpointSummaryRequest,
   type ProviderPromptState,
   wrapStreamFnWithProviderPromptState,
 } from "./provider-prompt-state.js";
@@ -91,7 +92,10 @@ function createModelRequestTransformer(
     const result = await hooks.runBeforeModelRequest(
       {
         runtime: "embedded",
-        requestKind,
+        requestKind:
+          requestKind === "turn" && checkpointSummaryRequest.getStore()
+            ? "compaction"
+            : requestKind,
         payload,
         provider: model.provider,
         model: model.id,

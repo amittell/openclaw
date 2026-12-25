@@ -319,8 +319,6 @@ export function hasRunContinuationEvidence(attempt: YieldContinuationAttempt): b
   );
 }
 
-export { CUT_OFF_SUMMARY_NOTICE_TEXT } from "../../reply-completion.js";
-
 export const TRUNCATED_REPLY_NOTICE_TEXT =
   "⚠️ This reply is incomplete because it reached the length limit. Ask the assistant to continue.";
 

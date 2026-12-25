@@ -1,6 +1,5 @@
 import { expect, test, vi } from "vitest";
 import type { ToolsEffectiveResult } from "../../packages/gateway-protocol/src/schema/tools-catalog.js";
-import { awaitGateBeforeSettlement, withinTest } from "../../test/helpers/promise.js";
 import { runQaGatewayFixture } from "../../test/helpers/qa-gateway-cleanup.js";
 import { createEnteredGate } from "../agents/entered-gate.test-support.js";
 import * as runtimeFacts from "../agents/prepared-model-runtime.facts.js";
@@ -53,7 +52,7 @@ test("tools.effective returns the policy-filtered inventory when the accepted mo
         prepared.push(result.pluginGeneration.remoteCatalog?.generatedAt);
         if (hold) {
           hold = false;
-          await gate.wait();
+          await gate.hold();
         }
       }
       return result;
@@ -92,12 +91,9 @@ test("tools.effective returns the policy-filtered inventory when the accepted mo
     const pending = read(overlapKey);
     const settled = Promise.allSettled([pending]);
     try {
-      await withinTest(
-        awaitGateBeforeSettlement(
-          gate.entered,
-          pending,
-          "tools.effective did not start read-only preparation",
-        ),
+      await gate.waitForEntry(
+        pending,
+        "tools.effective did not start read-only preparation",
         signal,
       );
       expect(prepared).toEqual([100, 100]);

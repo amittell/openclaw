@@ -67,7 +67,7 @@ Look for:
   <Accordion title="Fix options">
     An interactive startup can offer to run `openclaw doctor --fix` and retry once when automatic legacy-key migration is not enough. Non-interactive startup prints the repair command instead.
 
-    1. Compare your file with `.last-good` and `.bak`. Save your current file before copying back a backup. `openclaw doctor --fix` can remove a non-JSON prefix, but it does not undo valid edits just because the file shrank.
+    1. Run `openclaw doctor --fix` to let doctor repair prefixed/clobbered config or restore last-known-good.
     2. Copy only the intended keys from `.clobbered.*` or `.rejected.*`, then apply them with `openclaw config set` or `config.patch`.
     3. Run `openclaw config validate` before restarting.
     4. If you edit by hand, keep the full JSON5 config, not just the partial object you wanted to change.

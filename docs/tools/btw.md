@@ -11,12 +11,12 @@ session** without adding it to conversation history. It is modeled after
 Claude Code's `/btw`, adapted to OpenClaw's Gateway and multi-channel
 architecture.
 
-BTW is a fork of the current chat for one question. Channel ingress (WhatsApp,
-Telegram, Discord), the TUI, and embedded `tui --local` use it. Control
-UI-class clients use Side chat instead, a persistent read-only RPC thread. Its
-first question lazily prepares bounded visible context from the selected
-session; a temporary history failure remains retryable and does not run as an
-empty session. Channels cannot use Side chat because they do not have an RPC
+Every side question is a fork of the current chat. Channel ingress (WhatsApp,
+Telegram, Discord), the TUI, and embedded `tui --local` ask one question per
+`/btw`. Control UI-class clients use Side chat, a persistent thread on the same
+fork: each question forks the chat's latest saved state and carries the
+person's earlier side questions and answers as reference text after the cached
+prefix. Channels cannot use Side chat because they do not have an RPC
 connection.
 
 ```text
@@ -37,7 +37,7 @@ connection.
    reads) when the chat's tool policy allows them. Tools that change files or
    state stay defined so the prompt prefix does not change, but calls to them
    are refused. Codex harness sessions are the exception: their side thread
-   keeps the parent thread's native tools (see below).
+   can keep the parent thread's native tools (see below).
 4. Delivers the answer as a live side result, not a normal assistant message.
 5. Never writes the question, answer, or tool calls to session history or
    `chat.history`.
@@ -52,6 +52,9 @@ agent is working on it and that its steps so far are not visible.
 Refused tool calls tell the model the same thing the side question does: do
 not continue, resume, or complete the unfinished task.
 
+If the chat and question exceed the embedded model's context limit, `/btw` and
+Side chat show an error. Compact the source chat with `/compact` before asking again.
+
 Chats whose model runs on a CLI backend use the backend's fork only when the
 backend declares subscription-auth dispatch. For any other CLI backend, `/btw`
 replies with an error that names the backend and suggests asking in the chat
@@ -65,7 +68,7 @@ For Codex harness sessions, BTW forks the active Codex app-server thread into
 an ephemeral child thread instead of running a separate provider call. This
 keeps Codex OAuth and native tool/thread behavior intact, and the forked
 thread keeps the parent thread's current approval policy, sandbox, and native
-tool surface. The forked thread gets a boundary prompt telling the model that
+tool surface by default. When the agent's tool policy limits tools, the side question is answered without tools. Sender- or conversation-specific restrictions can still cause refusal. The forked thread gets a boundary prompt telling the model that
 everything before it is inherited reference context, not active instructions,
 and that only messages after the boundary are live. `/btw` requires an
 existing Codex thread; send a normal message first. Images attached to the

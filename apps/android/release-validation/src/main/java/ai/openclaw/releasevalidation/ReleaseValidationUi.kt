@@ -182,7 +182,7 @@ internal class ReleaseValidationUi(
     reveal(
       By.pkg(candidatePackage).text(marker),
       "Candidate assistant reply was not visible: $marker",
-      reacquire = watch,
+      reacquire = watch && lastReplyMarker == marker,
       restoringWearHistory = watch && lastReplyMarker == null,
     ).also { lastReplyMarker = marker }
 

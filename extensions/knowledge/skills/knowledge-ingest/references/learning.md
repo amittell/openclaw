@@ -62,11 +62,11 @@ owner's time zone).
    (`sessionKey`, `updatedAt`). An empty inventory is an empty plan. Only keys
    it returns as `pending` need work. A `covered` entry is already learned;
    count zero new writes for it and continue. A later plan cannot cancel earlier work.
-3. **Learn.** Read only keys returned by this run's in-scope list with
-   `sessions_history`, only messages after the corresponding checkpoint. A checkpoint
-   is a cursor, not a source list: ignore old entries that do not match a listed
-   key, including entries for other agents. Leave those entries and existing
-   claims unchanged for the owner to review.
+3. **Learn.** Use `sessions_history` only for pending keys from this run's
+   in-scope list. Learn only from messages newer than the corresponding checkpoint.
+   A checkpoint is a cursor, not a source list: ignore old entries that do not
+   match a listed key, including entries for other agents. Leave those entries
+   and existing claims unchanged for the owner to review.
    If `sessions_history` returns the error `No session found` for a listed key,
    count that conversation as skipped, leave its checkpoint unchanged, and
    continue with the next listed conversation without retrying. This is not a
@@ -88,6 +88,12 @@ owner's time zone).
    publish lessons or a checkpoint for any part of that incomplete window, even
    if newer messages are readable. Do not retry it again in this run. This is
    not a failed step, but it is not a learned or missing conversation either.
+   If this key's entry in `previousCursors` has `recoverBoundary: true` and the
+   complete read returns only the message at its saved `through` timestamp,
+   call `knowledge_finish_conversation` with that `sessionKey`, the same `through`
+   and `lessons: []`. This refreshes listing activity, not the lessons. Do not
+   learn from that message again. Go directly to step 5. The cursor alone
+   is not enough: an empty history is still a skip.
    Make required corrections and subject-page updates only after the entire new
    window is readable. Never advance past a gap or unresolved write.
 4. **Publish the window.** Call `knowledge_finish_conversation` with the exact
@@ -116,10 +122,7 @@ owner's time zone).
 
 ### Learn from Memory
 
-The prompt names the Memory files to read: `MEMORY.md`, daily notes
-(`memory/YYYY-MM-DD.md`), and the Dreaming diary (`DREAMS.md`), all in the
-agent workspace. Daily notes also include `memory/YYYY-MM-DD-slug.md` files
-saved by `/new` or `/reset`.
+The tool lists the selected Memory files from the agent’s configured memory folders, including daily and reset notes. Search can be off. Use the returned paths rather than assuming a filename or folder.
 
 Start from the selected sources on every run, including after a restart. A
 completed path with the same hash is already covered. Leave all originals intact.
@@ -162,8 +165,7 @@ completed path with the same hash is already covered. Leave all originals intact
    for earlier batches and `"complete"` for the last. If a hash is unavailable,
    `"save"` retains the facts without a checkpoint. Only for a source that
    contains no durable facts, complete with `result: {noDurableFacts: "reason"}`.
-4. For `DREAMS.md`, save only grounded inferences with `knowledge_create_claim`,
-   and cite the diary entry. A legacy file-only import that exposes `knowledge_remember`
+4. A legacy file-only import that exposes `knowledge_remember`
    can save a file excerpt in one call. Set
    `attribution` to an object with the workspace `filePath` and its inclusive `start_line` and
    `end_line`. For previously retained files, use `evidence.source` as `source`

@@ -12,9 +12,16 @@ const SELECTOR =
 export function resolveLauncherConfig(): { config: string; stateDir: string } | undefined {
   const profile = parseCliProfileArgs(process.argv);
   const env = { ...process.env };
-  const home = normalizeHomeDirValue(env.OPENCLAW_HOME);
-  const explicitPath = env.OPENCLAW_STATE_DIR?.trim() || env.OPENCLAW_CONFIG_PATH?.trim();
-  if (!profile.ok || !(profile.profile || isNamedProfile(env) || home || explicitPath)) {
+  if (
+    !profile.ok ||
+    !(
+      profile.profile ||
+      isNamedProfile(env) ||
+      normalizeHomeDirValue(env.OPENCLAW_HOME) ||
+      env.OPENCLAW_STATE_DIR?.trim() ||
+      env.OPENCLAW_CONFIG_PATH?.trim()
+    )
+  ) {
     return undefined;
   }
   if (profile.profile) {

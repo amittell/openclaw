@@ -175,16 +175,17 @@ export function buildResetDividerItem(
   };
 }
 
-function queuedSendStarted(item: ChatQueueItem): boolean {
+function hasInlineSubmission(item: ChatQueueItem): boolean {
   return (
     (item.sendAttempts ?? 0) > 0 ||
-    (item.sendState !== "waiting-reconnect" && typeof item.sendSubmittedAtMs === "number")
+    (item.sendState !== "waiting-reconnect" && typeof item.sendSubmittedAtMs === "number") ||
+    (item.sendState === "failed" && item.attachments?.some((clip) => clip.recordedAudio) === true)
   );
 }
 
 export function isQueuedSendInlineState(item: ChatQueueItem): boolean {
   return (
-    queuedSendStarted(item) &&
+    hasInlineSubmission(item) &&
     !item.localCommandName &&
     (item.sendState === "failed" ||
       item.sendState === "held" ||
@@ -195,7 +196,7 @@ export function isQueuedSendInlineState(item: ChatQueueItem): boolean {
 
 export function shouldRenderQueuedSendInThread(item: ChatQueueItem): boolean {
   return (
-    queuedSendStarted(item) &&
+    hasInlineSubmission(item) &&
     (item.sendState === "waiting-model" ||
       item.sendState === "submitting" ||
       item.sendState === "sending" ||
@@ -213,10 +214,9 @@ export function resolveWorkingProgress(
   placementTurnId: string | null = null,
 ): WorkingProgress {
   const visibleSends = queue.filter(shouldRenderQueuedSendInThread);
-  const pendingSends = visibleSends.filter((item) => !isQueuedSendInlineState(item));
-  const queuedProgress =
-    pendingSends.find((item) => item.sendState === "submitting" || item.sendState === "sending") ??
-    pendingSends[0];
+  const queuedProgress = visibleSends.find(
+    (item) => item.sendState === "submitting" || item.sendState === "sending",
+  );
   const queuedRunId = queuedProgress?.sendRunId ?? queuedProgress?.pendingRunId;
   const idleObservedAt = runId
     ? undefined
@@ -237,11 +237,7 @@ export function resolveWorkingProgress(
     .findLast(
       (candidate): candidate is string => typeof candidate === "string" && candidate.length > 0,
     );
-  const submittedRunId =
-    queuedProgress?.sendState === "submitting" || queuedProgress?.sendState === "sending"
-      ? queuedRunId
-      : undefined;
-  const explicitRunId = runId ?? submittedRunId ?? segmentRunId ?? toolRunId ?? queuedRunId;
+  const explicitRunId = runId ?? queuedRunId ?? segmentRunId ?? toolRunId;
   const cached = workingProgressBySession.get(sessionKey);
   const compatibleCached =
     cached && (!explicitRunId || !cached.runId || cached.runId === explicitRunId) ? cached : null;

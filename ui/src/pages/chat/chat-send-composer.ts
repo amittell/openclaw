@@ -6,7 +6,10 @@ import type {
   HumanMention,
 } from "../../lib/chat/chat-types.ts";
 import type { StoredChatOutboxScope } from "../../lib/chat/outbox-store-scope.ts";
-import { visibleSessionMatches } from "../../lib/sessions/navigation.ts";
+import {
+  visibleSessionMatches,
+  visibleDeliverySessionMatches,
+} from "../../lib/sessions/navigation.ts";
 import {
   getChatAttachmentDataUrl,
   releaseChatAttachmentPayloads,
@@ -22,11 +25,7 @@ import { excludeComposerAttachments } from "./chat-queue.ts";
 import type { ChatHost } from "./chat-send-contract.ts";
 import type { ChatPageHost } from "./chat-state-host.ts";
 import { chatAttachmentDraftSignature } from "./composer-draft.ts";
-import {
-  activeChatInputRecall,
-  type ChatInputRecall,
-  resetChatInputHistoryNavigation,
-} from "./input-history.ts";
+import { type ChatInputRecall, clearSubmittedChatInput } from "./input-history.ts";
 import { isPastedTextAttachment } from "./pasted-text-card.ts";
 
 export function chatSubmitKey(
@@ -81,16 +80,13 @@ export function clearSubmittedComposerState(
   ) {
     return {};
   }
-  const recall = activeChatInputRecall(host);
-  const previousRecall = recall && recall.index >= 0 ? recall : undefined;
-  Object.assign(host, previousRecall?.draft ?? { chatMessage: "", chatMentions: [] });
+  const previousRecall = clearSubmittedChatInput(host);
   host.chatReplyTarget = null;
   const consumed = host.chatAttachments.filter(isPastedTextAttachment);
   host.chatAttachments = host.chatAttachments.filter((attachment) =>
     retainsAttachment(retainAttachments, attachment),
   );
   releaseChatAttachmentPayloads(consumed);
-  resetChatInputHistoryNavigation(host);
   host.composerDraftChanged?.();
   return {
     retainedAttachments: retainAttachments,
@@ -154,6 +150,7 @@ export function captureChatCommandComposerRecovery(
         }
       : {}),
     connectionEpoch: host.connectionEpoch,
+    sessionKey: host.sessionKey,
     scope,
   };
 }
@@ -175,7 +172,7 @@ export function submittedCommandScopeIsVisible(
 ): boolean {
   return (
     submittedCommandConnectionIsCurrent(host, recovery) &&
-    visibleSessionMatches(host, recovery.scope.sessionKey, recovery.scope.agentId)
+    visibleSessionMatches(host, recovery.sessionKey, recovery.scope.agentId)
   );
 }
 
@@ -236,7 +233,7 @@ function restoreFailedCommandComposer(
   const fallbackHost = chatCommandRecoveryHost(owner);
   if (
     owner.canRestoreComposer?.() === false ||
-    !visibleSessionMatches(owner, recovery.scope.sessionKey, recovery.scope.agentId)
+    !visibleSessionMatches(owner, recovery.sessionKey, recovery.scope.agentId)
   ) {
     if (!fallbackHost) {
       return composer.previousAttachments.length === 0;
@@ -351,11 +348,16 @@ export function cancelChatDelivery(
 export function restoreRejectedChatDelivery(
   host: ChatHost,
   item: ChatQueueItem,
-  snapshot: PendingComposerSnapshot = {},
+  snapshot: PendingComposerSnapshot & { routingSessionKey?: string } = {},
 ): boolean {
   return (
     host.canRestoreComposer?.() === true &&
-    visibleSessionMatches(host, item.sessionKey ?? host.sessionKey, item.agentId) &&
+    visibleDeliverySessionMatches(
+      host,
+      { sessionKey: item.sessionKey ?? host.sessionKey, agentId: item.agentId },
+      item.routingSessionKey,
+      snapshot.routingSessionKey,
+    ) &&
     canRestoreComposer(host, snapshot) &&
     cancelChatDelivery(host, item, snapshot)
   );

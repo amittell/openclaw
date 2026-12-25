@@ -325,10 +325,19 @@ export function createCliEventHandlers(params: {
     }
     if (emitLiveEvents) {
       const strippedName = stripOpenClawMcpToolPrefix(event.name);
-      const resultContentSource = tracked
-        ? (context.resultContentSourceByToolName?.get(strippedName) ??
-          loopbackOutcome?.resultContentSource)
-        : undefined;
+      const resultContentSource =
+        tracked && loopbackOutcome?.outcome !== "blocked"
+          ? (context.resultContentSourceByToolName?.get(strippedName) ??
+            loopbackOutcome?.resultContentSource ??
+            (context.backendResolved
+              .projectNativeToolAuthority?.([event.name])
+              .some((capability) => capability === "web_search" || capability === "web_fetch")
+              ? "network"
+              : undefined))
+          : undefined;
+      if (resultContentSource && context.turnTaint) {
+        context.turnTaint.observed = true;
+      }
       const startedArgs = startedCall?.args;
       const planUpdate =
         tracked &&
@@ -615,6 +624,9 @@ export function createCliEventHandlers(params: {
     }
     if (modelProgress) {
       signalExecutionPhase("model_call_started");
+      if (text || delta) {
+        signalExecutionPhase("assistant_output_started");
+      }
       runParams.diagnosticOwner?.watchdogAttempt?.progressModel("cli:thinking");
     }
     if (text || delta) {
@@ -630,6 +642,9 @@ export function createCliEventHandlers(params: {
   const emitCliThinkingProgress = ({ progressTokens, modelProgress }: CliThinkingProgress) => {
     if (!params.toolTracking.shouldSuppressAssistantOutput() && modelProgress) {
       signalExecutionPhase("model_call_started");
+      if (progressTokens > 0) {
+        signalExecutionPhase("assistant_output_started");
+      }
       runParams.diagnosticOwner?.watchdogAttempt?.progressModel("cli:thinking_tokens");
     }
     observedCliActivity = true;

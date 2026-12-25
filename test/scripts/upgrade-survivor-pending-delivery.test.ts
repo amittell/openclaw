@@ -78,18 +78,14 @@ function fixture() {
     );
   return {
     archive,
-    storePath,
-    manifest: path.join(state, "session-sqlite-migration-runs/import.json"),
-    trial: path.join(state, "git-install/releases/.trial"),
-    verifyArchive: () => invoke("assert-legacy-operator-session-archive", []),
     database,
     metadata,
     witness,
     capture: () => invoke("capture-legacy-operator-pending-delivery", [state, artifacts]),
-    verify: (mode = "auto-auth", restartRoute = "") =>
+    verify: (mode = "auto-auth", restartRoute = "", stage = "") =>
       invoke(
         "assert-legacy-operator-pending-delivery",
-        [updateJson, updateErr, restartRoute],
+        [updateJson, updateErr, restartRoute, stage],
         mode,
       ),
     setPending(value: Record<string, unknown> | undefined) {
@@ -151,35 +147,6 @@ it("verifies resident activation without a shim witness, including after recover
   expect(f.verify().stderr).toContain("legacy-operator-pending-delivery-before-start.json");
 });
 
-it("requires an unchanged rollback source until resident restart and a validated archive afterwards", () => {
-  const f = fixture();
-  mkdirSync(path.dirname(f.storePath), { recursive: true });
-  mkdirSync(path.dirname(f.trial), { recursive: true });
-  renameSync(f.manifest, `${f.manifest}.parked`);
-  renameSync(f.archive, f.storePath);
-  const original = readFileSync(f.storePath);
-  const firstHop = () => f.verify("auto-auth", "resident");
-  writeJson(f.trial, { phase: "rolled-back", runId: "trial" });
-  expect(firstHop().status).not.toBe(0);
-  writeJson(f.trial, { phase: "committed", runId: "trial" });
-  succeeds(firstHop());
-  expect(f.verify("manual").status).not.toBe(0);
-  expect(f.verifyArchive().status).not.toBe(0);
-  writeFileSync(f.storePath, "changed");
-  expect(firstHop().status).not.toBe(0);
-  writeFileSync(f.storePath, original);
-  f.recover();
-  expect(firstHop().status).not.toBe(0);
-  f.setPending(undefined);
-  succeeds(firstHop());
-  renameSync(f.storePath, f.archive);
-  expect(f.verifyArchive().status).not.toBe(0);
-  renameSync(`${f.manifest}.parked`, f.manifest);
-  succeeds(f.verifyArchive());
-  writeFileSync(f.archive, "changed");
-  expect(f.verifyArchive().status).not.toBe(0);
-});
-
 it.each([
   ["missing witness", "legacy-operator-pending-delivery-before-start.json"],
   ["observation failure", "pre-start legacy delivery observation failed"],
@@ -217,4 +184,38 @@ it.each([
   const result = f.verify();
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain(reason);
+});
+
+it("requires exact retained bytes on resident first hop and an archive on committed restart", () => {
+  const f = fixture();
+  const { storePath, original } = JSON.parse(readFileSync(f.metadata, "utf8"));
+  const manifest = path.join(path.dirname(f.archive), "session-sqlite-migration-runs/import.json");
+  const archived = readFileSync(manifest);
+  mkdirSync(path.dirname(storePath), { recursive: true });
+  const target = { agentId: "ops", storePath, plannedMoves: [], completedMoves: [] };
+  const first = () => f.verify("manual", "resident", "first-hop");
+  const settled = () => f.verify("manual", "resident", "settled");
+  writeFileSync(storePath, original);
+  writeJson(manifest, { completedAt: 1, targets: [target] });
+  expect(first().stderr).toContain("missing verified retained legacy session import");
+  writeJson(manifest, {
+    completedAt: 1,
+    targets: [{ ...target, validationBeforeArchive: "passed" }],
+  });
+  succeeds(first());
+  succeeds(f.verify("auto-auth", "resident", "first-hop"));
+  const missingArchive = "did not archive the original legacy session bytes";
+  expect(f.verify("manual", "", "first-hop").stderr).toContain(missingArchive);
+  expect(settled().stderr).toContain(missingArchive);
+  writeFileSync(storePath, `${original} `);
+  expect(first().status).not.toBe(0);
+  writeFileSync(manifest, archived);
+  expect(settled().stderr).toContain("legacy session source survived committed restart");
+  renameSync(storePath, `${storePath}.parked`);
+  succeeds(first());
+  succeeds(settled());
+  f.recover();
+  f.recover();
+  f.setPending(undefined);
+  expect(settled().stderr).toContain("exactly once");
 });

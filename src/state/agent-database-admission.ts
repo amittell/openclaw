@@ -7,6 +7,7 @@ import {
   tryResolveAmbientOwnerAgentId,
   tryResolveLegacyCompatibilityAgentId,
 } from "../agents/agent-scope-config.js";
+import { resolveStateDir } from "../config/paths.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { racePromiseWithAbortSignal } from "../infra/abort-signal.js";
 import { collectNestedErrorCandidates } from "../infra/error-graph-internal.js";
@@ -171,6 +172,28 @@ export function readAgentDatabaseCorruption(
 
 export function isAgentDatabaseCorruptionRefusal(refusal: AgentDatabaseAdmissionRefusal): boolean {
   return admissionRefusalParts(refusal).some((part) => corruptRefusalStates.has(part));
+}
+
+const UNOWNED_CORRUPTION = "UnownedAgentDatabaseCorruptionError";
+
+export function isAgentDatabaseCorruptionLatched(pathname: string): boolean {
+  const known = agentDatabaseTerminalOpens.peek(pathname);
+  return known instanceof AgentDatabaseAdmissionError || known?.name === UNOWNED_CORRUPTION;
+}
+
+export function skipUnownedAgentDatabaseCorruption(
+  pathname: string,
+  error: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const message = `Skipped corrupt database ${pathname}: no single configured agent uses it. Move it out of ${resolveStateDir(env)} or run openclaw doctor to inspect retained data.`;
+  if (!agentDatabaseTerminalOpens.peek(pathname)) {
+    agentDatabaseTerminalOpens.record(
+      pathname,
+      Object.assign(new Error(message, { cause: error }), { name: UNOWNED_CORRUPTION }),
+    );
+  }
+  log.warn(message);
 }
 
 export function classifyAgentDatabaseFailure(
@@ -497,6 +520,25 @@ export function readAgentDatabaseReadAdmissionRefusal(
     normalizeAgentId(agentId),
     agentId,
   );
+}
+
+export function prepareAgentDatabaseReadAdmissions(options: AdmissionOptions = {}) {
+  let key: string | undefined;
+  const refusals = new Map<string, AgentDatabaseAdmissionRefusal | undefined>();
+  return (agentId: string) => {
+    const normalized = normalizeAgentId(agentId);
+    if (!refusals.has(normalized)) {
+      refusals.set(
+        normalized,
+        readSelectedAgentDatabaseReadAdmissionRefusal(
+          (key ??= stateKey(options)),
+          normalized,
+          agentId,
+        ),
+      );
+    }
+    return refusals.get(normalized);
+  };
 }
 
 function readSelectedAgentDatabaseReadAdmissionRefusal(

@@ -636,7 +636,5 @@ it("preserves inherited alert fields while editing a command with hidden alert c
   );
   const patch = patchOf(await submit());
   expect(patch).not.toHaveProperty("payload");
-  // An omitted selector preserves the stored channel in mergeCronFailureAlert.
-  expect(patch.failureAlert).toEqual({ after: 1 });
-  expect(patch.failureAlert).not.toHaveProperty("channel");
+  expect(patch.failureAlert).toEqual({ after: 1, channel: "slack" });
 });

@@ -91,7 +91,6 @@ describe("shared-state content version facts", () => {
     const reader = openNodeSqliteDatabase(pathname);
     databases.push(reader);
     admitSqliteSchema(reader);
-    // Let the other opener finish after the empty read, before its facts are retained.
     const remember = stateAdmission.rememberStateSchemaVersionAdmission;
     using publication = vi.spyOn(stateAdmission, "rememberStateSchemaVersionAdmission");
     publication.mockImplementationOnce((...args) => {

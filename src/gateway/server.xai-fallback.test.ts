@@ -7,7 +7,7 @@ import { createChatDisplay } from "../../test/helpers/gateway/chat-display-repla
 import { createDeferred, withinTest } from "../../test/helpers/promise.js";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { loadPreparedModelRuntimeSnapshot } from "../agents/prepared-model-runtime.js";
-import { clearConfigCache, clearRuntimeConfigSnapshot, loadConfig } from "../config/config.js";
+import { clearRuntimeConfigSnapshot, loadConfig } from "../config/config.js";
 import { clearSessionStoreCacheForTest } from "../config/sessions/store-writer-state.js";
 import * as backoff from "../infra/backoff.js";
 import { getActivePluginRegistry } from "../plugins/runtime.js";
@@ -553,7 +553,6 @@ it(
         } finally {
           snapshot.restore();
           clearRuntimeConfigSnapshot();
-          clearConfigCache();
           clearSessionStoreCacheForTest();
         }
       }

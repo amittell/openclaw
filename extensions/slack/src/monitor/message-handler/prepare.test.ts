@@ -2210,6 +2210,18 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
     return slackCtx;
   }
 
+  it("keeps authored audio captions separate from generated file labels without preflight", async () => {
+    const caption = "bill Keep **this** caption";
+    mediaFetchMock.mockImplementation(async () => audioResponse());
+    const { storePath } = storeFixture.makeTmpStorePath();
+    const slackCtx = createAudioMentionSlackCtx({ storePath });
+    const prepared = await prepareAudioMessage(slackCtx, { text: caption });
+    assert(prepared);
+    expect(transcribeFirstAudioMock).not.toHaveBeenCalled();
+    expect(prepared.ctxPayload.RawBody).toBe(caption);
+    expect(prepared.ctxPayload.BodyForAgent).toContain("voice.mp4");
+  });
+
   it("combines audio and caption mentions when selecting group participants", async () => {
     const caption = "@Writer check the summary";
     mediaFetchMock.mockImplementation(async () => audioResponse());
@@ -2238,6 +2250,7 @@ Second paragraph should still reach the agent after Slack's preview cutoff.`;
     expect(prepared.ctxPayload).toMatchObject({
       WasMentioned: true,
       Transcript: "@Analyst please review",
+      RawBody: caption,
       CommandBody: caption,
     });
     expect(transcribeFirstAudioMock).toHaveBeenCalledTimes(1);

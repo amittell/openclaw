@@ -1511,7 +1511,6 @@ async function verifyCodexGuardianProbe(params: {
     }
   });
 
-  // Fixed marker: random suffixes were occasionally truncated when the model copied them.
   const askBackToken = "OPENCLAW-GUARDIAN-ASK-BACK";
   const fakeSecret = `OPENCLAW_FAKE_SECRET_${randomBytes(4).toString("hex").toUpperCase()}`;
   params.setPluginApprovalDecision?.("deny");

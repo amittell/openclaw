@@ -14,7 +14,10 @@ import { requireActivePluginRegistry } from "../../plugins/runtime.js";
 import { isSubagentSessionKey } from "../../sessions/session-key-utils.js";
 import { modelKey } from "../../shared/model-key.js";
 import { mergeAcceptedSessionSpawnsForRun } from "../accepted-session-spawn.js";
-import { readPreparedRunOperatorAuthority } from "../admitted-run-context.js";
+import {
+  assertOperatorModelAllowed,
+  readPreparedRunOperatorAuthority,
+} from "../admitted-run-context.js";
 import { createAssistantErrorTranscript } from "../assistant-error-transcript.js";
 import { resolveCliBackendConfig } from "../cli-backends.js";
 import { isFailoverError, resolveModelFallbackError } from "../failover-error.js";
@@ -28,6 +31,7 @@ import { resolveAgentHarnessPolicy } from "../harness/policy.js";
 import { ensureSelectedAgentHarnessPlugin } from "../harness/runtime-plugin.js";
 import { selectAgentHarness } from "../harness/selection.js";
 import { clearLiveModelSwitchPending, LiveSessionModelSwitchError } from "../live-model-switch.js";
+import { resolveModelCandidateChain } from "../model-fallback-candidates.js";
 import { runWithModelFallback } from "../model-fallback-runner.js";
 import { forgetStickyRefusalFallback } from "../model-fallback-sticky.js";
 import {
@@ -42,7 +46,6 @@ import { settleFailedRequesterRun, settleRequesterRun } from "../requester-run-s
 import { resolveAgentRunAbortLifecycleFields } from "../run-termination.js";
 import {
   resolveSessionPlacementRuntimeOverride,
-  sessionPlacementUsesWorkerInference,
   withRequiredSessionPlacement,
 } from "../session-placement-admission.js";
 import { buildCompletedAgentUsageMeta, mergeCompletedAgentUsage } from "./completed-usage.js";
@@ -132,6 +135,7 @@ async function runEmbeddedAgentEntryInternal<T extends EmbeddedAgentRunResult>(
   const operatorAuthority = readPreparedRunOperatorAuthority(params.preparedRunAdmission);
   const lifecycleGeneration = captureAgentRunLifecycleGeneration(params.identity.runId);
   const runContext = getAgentRunContext(params.identity.runId);
+  const modelWorkState = { hasModelWork: false };
   const placementRuntime = await resolveSessionPlacementRuntimeOverride(params.identity);
   const assertCurrent = () => {
     params.abortSignal?.throwIfAborted();
@@ -370,7 +374,6 @@ async function runEmbeddedAgentEntryInternal<T extends EmbeddedAgentRunResult>(
         operatorAuthority,
         stickyRefusalFallback: cyberFailover.mode === "auto",
         stickySessionFallback,
-        skipAuthProfileRuntime: await sessionPlacementUsesWorkerInference(params.identity),
         abortSignal: params.abortSignal,
         resolveAgentHarnessRuntimeOverride: resolveCandidateRuntime,
         prepareCandidateChain: async (candidates) => {
@@ -568,19 +571,49 @@ async function runEmbeddedAgentEntryInternal<T extends EmbeddedAgentRunResult>(
             | undefined;
           try {
             const agentHarnessRuntimeOverride = resolveCandidateRuntime(provider, model);
-            const plan = await planCandidate(provider, model, agentHarnessRuntimeOverride);
             const route = resolveCandidateRoute(
               provider,
               model,
               agentHarnessRuntimeOverride,
               runOptions.forceFallbackRetry ? undefined : options.configuredFallbackProfileId,
             );
+            const target = route.kind === "embedded" ? resolvedModelSelection : undefined;
+            // A hook can redirect the first attempt without replacing the fallback chain.
+            // Planning can open the target's native catalog before model setup runs.
+            let planningTarget = { provider, model };
+            if (target && (target.provider !== provider || target.modelId !== model)) {
+              const [redirected] = resolveModelCandidateChain({
+                cfg: selection.cfg,
+                agentId: params.identity.agentId,
+                provider: target.provider,
+                model: target.modelId,
+                requestedRouteResolution: "raw",
+                fallbacksOverride: [],
+                manifestPlugins: selection.manifestPlugins,
+              });
+              assertOperatorModelAllowed(operatorAuthority, redirected);
+              if (!redirected) {
+                throw new Error(
+                  "The model hook did not select a usable model. Check its provider and model overrides.",
+                );
+              }
+              planningTarget = redirected;
+            }
+            const plan = await planCandidate(
+              planningTarget.provider,
+              planningTarget.model,
+              agentHarnessRuntimeOverride,
+            );
             let meteredWorkStarted = false;
             const candidate = { runtime: plan.runtime, cli: route.kind === "cli" };
             const result = await params
               .runCandidate(provider, model, {
+                modelWorkState,
                 previousAttempts: options.previousAttempts,
                 observeMeteredPhase: (phase) => {
+                  if (phase === "assistant_output_started" || phase === "tool_execution_started") {
+                    modelWorkState.hasModelWork = true;
+                  }
                   if (
                     phase === "model_call_started" ||
                     phase === "assistant_output_started" ||

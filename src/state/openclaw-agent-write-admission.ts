@@ -84,6 +84,18 @@ function currentHolder(storePath: string) {
   return admission.queues.get(storePath)?.holders?.at(-1)?.timing;
 }
 
+export function hasActiveOpenClawAgentWriteReservation(
+  options: OpenClawAgentDatabaseOptions,
+): boolean {
+  const pathname = resolveOpenClawAgentSqlitePath(options);
+  const canonicalPath = getSqliteDatabaseAdmissionSourceForPath(pathname)?.canonicalPath;
+  return (
+    admission.acquisition !== undefined ||
+    admission.queues.has(pathname) ||
+    (canonicalPath !== undefined && admission.queues.has(canonicalPath))
+  );
+}
+
 function observeBlockingWriter(storePath: string, observed: ReservationTiming): void {
   const holder = currentHolder(storePath);
   if (!holder || observed.holderAtEnqueue) {
@@ -449,7 +461,11 @@ export async function runOpenClawAgentWorkerWrite<T>(
       try {
         await waitForStoreWriterDrain(queue, Math.ceil(remaining), signal);
       } finally {
-        budget.deferredMs += performance.now() - waitingAt;
+        const deferredMs = performance.now() - waitingAt;
+        budget.deferredMs += deferredMs;
+        if (timing) {
+          timing.backgroundDeferralMs = (timing.backgroundDeferralMs ?? 0) + deferredMs;
+        }
       }
       queue = admission.queues.get(storePath);
     }
@@ -586,6 +602,13 @@ export async function runOpenClawAgentWriteAdmissions<T>(
     if (paths.some((pathname) => inherited.some((held) => held > pathname))) {
       throw new Error("Session read batch would invert inherited SQLite writer admission order");
     }
+    const readIdentities = new Map<string, DatabasePathIdentity>();
+    for (const [pathname, option] of selected) {
+      const identity = option.readIdentity ?? captured.get(pathname)!;
+      if (option.readIdentity || !hasSqliteDatabaseSchemaAdmissionForIdentity(identity)) {
+        readIdentities.set(pathname, identity);
+      }
+    }
     return runWithSqliteDatabaseAdmissionTurn(
       paths,
       () =>
@@ -625,16 +648,7 @@ export async function runOpenClawAgentWriteAdmissions<T>(
         }),
       [],
       signal,
-      {
-        readIdentities: new Map(
-          [...selected].flatMap(([pathname, option]) => {
-            const identity = option.readIdentity ?? captured.get(pathname)!;
-            return option.readIdentity || !hasSqliteDatabaseSchemaAdmissionForIdentity(identity)
-              ? [[pathname, identity] as const]
-              : [];
-          }),
-        ),
-      },
+      readIdentities.size > 0 ? { readIdentities } : undefined,
     );
   };
   return acquireAgentDatabaseWriter(

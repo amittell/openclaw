@@ -19,6 +19,7 @@ import { withEnvAsync } from "../../../test-utils/env.js";
 import { forceFullGc } from "../../../test-utils/retention.js";
 import type { PreparedProviderFailoverOwner } from "../../failover/provider-patterns.js";
 import { PreparedModelRuntimePublicationSupersededError } from "../../prepared-model-runtime.errors.js";
+import { SettingsManager } from "../../sessions/settings-manager.js";
 import {
   buildEmbeddedRunnerAssistant,
   createMockUsage,
@@ -102,6 +103,66 @@ async function countRequests(scenario: TransportDropScenario) {
   return { fixture, requests };
 }
 
+const refusedConnection = {
+  providerRetryMaxDelayMs: SettingsManager.inMemory().getProviderRetrySettings().maxRetryDelayMs,
+  errorMessage: "Connection error.",
+  errorCode: "ECONNREFUSED",
+  noTools: true,
+  replaySafe: true,
+  content: [],
+  fallbackConfigured: true,
+  isFinalFallbackAttempt: false,
+} satisfies TransportDropScenario;
+
+it.each(["assistant", "prompt"] as const)(
+  "bounds refused-connection recovery before fallback (%s)",
+  async (source) => {
+    const fixture = await recoverAfterTransportDrop({
+      ...refusedConnection,
+      ...(source === "prompt"
+        ? {
+            terminal: {
+              kind: "failed",
+              source: "prompt",
+              error: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+            },
+          }
+        : {}),
+    });
+    expect(fixture.recovery.action).toBe("retry");
+    await expect(fixture.recover()).resolves.toMatchObject({ action: "retry" });
+    if (source === "prompt") {
+      await expect(fixture.recover()).rejects.toMatchObject({
+        name: "FailoverError",
+        reason: "timeout",
+        code: "ECONNREFUSED",
+      });
+    } else {
+      await expect(fixture.recover()).resolves.toMatchObject({ action: "proceed" });
+    }
+    expect(sleepWithAbort).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each<[string, Partial<TransportDropScenario>]>([
+  ["no fallback", { fallbackConfigured: false }],
+  ["final candidate", { isFinalFallbackAttempt: true }],
+  ["unconfirmed candidate position", { isFinalFallbackAttempt: undefined }],
+  ["explicit retry count", { providerRetryMaxRetries: 4 }],
+  ["explicit connection retry", { retryConnectionErrors: true }],
+  ["explicit request timeout", { providerRequestTimeoutExplicit: true }],
+  ["native transport", { pluginHarnessOwnsTransport: true }],
+  ["partial output", { content: [{ type: "text", text: "Partial answer" }] }],
+  ["completed tools", { noTools: false }],
+  ["earlier side effects", { replayState: { replayInvalid: true, hadPotentialSideEffects: true } }],
+  ["responding service", { errorMessage: "503 Service unavailable" }],
+  ["connection reset", { errorCode: "ECONNRESET" }],
+  ["connection timeout", { errorCode: "ETIMEDOUT" }],
+])("retains ordinary recovery for %s", async (_label, scenario) => {
+  const { requests } = await countRequests({ ...refusedConnection, ...scenario });
+  expect(requests).toBeGreaterThan(3);
+});
+
 it.each([true, false])(
   "sends one request to a refused local provider route (fallback configured: %s)",
   async (fallbackConfigured) => {
@@ -159,7 +220,14 @@ function terminalRecoveryInput(
   attempt: ReturnType<typeof makeEmbeddedRunnerAttempt>,
   assistant: ReturnType<typeof buildEmbeddedRunnerAssistant>,
 ) {
+  const runtime = {
+    attemptedThinking: new Set(["off"]),
+    thinkLevel: "off",
+    agentHarness: { id: "codex" },
+    outerContextTokenMeta: {},
+  };
   return {
+    runtime,
     runInput: {
       runParams: { sessionId: `session:${id}`, runId: `run:${id}` },
       resolvedSessionKey: `agent:main:${id}`,
@@ -170,11 +238,7 @@ function terminalRecoveryInput(
       modelId: "synthetic-model",
       model: { id: "synthetic-model" },
       genericCompactionRecoveryAllowed: false,
-      snapshot: () => ({
-        thinkLevel: "off",
-        agentHarness: { id: "codex" },
-        outerContextTokenMeta: {},
-      }),
+      snapshot: () => runtime,
     },
     normalizedAttempt: {
       attempt,
@@ -1258,8 +1322,14 @@ describe("recoverEmbeddedRunAttempt", () => {
       itemLifecycle: { startedCount: 1, completedCount: 1, activeCount: 0 },
     });
     const input = terminalRecoveryInput("compaction-failure", attempt, assistant);
+    const runtime = {
+      ...input.runtime,
+      lastProfileId: "profile-1",
+      pluginHarnessOwnsTransport: false,
+    };
     const recovery = await recoverEmbeddedRunAttempt({
       ...input,
+      runtime,
       runInput: {
         ...input.runInput,
         runParams: { ...input.runInput.runParams, config: {}, agentId: "main" },
@@ -1267,11 +1337,7 @@ describe("recoverEmbeddedRunAttempt", () => {
       preparedRuntime: {
         ...input.preparedRuntime,
         maybeRefreshRuntimeAuthForAuthError: promptFailover,
-        snapshot: () => ({
-          ...input.preparedRuntime.snapshot(),
-          lastProfileId: "profile-1",
-          pluginHarnessOwnsTransport: false,
-        }),
+        snapshot: () => runtime,
       },
       failoverRetryController,
       compactionRuntime: disabledCompactionRuntime,
