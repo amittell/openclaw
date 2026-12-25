@@ -227,7 +227,7 @@ export function createToolAndSystemRecorders(
       }
 
       const span = runtime.spanWithDuration("openclaw.exec", spanAttrs, evt.durationMs, {
-        parentContext: runtime.exportedInternalOrTrustedContext(evt, metadata),
+        parentContext: runtime.materializedInternalOrTrustedContext(evt, metadata),
         endTimeMs: evt.ts,
       });
       if (evt.outcome === "failed") {

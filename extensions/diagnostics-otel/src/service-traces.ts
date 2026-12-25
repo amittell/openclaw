@@ -313,20 +313,30 @@ export function createDiagnosticsTraceRuntime(
     const retainedSpanContext =
       retainedTrustedSpanContext(traceContext, traceContext.spanId, owner) ??
       retainedTrustedSpanContext(traceContext, traceContext.parentSpanId, owner);
-    if (retainedSpanContext) {
-      return trace.setSpanContext(otelContextApi.active(), retainedSpanContext);
+    return retainedSpanContext
+      ? trace.setSpanContext(otelContextApi.active(), retainedSpanContext)
+      : undefined;
+  };
+  // Fork: with no real span or retained context for the referenced scope, materialize it
+  // so internal children (e.g. message.delivery) link to an exported span id
+  // instead of an orphaned remote context in the diagnostic trace. Callers with their own
+  // fallback parent use exportedInternalOrTrustedContext, which only looks up.
+  const materializedInternalOrTrustedContext = (
+    evt: DiagnosticEventPayload,
+    metadata: DiagnosticEventMetadata,
+  ) => {
+    const exported = exportedInternalOrTrustedContext(evt, metadata);
+    if (exported) {
+      return exported;
     }
-    // No real span or retained context for the referenced scope: materialize it
-    // so internal children (e.g. message.delivery) link to an exported span id
-    // instead of an orphaned remote context in the diagnostic trace.
-    const scopeSpanId = traceContext.parentSpanId ?? traceContext.spanId;
-    if (scopeSpanId) {
-      const materialized = materializeScopeSpan(traceContext, scopeSpanId, evt);
-      if (materialized) {
-        return trace.setSpanContext(otelContextApi.active(), materialized);
-      }
-    }
-    return undefined;
+    const traceContext = internalOrTrustedTraceContext(evt, metadata);
+    const scopeSpanId = traceContext?.parentSpanId ?? traceContext?.spanId;
+    return traceContext && scopeSpanId
+      ? trace.setSpanContext(
+          otelContextApi.active(),
+          materializeScopeSpan(traceContext, scopeSpanId, evt),
+        )
+      : undefined;
   };
   const exportedSpanContextForDiagnosticTraceContext = (
     traceContext: DiagnosticTraceContext,
@@ -343,7 +353,7 @@ export function createDiagnosticsTraceRuntime(
     evt: DiagnosticEventPayload,
     metadata: DiagnosticEventMetadata,
   ) =>
-    exportedInternalOrTrustedContext(evt, metadata) ??
+    materializedInternalOrTrustedContext(evt, metadata) ??
     internalOrTrustedParentContext(evt, metadata);
   const trackInternalOrTrustedSpan = (
     evt: DiagnosticEventPayload,
@@ -472,6 +482,7 @@ export function createDiagnosticsTraceRuntime(
     spanWithDuration,
     trustedTraceContext,
     internalOrTrustedTraceContext,
+    materializedInternalOrTrustedContext,
     internalOrTrustedExplicitParentContext,
     activeTrustedParentContext,
     activeInternalOrTrustedContext,
