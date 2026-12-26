@@ -34,7 +34,7 @@ describe("SnapshotSchema", () => {
 
   it("validates runtime-config health diagnostics", () => {
     const snapshot = {
-      ...snapshotWithPresence({ ts: 1 }),
+      ...snapshotWithPresence(),
       health: {
         runtimeConfig: {
           state: "drift",
