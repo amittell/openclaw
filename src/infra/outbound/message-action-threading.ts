@@ -6,11 +6,34 @@ import type {
   ChannelThreadingToolContext,
 } from "../../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
-import { matchesCurrentTarget } from "./outbound-policy.js";
+import { normalizeTargetForProvider } from "./target-normalization.js";
 
 type ResolveAutoThreadId = NonNullable<ChannelThreadingAdapter["resolveAutoThreadId"]>;
 type ResolveReplyTransport = NonNullable<ChannelThreadingAdapter["resolveReplyTransport"]>;
 type MatchesToolContextTarget = NonNullable<ChannelThreadingAdapter["matchesToolContextTarget"]>;
+
+export function normalizeTarget(channel: ChannelId, raw: string): string | undefined {
+  return normalizeTargetForProvider(channel, raw) ?? raw.trim();
+}
+
+export function matchesCurrentTarget(params: {
+  channel: ChannelId;
+  target: string;
+  toolContext?: ChannelThreadingToolContext;
+  matchesToolContextTarget?: ChannelThreadingAdapter["matchesToolContextTarget"];
+}): boolean {
+  const { channel, target, toolContext } = params;
+  if (!toolContext) {
+    return false;
+  }
+  if (params.matchesToolContextTarget?.({ target, toolContext })) {
+    return true;
+  }
+  const normalizedTarget = normalizeTarget(channel, target);
+  return [toolContext.currentMessagingTarget, toolContext.currentChannelId].some(
+    (current) => current?.trim() && normalizeTarget(channel, current) === normalizedTarget,
+  );
+}
 
 function suppressesImplicitThreading(actionParams: Record<string, unknown>): boolean {
   return actionParams.topLevel === true || actionParams.threadId === null;

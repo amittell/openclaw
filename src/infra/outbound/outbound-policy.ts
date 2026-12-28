@@ -13,7 +13,6 @@ import { resolveSessionConversation } from "../../channels/plugins/session-conve
 import type {
   ChannelId,
   ChannelMessageActionName,
-  ChannelThreadingAdapter,
   ChannelThreadingToolContext,
 } from "../../channels/plugins/types.public.js";
 import type { InternalChannelThreadingToolContext } from "../../channels/threading-tool-context-internal.js";
@@ -24,8 +23,11 @@ import { readBooleanParam } from "../../plugin-sdk/boolean-param.js";
 import { stripTargetProviderPrefix } from "./channel-target-prefix.js";
 import { MessageActionDeniedError } from "./message-action-denial.js";
 import { resolveActionDeliveryTargetAlias } from "./message-action-spec.js";
-import { resolveAndApplyOutboundThreadId } from "./message-action-threading.js";
-import { normalizeTargetForProvider } from "./target-normalization.js";
+import {
+  matchesCurrentTarget,
+  normalizeTarget,
+  resolveAndApplyOutboundThreadId,
+} from "./message-action-threading.js";
 import { formatTargetDisplay, lookupDirectoryDisplay } from "./target-resolver.js";
 
 export type CrossContextDecoration = {
@@ -33,29 +35,6 @@ export type CrossContextDecoration = {
   suffix: string;
   presentationBuilder?: (message: string) => MessagePresentation;
 };
-
-function normalizeTarget(channel: ChannelId, raw: string): string | undefined {
-  return normalizeTargetForProvider(channel, raw) ?? raw.trim();
-}
-
-export function matchesCurrentTarget(params: {
-  channel: ChannelId;
-  target: string;
-  toolContext?: ChannelThreadingToolContext;
-  matchesToolContextTarget?: ChannelThreadingAdapter["matchesToolContextTarget"];
-}): boolean {
-  const { channel, target, toolContext } = params;
-  if (!toolContext) {
-    return false;
-  }
-  if (params.matchesToolContextTarget?.({ target, toolContext })) {
-    return true;
-  }
-  const normalizedTarget = normalizeTarget(channel, target);
-  return [toolContext.currentMessagingTarget, toolContext.currentChannelId].some(
-    (current) => current?.trim() && normalizeTarget(channel, current) === normalizedTarget,
-  );
-}
 
 function isCrossContextTarget(params: {
   channel: ChannelId;
