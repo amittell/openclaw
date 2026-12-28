@@ -83,6 +83,47 @@ function afterWorkerCommand(type: string, after: () => void | Promise<void>) {
   return vi.spyOn(metadataRuntime, "withSessionMetadataWorker").mockImplementation(intercept);
 }
 
+/** Commits a custom message through a second manager, leaving the tested view stale. */
+async function appendLateNotice(
+  scope: Awaited<ReturnType<typeof openSession>>["scope"],
+  writer?: SessionManager,
+) {
+  const manager = writer ?? (await SessionManager.openAsync(scope));
+  const id = await manager.appendMessageAsync({
+    role: "custom",
+    customType: "notice",
+    content: "done",
+    display: false,
+    timestamp: 2,
+  });
+  assert(id, "Missing late notice ID");
+  return id;
+}
+
+function afterMaintenanceRead(
+  matches: (operation: string) => boolean,
+  after: () => void | Promise<void>,
+) {
+  const prepareHydration = transcriptHydration.prepareSessionTranscriptHydration;
+  let pending = true;
+  return vi
+    .spyOn(transcriptHydration, "prepareSessionTranscriptHydration")
+    .mockImplementation((...args) => {
+      const prepared = prepareHydration(...args);
+      return {
+        ...prepared,
+        readMaintenance: async (request) => {
+          const facts = await prepared.readMaintenance(request);
+          if (pending && matches(request.operation)) {
+            pending = false;
+            await after();
+          }
+          return facts;
+        },
+      };
+    });
+}
+
 it("shares admitted immutable payloads and opaque aliases when preparing and publishing a rewrite", async () => {
   const manager = SessionManager.fromEntries([
     { type: "session", version: 4, id: "aliases", cwd: "/synthetic" },
@@ -224,6 +265,138 @@ it.each(["read", "receipt"] as const)(
     }
   },
 );
+
+it.each([false, true])(
+  "never trims a session the manager moves to during cleanup (late notice=%s)",
+  async (late) => {
+    const { scope, manager } = await openSession();
+    const other = { ...scope, sessionId: "other", sessionKey: "agent:main:other" };
+    await upsertSessionEntryCore(other, { sessionId: other.sessionId, updatedAt: 1 });
+    for (const target of [manager, await SessionManager.openAsync(other)]) {
+      await appendUser(target, "keep");
+      await appendUser(target, "tail");
+    }
+    if (late) {
+      await appendLateNotice(scope);
+    }
+    const stored = async () => [
+      await loadTranscriptEvents(scope),
+      await loadTranscriptEvents(other),
+    ];
+    const before = await stored();
+    const runExternalRetarget = AsyncLocalStorage.snapshot();
+    const observer = afterMaintenanceRead(
+      (operation) => !late || operation === "version",
+      () => runExternalRetarget(() => manager.setSessionTargetAsync(other)),
+    );
+    await withRestoredMocks([observer], () =>
+      expect(
+        manager.removeTrailingEntriesAsync(
+          (entry) =>
+            entry.type === "message" &&
+            entry.message.role === "user" &&
+            entry.message.content === "tail",
+        ),
+      ).rejects.toThrow("changed during suffix preparation"),
+    );
+    expect(manager.getSessionId()).toBe(other.sessionId);
+    expect(await stored()).toEqual(before);
+  },
+);
+
+it.each(["suffix", "version"] as const)(
+  "retries a trim refused by a notice committed after the %s read",
+  async (boundary) => {
+    const { scope, manager } = await openSession();
+    const kept = await appendUser(manager, "keep");
+    const removed = await appendUser(manager, "temporary");
+    const first = await appendLateNotice(scope);
+    const writer = await SessionManager.openAsync(scope);
+    let second: string | undefined;
+    const observer = afterMaintenanceRead(
+      (operation) => operation === boundary,
+      async () => {
+        // Awaited inside the trim's own write admission, so it runs now instead of queueing.
+        second = await appendLateNotice(scope, writer);
+      },
+    );
+    const before = structuredClone(manager.getPersistedEntries());
+    const trim = () => manager.removeTrailingEntriesAsync((entry) => entry.id === removed);
+    await withRestoredMocks([observer], () =>
+      expect(trim()).rejects.toThrow("changed while preparing suffix removal"),
+    );
+    expect(second).toEqual(expect.any(String));
+    expect(manager.getLeafId()).toBe(removed);
+    expect(manager.getPersistedEntries()).toEqual(before);
+    expect((await SessionManager.openAsync(scope)).getBranch().map((entry) => entry.id)).toEqual([
+      kept,
+      removed,
+      first,
+      second,
+    ]);
+
+    expect(await trim()).toBe(1);
+    const reopened = await SessionManager.openAsync(scope);
+    expect(reopened.getBranch().map((entry) => entry.id)).toEqual([kept, first, second]);
+    expect(manager.getBranch()).toEqual(reopened.getBranch());
+  },
+);
+
+it("refuses to trim a row that was steered to another run before a late notice", async () => {
+  const { scope, manager } = await openSession();
+  await appendUser(manager, "keep");
+  const selected = await manager.appendMessageWithTranscriptAnchorAsync(userMessage("queued", 1));
+  const { anchor } = selected;
+  assert(anchor, "Missing user anchor");
+  const edited = await rewritePreparedTranscriptMessageAtAnchor(anchor, () => ({
+    ...selected.message,
+    __openclaw: { steerTargetRunId: "steered-run" },
+  }));
+  expect(edited?.generation).toBe(anchor.generation);
+  await appendLateNotice(scope);
+  const before = await loadTranscriptEvents(scope);
+
+  await expect(
+    manager.removeTrailingEntriesAsync((entry) => entry.id === selected.entryId),
+  ).rejects.toThrow("changed while preparing suffix removal");
+
+  expect(await loadTranscriptEvents(scope)).toEqual(before);
+  expect(manager.getLeafId()).toBe(selected.entryId);
+});
+
+it("trims at the edge of a bounded view and keeps a late notice", async () => {
+  const { scope, manager } = await openSession();
+  const kept = await appendUser(manager, "keep");
+  const removed = await appendUser(manager, "temporary");
+  await waitForSessionTranscriptProjection(scope);
+  const bounded = await SessionManager.openAsync(scope, undefined, {
+    maxEvents: 1,
+    maxBytes: 64_000,
+  });
+  expect(bounded.getBranch().map((entry) => entry.id)).toEqual([removed]);
+  const notice = await appendLateNotice(scope);
+
+  await expect(bounded.removeTrailingEntriesAsync(() => true)).rejects.toThrow(
+    "cannot cross the hydrated removal window",
+  );
+  expect(await bounded.removeTrailingEntriesAsync((entry) => entry.id === removed)).toBe(1);
+
+  expect(bounded.getLeafId()).toBe(notice);
+  const next = await appendUser(bounded, "next");
+  expect((await SessionManager.openAsync(scope)).getBranch().map((entry) => entry.id)).toEqual([
+    kept,
+    notice,
+    next,
+  ]);
+});
+
+it("ignores later rows of any size when nothing is selected for removal", async () => {
+  const { scope, manager } = await openSession();
+  await appendUser(manager, "keep");
+  const writer = await SessionManager.openAsync(scope);
+  await writer.appendCustomEntryAsync("later", { bytes: "x".repeat(4 * 1024 * 1024) });
+  expect(await manager.removeTrailingEntriesAsync(() => false)).toBe(0);
+});
 
 it.each(["same", "independent"] as const)(
   "commits awaited rewrites and fences stale %s writers",

@@ -1,4 +1,4 @@
-import { isRecord } from "@openclaw/normalization-core/record-coerce";
+import { asOptionalRecord, isRecord } from "@openclaw/normalization-core/record-coerce";
 import {
   BACKGROUND_RESULT_PLACEMENT_CUSTOM_TYPE,
   isPendingBackgroundResultMessage,
@@ -16,6 +16,7 @@ import {
   readPreviousIndexedTranscriptEventSync,
 } from "../../config/sessions/session-accessor.sqlite-suffix-read.js";
 import type { SessionMaintenanceOperations } from "../../config/sessions/session-manager-write-contract.js";
+import { countAppendedTranscriptRows } from "../../config/sessions/session-transcript-context-version.js";
 import type {
   SessionTranscriptMaintenanceRead,
   SessionTranscriptMaintenanceFacts,
@@ -46,6 +47,34 @@ import {
   sessionPersistenceStep,
   type SessionPersistenceStep,
 } from "./session-persistence-operation.js";
+
+/** Custom messages stored directly after the leaf. Any other later row disqualifies them all. */
+function readLateNoticeIds(stored: readonly unknown[], leafId: string | null): string[] {
+  const leafIndex = stored.findIndex((entry) => isRecord(entry) && entry.id === leafId);
+  const ids: string[] = [];
+  let parentId = leafId;
+  for (const entry of leafIndex < 0 ? [] : stored.slice(leafIndex + 1)) {
+    if (
+      !isIndexedSessionEntry(entry) ||
+      !(
+        entry.type === "custom_message" ||
+        (entry.type === "message" && entry.message.role === "custom")
+      ) ||
+      entry.appendMode === "side" ||
+      entry.parentId !== parentId
+    ) {
+      return [];
+    }
+    ids.push(entry.id);
+    parentId = entry.id;
+  }
+  return ids;
+}
+
+function readSteerTarget(entry: SessionEntry | undefined): unknown {
+  const message = entry?.type === "message" ? asOptionalRecord(entry.message) : undefined;
+  return asOptionalRecord(message?.["__openclaw"])?.steerTargetRunId;
+}
 
 export class SessionManagerSuffixPersistence extends SessionManagerPersistence {
   /** @deprecated Await removeTrailingEntriesAsync. Supported through 2026-12-31. Removal in the first January 2027 stable release. */
@@ -302,6 +331,39 @@ export class SessionManagerSuffixPersistence extends SessionManagerPersistence {
         useFullTranscriptFallback = true;
       }
     }
+    // A background command can record its exit after this view loaded; the view changes only once
+    // the trim commits.
+    let expectedMutationAt = this.transcriptMutationAt;
+    let lateLeafId: string | undefined;
+    const lateNoticeIds =
+      useFullTranscriptFallback ||
+      this.pendingDeliberateAppend ||
+      this.appendMode ||
+      this.appendParentId !== this.leafId
+        ? []
+        : readLateNoticeIds(expectedPersistedEntries, this.leafId);
+    if (lateNoticeIds.length > 0) {
+      const facts = yield* sessionPersistenceStep<SessionTranscriptMaintenanceFacts | undefined>(
+        () => undefined,
+        worker ? () => worker.read({ operation: "version" }) : undefined,
+      );
+      const loaded = this.transcriptVersion;
+      // Steering a queued message to another run keeps the generation, so check it here.
+      if (
+        loaded &&
+        facts?.version &&
+        countAppendedTranscriptRows(loaded, facts.version) === lateNoticeIds.length &&
+        expectedPersistedEntries.every(
+          (entry) =>
+            !isIndexedSessionEntry(entry) ||
+            !removableEntryIds.has(entry.id) ||
+            readSteerTarget(entry) === readSteerTarget(this.byId.get(entry.id)),
+        )
+      ) {
+        expectedMutationAt = facts.version.updatedAt;
+        lateLeafId = lateNoticeIds.at(-1);
+      }
+    }
     const preparedEntries = [...retainedContextPrefix, ...expectedPersistedEntries];
     const prepared = new SessionManagerSuffixPersistence(this.cwd, undefined, preparedEntries);
     prepared.ownTranscriptEntries([
@@ -436,7 +498,7 @@ export class SessionManagerSuffixPersistence extends SessionManagerPersistence {
             entry.customType === BACKGROUND_RESULT_PLACEMENT_CUSTOM_TYPE) ||
           (entry.type === "message" && isPendingBackgroundResultMessage(entry.message)),
       );
-    prepared.leafId = preservedResult?.id ?? replacementParentId;
+    prepared.leafId = lateLeafId ?? preservedResult?.id ?? replacementParentId;
     prepared.appendParentId = prepared.leafId;
     const events = prepared.getPersistedFileEntries(prepared.appendMode);
     const suffixEvents = preparedSuffixOffset > 0 ? events.slice(preparedSuffixOffset) : events;
@@ -449,7 +511,7 @@ export class SessionManagerSuffixPersistence extends SessionManagerPersistence {
       (expectedPersistedEntries.length + suffixEvents.length > SYNC_REBUILD_MAX_ROWS ||
         incrementalPlanningBytes > SYNC_REBUILD_MAX_BYTES)
     ) {
-      expectedPersistedEntries = currentEntries;
+      expectedPersistedEntries = lateLeafId ? preparedEntries : currentEntries;
       useFullTranscriptFallback = true;
     }
     const replacementEvents = useFullTranscriptFallback
@@ -485,7 +547,7 @@ export class SessionManagerSuffixPersistence extends SessionManagerPersistence {
           expectedPersistedEntries,
           replacementEvents,
           useFullTranscriptFallback ? 0 : persistedPrefixLength,
-          this.transcriptMutationAt,
+          expectedMutationAt,
           persistedSuffixStartSeq !== undefined && !useFullTranscriptFallback,
           useFullTranscriptFallback ? [] : retainedCustomDataIds,
         ];
