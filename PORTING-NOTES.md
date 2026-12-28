@@ -9142,7 +9142,7 @@ on both sides, and 14 conflicted.
 
 **Census.** Nothing carried is in 12.22: no PR number, patch-id, `-x` source, blob or reverse-applying delta matches. Each check
 had a positive control. **Nothing dropped.** #228333 merged to main on 2026-12-27 (`a02b5808e2b9`) and is not in 12.22, so it stays.
-#233164 (the yield fix) is not in this carry: its first version was removed on 12-26, and its current head applies cleanly.
+#233164 (the yield fix) was added after the merge, see below.
 
 **Checked by script.** Every carried path has the same added and removed lines as on 12.21, except the three files above that were
 adapted. 37,433 named imports in the changed files were resolved against the merged tree; the misses are upstream's own or
@@ -9156,7 +9156,25 @@ strings in test fixtures. No name the carry uses was removed, and the one change
   `SETTLED_FINALIZATION_TOOL_CALL_RETRY_INSTRUCTION`. Left as they are; rewording them needs a live check on the bots' models.
 - With no fallback model and three blank failures already spent, a failed history summary ends through the fork's
   `silent-error-exhausted` exit instead of upstream's `proceed`. The run loop treats both the same way.
-- The config baseline (2 files) and the Codex prompt snapshots (2 files) still hold upstream's content. **Regenerate them.**
+
+**After the merge, tested 2026-12-28 on the Mac Studio (macOS arm64):**
+
+- #233164 (the yield fix) is carried at `b1e44cd4377f`. The PR was cut down to the scheduled-run case afterwards; nothing the bots use differs.
+- Regenerated: the config baseline (core 2728, channel 4036, plugin 5672) and two Codex prompt snapshots.
+- `message-action-threading.ts` now owns `matchesCurrentTarget`. 12.22 made it import that from `outbound-policy.ts`, which the
+  fork imports the other way round.
+- The checkpoint's shadowed-entry count reads the shared branch. `getBranch` copied the whole transcript, which 12.22 stopped
+  doing around compaction (#229978).
+- Two tests follow 12.22's behavior: the failed-turn notice wording, and a replayed WhatsApp send that the fork's duplicate
+  guard answers.
+
+Test lists 1 and 2 (884 files) and 18 project checks: everything of ours passes. Eight tests fail, and the same eight fail on the
+bare tag on that machine: `register.backup.offsite` (2), `state-migrations.media-persistence.historical` (2),
+`runtime.worker-supervisor` (1), `bundled-plugin.preflight` (2) and `daemon-cli/install` (1). List 3 (1,213 files) was not run.
+
+A rehearsal with real Gateways on one state directory passed 107 of 107 checks: 12.19 -> 12.22 -> 12.19 with data kept -> 12.19
+from the snapshot -> 12.22 -> SIGTERM during a turn. A second first start reuses the earlier `.pre-startup-migration-*.bak`.
+After a full rollback, LanceDB memories stored on 12.22 stay, because the database image leaves LanceDB out.
 
 **Database, config schema, Node and pnpm floors: unchanged** from 12.21 (agent 48, state 42). No launchd code changed. 12.21's
 first-start changes and its rollback limits still apply to a bot coming from 12.19.
