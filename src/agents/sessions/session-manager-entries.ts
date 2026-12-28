@@ -77,7 +77,10 @@ export class SessionManagerEntries extends SessionManagerAppend {
   // Counted from the branch the new boundary is appended to, while the rows it shadows are still
   // loaded; a bounded read after the compaction no longer holds them.
   private countShadowedEntries(firstKeptEntryId: string): number {
-    const branch = this.appendParentId === null ? [] : this.getBranch(this.appendParentId);
+    const branch =
+      this.appendParentId === null
+        ? []
+        : this[sessionManagerReadTranscriptBranch](this.appendParentId);
     // SAFETY: the count reads only id, type and firstKeptEntryId, which both entry shapes share.
     return countCompactionShadowedEntries(branch as CoreSessionTreeEntry[], firstKeptEntryId);
   }
