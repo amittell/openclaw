@@ -219,7 +219,12 @@ it("keeps the completed compaction but not a compaction inside an active tool tu
     targetSessionId: "child",
   });
   expect(buildSessionContext(child.filter(isIndexedSessionEntry)).messages).toMatchObject([
-    { role: "compactionSummary", summary: boundary.summary },
+    // FORK DIVERGENCE (compaction checkpoint handle): the model sees the checkpoint's handle after
+    // the summary. The child keeps the summarized rows, so the handle still resolves there.
+    {
+      role: "compactionSummary",
+      summary: `${boundary.summary}\n[compaction checkpoint ${boundary.id}]`,
+    },
     { role: "user", content: "kept question" },
     { role: "assistant", content: [{ type: "text", text: "kept answer" }] },
   ]);
