@@ -292,7 +292,8 @@ it("mirrors a Gateway-delivered WhatsApp DM message-tool reply once without leak
       const first = await executeTool("call-wa-42", { action: "send", message: "WA-HISTORY-42" });
       const replay = await executeTool("call-wa-42", { action: "send", message: "WA-HISTORY-42" });
       expect(first.details).toMatchObject({ via: "gateway" });
-      expect(replay.details).toMatchObject({ via: "gateway" });
+      // This build's duplicate-send guard answers the replay before it reaches the Gateway.
+      expect(replay.details).toMatchObject({ status: "suppressed", reason: "duplicate_send" });
       expect(deliveries).toEqual([{ to: sourcePeer, text: "WA-HISTORY-42" }]);
 
       const rewritten = await executeTool("call-wa-43", {
