@@ -190,7 +190,7 @@ export function claimSessionEventOccurrenceInput(params: {
         ),
         {
           occurrenceId:
-            options.recoverScriptWake?.row.run_id ??
+            (options.recoverScriptWake?.row ?? options.recoverQueuedInput)?.run_id ??
             (options.source === "plugin" ? options.sourceTurnId : undefined),
           allowDuplicate:
             (options.source === "plugin" && Boolean(options.sourceTurnId)) ||
@@ -249,6 +249,7 @@ export function buildSessionEventContext(params: {
     | "scheduledAutomation"
     | "memoryImport"
     | "recoverScriptWake"
+    | "recoverQueuedInput"
     | "groupSpace"
     | "groupParentId"
     | "groupChannel"
@@ -485,7 +486,8 @@ export function buildSessionEventContext(params: {
   }
   setChannelSourceTurnId(
     ctx,
-    options.recoverScriptWake?.row.idempotency_key ?? options.sourceTurnId,
+    (options.recoverScriptWake?.row ?? options.recoverQueuedInput)?.idempotency_key ??
+      options.sourceTurnId,
   );
   return ctx;
 }

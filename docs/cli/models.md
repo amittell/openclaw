@@ -153,7 +153,7 @@ When a local Gateway is running, or a remote Gateway is selected by configuratio
 
 Without a reachable Gateway, the command says it is showing the local cached catalog and starts model discovery only with `--refresh`. Local refresh uses the configured managed proxy.
 
-When a provider's saved inventory expires, the Gateway returns saved rows and refreshes that provider in the background; a later request shows new models. Failed refreshes keep saved rows; use `--refresh` to retry. A failed `--refresh` warns and shows available rows; a successful empty result stays empty. If the catalog is not ready, retry after Gateway startup or the current refresh finishes.
+Without `--refresh` you see saved results, which the Gateway refreshes in the background when they expire. With `--refresh`, the command waits for providers to answer, for up to 210 seconds. If a refresh fails or takes longer, the command warns you and lists the saved models. If the Gateway cannot return those either, the command fails with the refresh error. A successful empty result stays empty.
 
 Shared model-list HTTP requests honor `models.providers.<id>.timeoutSeconds`, within the overall catalog deadline.
 
@@ -249,12 +249,12 @@ A probed scan writes config, even without `--set-default`. It replaces `agents.d
 
 ```bash
 openclaw models aliases list [--json] [--plain]
-openclaw models aliases add <alias> <model-or-alias>
-openclaw models aliases remove <alias>
+openclaw models aliases add <alias> <model-or-alias> [--json]
+openclaw models aliases remove <alias> [--json]
 ```
 
 Aliases are stored per model entry as `agents.defaults.models.<key>.alias`. `add` resolves `<model-or-alias>` to a full provider/model key first, so aliasing an alias repoints it rather than chaining.
-Adding an alias does not change `agents.defaults.modelPolicy.allow` or restrict model overrides.
+Each model has one alias; adding another replaces it. Adding an alias does not change `agents.defaults.modelPolicy.allow` or restrict model overrides.
 
 ## Fallbacks
 
@@ -396,6 +396,8 @@ openclaw models auth paste-api-key --provider openrouter --profile-id openrouter
 # 3. Prove it with one real request through that provider.
 openclaw agent --agent <agentId> --model openrouter/<model> -m "Reply with exactly: KEY-OK"
 ```
+
+`--agent work` without `--profile-id` saves the key for the `work` agent only. If that agent can still use [another account](/concepts/multi-agent), the command shows how to put the new key first.
 
 In automation, pipe the key on stdin to step 2 instead of passing it as an argument.
 Do not put the new key in `env.vars` or an environment variable while a saved

@@ -83,7 +83,7 @@ Account-bound jobs can use `channel-edit` only after an authenticated Discord tu
 An authenticated operator turn can schedule an `agentTurn` back into its own conversation with `sessionTarget: "session:<same session key>"`, or link a new `isolated` or `current` job to it. The job keeps the authenticated source, so it can finish authorized work (such as merging that conversation's PR) without another operator message. It never exceeds the original scopes, and the tool cap, sandbox, and tool denials still apply.
 
 - Each occurrence rechecks the original scopes, role, device, access grant, and model restrictions. A revoked source disables the job with a terminal failure and asks you to recreate it from an authenticated turn.
-- Rotating a shared Gateway token or password refuses jobs created through it. Jobs created through [trusted-proxy authentication](/gateway/trusted-proxy-auth) survive changes to `trustedProxies`, `userHeader`, or `requiredHeaders`, but are refused if you remove the user from `allowUsers`, change its identity scopes, or leave trusted-proxy mode.
+- Rotating a shared Gateway token or password disables jobs created through it. Sign in with the new token or password as the same owner, review the jobs, and re-enable them. Jobs created through [trusted-proxy authentication](/gateway/trusted-proxy-auth) survive changes to `trustedProxies`, `userHeader`, or `requiredHeaders`, but are refused if you remove the user from `allowUsers`, change its identity scopes, or leave trusted-proxy mode.
 - Message edits, branch switches, and resets keep the conversation link. Removing or archiving the conversation pauses the job.
 - No source is captured for guests, scripts, unlinked jobs, another conversation, or jobs created without an authenticated operator turn (such as `cron.add` from the CLI). To bind an older job, see [Binding older jobs](/cli/cron#binding-older-jobs-to-their-conversation).
 - Executable edits without that authentication discard the source; display-only edits and disable/enable keep it.
@@ -185,7 +185,7 @@ openclaw automations create "*/15 * * * *" \
 
 On `automations edit`, `--command-env` replaces all stored overrides; repeat every variable to keep.
 
-Delivery sends stdout, or stderr if stdout is empty, or a labeled block if both are present. Output of only `NO_REPLY` posts nothing. Exit code `0` records `ok`; a non-zero exit, signal, or timeout records `error` and can trigger failure alerts.
+Delivery sends stdout, stderr if stdout is empty, or a labeled block for both. Stdout of only `NO_REPLY` posts nothing to chat, even on failure or with stderr. History keeps stderr, as do completion webhooks for successful runs. Exit code `0` records `ok`; a non-zero exit, signal, or timeout records `error` and can trigger failure alerts.
 
 On Linux, children left in the command's process group are stopped after it exits (a service started with `setsid` keeps running). If the Gateway crashes mid-command, the run is recorded as interrupted and not replayed. Scheduled backups on Linux require the full Gateway install; see [Install the full OpenClaw Gateway on Linux](/platforms/linux#cli-and-ssh-alternative).
 

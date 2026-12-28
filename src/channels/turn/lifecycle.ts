@@ -305,7 +305,11 @@ async function settleChannelDeliveryAttempt(
     await settleReplyPendingFinalDelivery(
       attempt.payload,
       pending ? "unknown" : finalized?.visibleReplySent === false ? "suppressed" : "delivered",
-    );
+    ).catch((error: unknown) => {
+      throw pending || finalized?.visibleReplySent === false
+        ? error
+        : markChannelDeliveryErrorVisible(error);
+    });
     await runChannelDeliveryObserver({
       onDelivered,
       payload: attempt.payload,

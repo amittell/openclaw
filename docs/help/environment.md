@@ -59,6 +59,8 @@ When set, `OPENCLAW_HOME` replaces the system home directory (`$HOME` / `os.home
 
 `OPENCLAW_HOME` does not grant ownership of the OS account's native Gateway service. Gateway service-management commands treat a relocated home as isolated state. Use the OS account home and a named profile when a separate native service identity is required.
 
+The node service is different: `openclaw node install` saves `OPENCLAW_HOME` for it. If your shell uses a different state directory than the installed node, reinstalling stops without changing the service, because the node would lose its pairing. To switch anyway, run `openclaw node uninstall`, then `openclaw node install`. Pair a node from that shell first if it has none. If the Gateway uses Cloudflare Access, also set its variables in that shell before you uninstall.
+
 **Precedence:** `OPENCLAW_HOME` > `$HOME` > `USERPROFILE` > Termux `PREFIX` home fallback on Android > `os.homedir()`
 
 Blank values and the literal strings `undefined` and `null` (after trimming) are treated as unset. CLI home-path display uses `~` in that case; valid overrides use `$OPENCLAW_HOME`.
@@ -265,6 +267,11 @@ If you previously stored provider keys or endpoint routing values only in a work
 Set `AZURE_OPENAI_RESOURCE_NAME` from a trusted source as a single DNS label (for example, `my-resource`). For a custom endpoint, use `AZURE_OPENAI_BASE_URL` or explicit model configuration.
 
 See [Workspace `.env` files](/gateway/security/secrets-and-storage#workspace-env-files) for the security rationale.
+
+Set `DOCKER_CONFIG` in the Gateway launcher environment, the global `.env`, or
+`env.vars` to choose a Docker client configuration directory. OpenClaw keeps
+existing service settings across reinstalls. Workspace `.env` files and
+per-command host exec overrides cannot set `DOCKER_CONFIG`.
 
 ## Config `env` block
 

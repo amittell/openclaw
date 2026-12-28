@@ -38,7 +38,7 @@ To set up your first reminder, follow the [Automations quick start](/automation/
 
 ### Webhook results
 
-- A successful run with no nonblank summary skips the POST and records `deliverySuppressionReason: "empty"`. Execution errors still send the error event.
+- A successful run with no nonblank summary skips the POST and records `deliverySuppressionReason: "empty"`. Execution errors still send the error event; trigger script errors can only send a [failure alert](#failure-notifications).
 - An HTTP 2xx records **Delivered**. An HTTP rejection records **Not delivered**. A lost or timed-out response records **Unknown** and is not retried. Required delivery then leaves completion unknown; best-effort delivery can complete without claiming delivery.
 - If a Gateway restart interrupts a running script before webhook delivery, OpenClaw sends the usual `finished` / `error` POST with an error saying the Gateway restarted and the script was not rerun. The run stays failed. The notice has a five-second budget during shutdown and is not retried. Operator cancellation sends no notice.
 
@@ -256,7 +256,7 @@ Known retired model routes fail before another request. `openclaw doctor --fix` 
 
 Recurring automations back off after ordinary failures. [Timed one-shots](/automation/cron-jobs/managing-jobs#run-timing-and-one-shots) end after their final attempt. Execution errors stop `on-exit` watchers immediately.
 
-Refused operator authority or a permanent plugin-command failure disables an automation immediately without `state.autoDisabled`. Check history. For authority refusals, [recreate it from a signed-in conversation](/automation/cron-jobs/payloads#operator-continuations-and-linked-jobs).
+Refused operator authority or a permanent plugin-command failure disables an automation immediately without `state.autoDisabled`. Check history. For authority refusals, [follow the step the refusal gives](/automation/cron-jobs/payloads#operator-continuations-and-linked-jobs).
 
 Three consecutive schedule-computation errors, or a missing or invalid required next-run time, record `state.autoDisabled.reason` as `schedule-errors`. Doctor reports it, and the agent gets a notice. Fix the schedule, then `openclaw automations enable <jobId>` clears failure state. Older records may show `consecutive-failures`. List disabled automations: `openclaw automations list --all`.
 

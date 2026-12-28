@@ -117,6 +117,7 @@ export function resolveReplyFailoverFacts(
   return {
     rateLimitResetAt,
     specificProviderAccessFailure,
+    requestedAttempt: route,
     requestedAttemptObservation: route && {
       provider: route.provider,
       model: route.model,

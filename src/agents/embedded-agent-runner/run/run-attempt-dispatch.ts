@@ -455,7 +455,10 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
   // Fork carry: a send that may have landed is recorded when it fails, before a later tool
   // error in this attempt can replace it.
   const messageSendLanding = createMessageSendLandingRecorder(
-    createToolTerminalObserver(params.runId),
+    createToolTerminalObserver(
+      params.runId,
+      params.trigger === "cron" ? params.modelWorkState : undefined,
+    ),
   );
   const attemptBase = {
     ...(preserveActiveTurn && { preserveActiveTurn }),

@@ -1,3 +1,5 @@
+import type { EmbeddedRunFailureSignal } from "../result.types.js";
+
 export type RunRetryKind = "progress_continuation" | "recovery";
 
 export type RunRetryBudget = {
@@ -29,8 +31,14 @@ export function recordRunRetry(budget: RunRetryBudget, kind: RunRetryKind): void
   }
 }
 
+type CronExecExitReceipt = { readonly succeeded: boolean };
+
 export type RunModelWorkState = {
   hasModelWork: boolean;
+  // Only a typed cron denial survives model retries and fallback, not the attempt's other errors.
+  pendingCronExecDenial?: EmbeddedRunFailureSignal;
+  trackCronExecExit?: (id: string) => CronExecExitReceipt | undefined;
+  cronExecRecoverySessions?: Map<string, CronExecExitReceipt | undefined>;
 };
 
 export type ProviderRetryState = RunModelWorkState & {

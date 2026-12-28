@@ -266,6 +266,7 @@ export type ChannelThreadingAdapter = {
    * in its own conversation.
    */
   replyFollowsAnchor?: boolean;
+  directReplyToPreservesRecipient?: true;
   isThreadAddressedByTarget?: (params: { to: string; threadId: string | number }) => boolean;
   matchesToolContextTarget?: (params: {
     target: string;

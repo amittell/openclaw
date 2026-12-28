@@ -62,15 +62,16 @@ export function failureAlreadyDeliveredVisible(error: unknown): boolean {
 
 /** Stamps an error as having already reached the user, wrapping it when frozen. */
 export function markChannelDeliveryErrorVisible(error: unknown): unknown {
+  const mark = { sentBeforeError: true, visibleReplySent: true, deliveredInFull: true };
   if (isRecord(error)) {
     try {
-      Object.assign(error, { sentBeforeError: true, visibleReplySent: true });
+      Object.assign(error, mark);
       return error;
     } catch {
       // Fall back to a wrapper when a platform error object is non-extensible.
     }
   }
   const visibleError = new Error("visible channel reply delivery failed", { cause: error });
-  Object.assign(visibleError, { sentBeforeError: true, visibleReplySent: true });
+  Object.assign(visibleError, mark);
   return visibleError;
 }

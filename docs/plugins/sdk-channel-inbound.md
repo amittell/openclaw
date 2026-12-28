@@ -179,6 +179,8 @@ When an authorized Stop makes your channel drop the sender's pending batched
 messages (for example with `cancelKey`), set `MsgContext.CommandCancelledQueuedCount`
 on the Stop's context to the number of messages dropped (`onCancel` receives them).
 The Stop reply then reports them as cancelled queued messages. Leave it unset otherwise.
+To keep messages that arrived after the Stop, use `cancelKeyWhere(key, shouldCancel)`. Messages
+for which `shouldCancel` returns `false` stay queued with their original timer.
 
 ## Platform-selected history windows
 
@@ -320,6 +322,10 @@ final fallback; it does not count the failed attempt as observed delivery.
 logical payload. Core records a typed non-visible result and skips durable selection,
 `message_sending`, and native delivery, so a later modifying hook cannot resurrect
 content the channel rejected.
+
+When a final answer fails after sending started, OpenClaw sends the person one notice that part of
+the reply may be missing. Set `handlesFinalDeliveryFailure: true` in the dispatcher options only
+when your channel tells the person itself. OpenClaw then sends no notice for that failure.
 
 Core also owns terminal `message_sent` observation when the adapter opts in.
 Keep these responsibilities separate so one payload cannot produce duplicate

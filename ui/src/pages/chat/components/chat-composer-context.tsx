@@ -11,7 +11,8 @@ import {
   getContextNoticeViewModel,
   type ContextNoticeProps,
 } from "./chat-composer-context-model.ts";
-import { ChatComposerContextPanel } from "./chat-composer-context-panel.tsx";
+import { ChatComposerContextPanel } from "./chat-composer-context-panel-lazy.ts";
+import { ChatLazyBoundary } from "./chat-lazy-boundary.tsx";
 import { createChatPickerOverlay } from "./chat-picker-overlay.ts";
 
 registerEnglishCatalog(registerChatComposerEnglish);
@@ -174,15 +175,28 @@ export function ContextNotice(props: ContextNoticeProps) {
                 popover="manual"
               >
                 <Show when={visited()}>
-                  <ChatComposerContextPanel
-                    {...props}
-                    model={model()}
-                    currentGroup={currentGroup()}
-                    quotaUnknown={quota().status === "unknown"}
-                    hasSubscription={hasSubscription()}
-                    open={open()}
-                    onOpenContext={props.onOpenContext ? openContext : undefined}
-                  />
+                  <section
+                    class="context-usage__popover"
+                    aria-label={t("chat.composer.contextUsage.title")}
+                  >
+                    <ChatLazyBoundary
+                      fallback={
+                        <p class="context-usage__stats" role="status">
+                          {t("common.loading")}
+                        </p>
+                      }
+                    >
+                      <ChatComposerContextPanel
+                        {...props}
+                        model={model()}
+                        currentGroup={currentGroup()}
+                        quotaUnknown={quota().status === "unknown"}
+                        hasSubscription={hasSubscription()}
+                        open={open()}
+                        onOpenContext={props.onOpenContext ? openContext : undefined}
+                      />
+                    </ChatLazyBoundary>
+                  </section>
                 </Show>
               </div>
             </details>

@@ -99,6 +99,8 @@ from a CLI connected to its Gateway and inspect `nodes[].version`.
 `openclaw --version` reports that CLI's installed version, which can differ
 after a node update.
 
+When you reinstall a node service for the same TLS endpoint, it keeps the Cloudflare Access credentials the saved Gateway still references. Values supplied in the shell take precedence.
+
 Installed node services must launch through `openclaw.mjs` (or `dist/entry.js`),
 which starts the update supervisor. If an older service points directly at
 `dist/index.js`, run `openclaw doctor --fix` on that node machine to repair its
@@ -118,6 +120,10 @@ node update is running before removing the exact lock path from the message.
 Then restart the node. Preserve the runtime selector and its recovery backup;
 the launcher uses them to recover the previously selected runtime after an
 interrupted activation.
+
+When updating by hand, use the same profile, `OPENCLAW_HOME`, and `OPENCLAW_STATE_DIR` as the node.
+
+Reinstalling the node service keeps the `NODE_EXTRA_CA_CERTS` file path. To use another CA file, set `NODE_EXTRA_CA_CERTS` when you run the install command.
 
 ## Auto-updater
 

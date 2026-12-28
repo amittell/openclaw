@@ -235,6 +235,7 @@ function createTranscriptRunContext(
     const projectedMessage = projectAgentHarnessTranscriptMessageForDisplay({
       runId,
       hidden,
+      privateCompletion,
       inputProvenance,
       message,
     });

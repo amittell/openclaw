@@ -101,9 +101,17 @@ export function prepareExecExitNotification(
     retainRequesterOwner: true,
     ...(requester ? { requester } : {}),
   }).then(
-    (target) => {
+    async (target) => {
       if (oneShot && sessionsYieldAvailable) {
         session.exitWakeAfterYield = true;
+      } else if (sessionsYieldAvailable && session.sessionKey) {
+        const childSessionKey = session.sessionKey;
+        const { getLatestLiveSubagentRunByChildSessionKey } =
+          await import("./subagents/registry/subagent-registry-read.js");
+        session.parentAwaitsReply = () => {
+          const run = getLatestLiveSubagentRunByChildSessionKey(childSessionKey, undefined, owner);
+          return run?.execution.status === "running" && run.expectsCompletionMessage === true;
+        };
       }
       bindGatewayContextResolver(target, gatewayContextResolver);
       session.notifySessionTarget = target;
@@ -659,6 +667,7 @@ async function notifyOnExit(
               `exec: delivering exit wake ${owed.id} for ${session.id} (${sessionKind(eventSessionKey)} session; yielded run ${session.yieldWaiterRunId ?? "none"}).`,
             );
           }
+          session.exitNoticeStored = stored;
           beginNotifyOnExit(session);
           void wakeOwedExec(
             owed,

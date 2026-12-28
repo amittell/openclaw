@@ -237,7 +237,6 @@ extensions/discord/src/voice/sdk-runtime.ts	1
 extensions/discord/src/voice/segment.ts	1
 extensions/elevenlabs/config-compat.ts	2
 extensions/exa/src/exa-web-search-provider.runtime.ts	1
-extensions/fal/video-generation-provider.ts	1
 extensions/feishu/src/accounts.ts	2
 extensions/feishu/src/bitable.ts	1
 extensions/feishu/src/bot.ts	6
@@ -752,7 +751,6 @@ extensions/telegram/src/probe.ts	3
 extensions/telegram/src/reply-parameters.ts	2
 extensions/telegram/src/request-timeouts.ts	1
 extensions/telegram/src/rich-message.ts	1
-extensions/telegram/src/security-audit.ts	3
 extensions/telegram/src/send-actions.ts	2
 extensions/telegram/src/send-edit.ts	1
 extensions/telegram/src/send-location.ts	2
@@ -1714,7 +1712,7 @@ src/gateway/talk/relay/session-create.ts	1
 src/gateway/test-http-response.ts	4
 src/gateway/test-temp-config.ts	1
 src/gateway/tools-invoke-http.ts	1
-src/gateway/tools-invoke-shared.ts	3
+src/gateway/tools-invoke-shared.ts	2
 src/gateway/watch-node-http.ts	3
 src/gateway/worker-environments/bundle.ts	5
 src/gateway/worker-environments/node-worker-workspace-fallback.ts	2

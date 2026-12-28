@@ -46,7 +46,7 @@ export type VisibleMessageDeltaReadOptions = SessionTranscriptVisibleMessageDelt
 export type TranscriptEventReadOptions = {
   beforeEventSeq?: number;
   afterEventSeq?: number;
-  projection?: "reset-boundary";
+  projection?: "reset-boundary" | "reset-navigation" | "reset-tail";
   maxEventBytes?: number;
 };
 
@@ -60,7 +60,7 @@ export type SessionTranscriptBoundedActiveContext = {
   version: SessionTranscriptContextVersion;
   opaqueParents: Map<string, string | null>;
   parents: Map<string, string | null>;
-  firstKeptRanges: Map<string, { startIndex: number; endIndex: number }>;
+  firstKeptRanges: Map<string, { startIndex: number; endIndex: number; truncated?: true }>;
   persistedSuffixStartSeq: number;
   boundaryCount: number;
   events: TranscriptEvent[];
