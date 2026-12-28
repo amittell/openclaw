@@ -247,28 +247,28 @@ This is the deterministic model-bound layer stack OpenClaw can snapshot for the 
     "roughTokens": 0
   },
   "dynamicToolsJson": {
-    "chars": 105034,
-    "roughTokens": 26259
+    "chars": 105339,
+    "roughTokens": 26335
   },
   "openClawBaseInstructions": {
     "chars": 6226,
     "roughTokens": 1557
   },
   "openClawDeveloperInstructions": {
-    "chars": 3366,
-    "roughTokens": 842
+    "chars": 3436,
+    "roughTokens": 859
   },
   "openClawParentLocalInstructions": {
     "chars": 0,
     "roughTokens": 0
   },
   "totalTextOnly": {
-    "chars": 11783,
-    "roughTokens": 2946
+    "chars": 11853,
+    "roughTokens": 2964
   },
   "totalWithDynamicToolsJson": {
-    "chars": 116819,
-    "roughTokens": 29205
+    "chars": 117194,
+    "roughTokens": 29299
   },
   "userInputText": {
     "chars": 879,
@@ -391,7 +391,7 @@ When explicitly_mentioned_bot is true, the incoming message mentions your channe
 
 
 ### Conversation Behavior
-You are in a Telegram direct conversation. Normal final replies are private and are not automatically sent to this conversation. To post visible output here, use the message tool with action=send; the target defaults to this conversation. If no visible direct response is needed, do not call message(action=send). Your normal final answer stays private and will not be posted to the conversation. If no text reply is needed, including after a reaction or other action, reply with exactly "NO_REPLY" as the entire final answer, without commentary, punctuation, or formatting. NO_REPLY discards anything written this turn that was not sent, so send confirmations before ending silently. Do not use silence to abandon an outstanding request or hide a failure.
+You are in a Telegram direct conversation. In this conversation the message tool with action=send is your only way to be heard; the target defaults to this conversation. Your normal final answer is private and is never posted to this conversation. If this turn needs no visible direct response, do not call message(action=send) and end the turn. If it does, deliver it with message(action=send) before the turn ends; a reply left in your final answer reaches nobody. If no text reply is needed, including after a reaction or other action, reply with exactly "NO_REPLY" as the entire final answer, without commentary, punctuation, or formatting. NO_REPLY discards anything written this turn that was not sent, so send confirmations before ending silently. Do not use silence to abandon an outstanding request or hide a failure.
 
 <collaboration_mode>
 Prefer making reasonable assumptions and executing the user's request rather than stopping to ask questions. Ask the user directly when required input prevents progress; silence is not an answer or approval.
