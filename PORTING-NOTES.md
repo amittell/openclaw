@@ -9122,3 +9122,41 @@ is restored or `OPENCLAW_ALLOW_OLDER_BINARY_DESTRUCTIVE_ACTIONS=1` is set. A sta
 **What the bots will see:** saved shell approvals are tied to the exact program and script (#230695, #230699), and 12.21's docs
 say upgrades "can stop unattended jobs without deleting rules". Long chats are summarized before they reach the load limit
 (#225955). Telegram sends the remaining files when it rejects one (#230835).
+
+## 12.22: the carry moves to the v2026.12.22 tag (2026-12-28)
+
+Upstream v2026.12.22 (`4c846a088823`, tag object `15f2d14dcb1a`) is a patch on 12.21: 292 commits, with 12.21 as its ancestor.
+The base is the 12.21 carry `45c2d658f663`, which was not pushed and whose test lists were never run (only a few files, for the
+yield fix). Source work only: nothing was built, typechecked or tested here. Every statement below is from reading source unless
+it says otherwise.
+
+**The merge** (`1ea80ca8f2a2`, first parent `45c2d658f663`, second the tag). A plain merge: 74 of the carry's 667 paths changed
+on both sides, and 14 conflicted.
+
+| Resolution                | Files                                                                                                                                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Moved to the fork's file  | `delivery-visibility.ts`: the fork moved `markChannelDeliveryErrorVisible` there, so 12.22's `deliveredInFull` mark goes there. The final-reply notice (#231951) reads it                     |
+| Both sides                | `run-attempt-dispatch.ts` (the send-landing recorder wraps 12.22's cron-aware observer), `user-input-bridge.ts`, `tool-resolution.ts`, `types.core.ts`, `announce.md`, seven tests and setups |
+| Fork kept, new step added | `run-prompt-executor.ts`: a fallback model is still not stored on the session; 12.22's denial settlement runs after it                                                                        |
+| Fork kept                 | `message-tool-execution.test.ts`: no `NO_REPLY` delivery (the fork refuses it), with 12.22's new thread cases                                                                                 |
+
+**Census.** Nothing carried is in 12.22: no PR number, patch-id, `-x` source, blob or reverse-applying delta matches. Each check
+had a positive control. **Nothing dropped.** #228333 merged to main on 2026-12-27 (`a02b5808e2b9`) and is not in 12.22, so it stays.
+#233164 (the yield fix) is not in this carry: its first version was removed on 12-26, and its current head applies cleanly.
+
+**Checked by script.** Every carried path has the same added and removed lines as on 12.21, except the three files above that were
+adapted. 37,433 named imports in the changed files were resolved against the merged tree; the misses are upstream's own or
+strings in test fixtures. No name the carry uses was removed, and the one changed signature it calls
+(`createToolTerminalObserver`) was adapted.
+
+**Open.**
+
+- 12.22 took "Do not call tools in this step" out of its recovery prompts, because the sentence stays in the chat and an agent
+  could later say its tools are off (#232510). Two fork prompts still say so: `LENGTH_STOP_ANSWER_ONLY_INSTRUCTION` and
+  `SETTLED_FINALIZATION_TOOL_CALL_RETRY_INSTRUCTION`. Left as they are; rewording them needs a live check on the bots' models.
+- With no fallback model and three blank failures already spent, a failed history summary ends through the fork's
+  `silent-error-exhausted` exit instead of upstream's `proceed`. The run loop treats both the same way.
+- The config baseline (2 files) and the Codex prompt snapshots (2 files) still hold upstream's content. **Regenerate them.**
+
+**Database, config schema, Node and pnpm floors: unchanged** from 12.21 (agent 48, state 42). No launchd code changed. 12.21's
+first-start changes and its rollback limits still apply to a bot coming from 12.19.
