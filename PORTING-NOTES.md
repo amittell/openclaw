@@ -9165,12 +9165,15 @@ strings in test fixtures. No name the carry uses was removed, and the one change
   fork imports the other way round.
 - The checkpoint's shadowed-entry count reads the shared branch. `getBranch` copied the whole transcript, which 12.22 stopped
   doing around compaction (#229978).
-- Two tests follow 12.22's behavior: the failed-turn notice wording, and a replayed WhatsApp send that the fork's duplicate
-  guard answers.
+- Three tests follow the merge: the failed-turn notice wording, a replayed WhatsApp send that the fork's duplicate guard answers,
+  and 12.22's new compaction case in `session-accessor.sqlite-parent-fork.test.ts`, which now expects the checkpoint handle. A
+  forked chat keeps the summarized rows, so the handle still resolves there.
 
-Test lists 1 and 2 (884 files) and 18 project checks: everything of ours passes. Eight tests fail, and the same eight fail on the
+All three test lists and 18 project checks: everything of ours passes. Not run: 61 `.e2e`/`.live` files, and
+`release-telegram-candidate-archive.test.ts`, which needs a newer Python. Thirteen tests fail, and the same thirteen fail on the
 bare tag on that machine: `register.backup.offsite` (2), `state-migrations.media-persistence.historical` (2),
-`runtime.worker-supervisor` (1), `bundled-plugin.preflight` (2) and `daemon-cli/install` (1). List 3 (1,213 files) was not run.
+`runtime.worker-supervisor` (1), `bundled-plugin.preflight` (3), `daemon-cli/install` (1), `message-tool.sandbox-attachments` (2),
+`gateway-ssh-upload-signal` (1) and `knowledge-tool-policy.integration` (1).
 
 A rehearsal with real Gateways on one state directory passed 107 of 107 checks: 12.19 -> 12.22 -> 12.19 with data kept -> 12.19
 from the snapshot -> 12.22 -> SIGTERM during a turn. A second first start reuses the earlier `.pre-startup-migration-*.bak`.
