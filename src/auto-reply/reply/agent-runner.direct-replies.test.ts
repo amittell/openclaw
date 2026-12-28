@@ -197,7 +197,7 @@ it.each([
   [
     "a failure ended the turn",
     { failure: new Error("session store write failed") },
-    "couldn't finish this request",
+    "couldn’t finish this reply",
   ],
 ] as const)("keeps the notice after a non-final send when %s", async (_case, turn, notice) => {
   const onAgentRunTerminalOutcome = vi.fn();
