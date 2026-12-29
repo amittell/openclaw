@@ -370,8 +370,9 @@ export function buildSessionEventContext(params: {
       SenderE164: eventRequester.senderE164,
       SenderName: eventRequester.senderName,
       SenderUsername: eventRequester.senderUsername,
-      GroupSpace: eventRequester.groupSpace,
-      GroupChannel: eventRequester.groupChannel,
+      // The room facts stored for this conversation stand where the requester's turn had none.
+      GroupSpace: eventRequester.groupSpace ?? ctx.GroupSpace,
+      GroupChannel: eventRequester.groupChannel ?? ctx.GroupChannel,
     });
   }
   const creatorSandbox =
