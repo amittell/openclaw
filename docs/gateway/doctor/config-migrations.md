@@ -156,7 +156,7 @@ Bundled `skill-workshop` defaults on. Until `meta.migrations.skillWorkshopPlugin
 
 ### Group allowlist fallback
 
-For channels with legacy DM sender fallback, Doctor copies `allowFrom` into an absent `groupAllowFrom`. Explicit lists, including `[]`, are kept. Nothing is copied when `groupPolicy` disables groups.
+For channels where group access used to follow the DM list, Doctor copies `allowFrom` into an absent `groupAllowFrom`. Explicit lists, including `[]`, are kept. Nothing is copied when `groupPolicy` disables groups, or for an account that uses `dmPolicy: "open"` with an `allowFrom` list that names senders but has no `"*"`. Doctor only warns about that list. If the list is empty or missing, Doctor still sets it to `["*"]` where `dmPolicy: "open"` is set directly. An account that only inherits `open` keeps its empty list. For a Telegram account, an `"*"` that Telegram ignores because `channels.telegram.allowFrom` names senders is not copied either.
 
 ### Copied model allowlists
 
@@ -457,7 +457,7 @@ Doctor marks a pending delivery `failed` with `Undeliverable historical delivery
 
   </Accordion>
   <Accordion title="2. Legacy config key migrations">
-    Doctor, including `doctor --non-interactive`, normalizes a legacy single-file config when the result is fully valid. Includes, externally managed config, newer-written config, and remaining validation errors need `openclaw doctor --fix` or manual recovery.
+    Doctor, including `doctor --non-interactive`, normalizes legacy keys in the main file when the result is fully valid and reloading it with any includes produces the same config. Other split configs, externally managed config, newer-written config, and remaining validation errors need `openclaw doctor --fix` or manual recovery.
 
     If the config changed while Doctor ran, rerun it. A backup that needs legacy transforms must be restored through Doctor.
 

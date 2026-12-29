@@ -339,6 +339,7 @@ export async function runPreparedEmbeddedLoop(
           prepareAndDispatchEmbeddedRunAttempt(
             {
               permissionChange: permissionChanges.forAttempt(),
+              summaryFallback: contextRecoveryState.takeSummaryFallback(),
               runInput: attemptRunInput,
               preparedRuntime,
               contextEngine,

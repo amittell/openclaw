@@ -7,6 +7,7 @@ import {
   type AgentRunAttemptFailureSource,
 } from "../../agent-run-terminal-outcome.js";
 import { sanitizeCompactionReplayMessages } from "../../compaction-replay.js";
+import type { FailoverError } from "../../failover/error.js";
 import {
   buildAgentRunBlockedUserMessage,
   runBeforeAgentRunGate,
@@ -53,6 +54,7 @@ type PromptPreflightState = Parameters<typeof prepareEmbeddedAttemptPromptPrefli
 export type EmbeddedAttemptPromptState = Pick<PromptPreflightState, "contextBudgetStatus"> & {
   requestBoundaryCompacted?: true;
   engineCompactionRequested?: true;
+  boundarySummaryFailure?: FailoverError;
   finalPromptText?: string;
   yieldAborted: boolean;
 };
@@ -160,9 +162,8 @@ export async function runEmbeddedAttemptPromptPhase(
       projectMemoryBudget: prepared.systemPrompt.projectMemoryBudget,
       hasBaselineTools: promptToolPolicy.hasBaselineTools,
       setActiveSessionSystemPrompt,
-      applyPromptBuildToolsAllow: (toolsAllow, pruneForDecision) => {
-        return promptToolPolicy.apply(toolsAllow, pruneForDecision).callableToolNames;
-      },
+      applyPromptBuildToolsAllow: (toolsAllow) =>
+        promptToolPolicy.apply(toolsAllow).callableToolNames,
       registerSystemPromptTransform: prepared.systemPrompt.registerSystemPromptTransform,
       prepareSystemPrompt: async (currentSystemPrompt) => {
         const refresh = await prepared.systemPrompt.prepareToolPrompt?.(
@@ -537,6 +538,17 @@ export async function runEmbeddedAttemptPromptPhase(
                 onCompacted: () => {
                   requestBoundaryCompacted = true;
                 },
+                ...(attempt.summaryFallback
+                  ? {
+                      onFallbackRequested: (failure: FailoverError) => {
+                        requestBoundaryCompacted = true;
+                        promptState.boundarySummaryFailure = failure;
+                      },
+                      ...(attempt.summaryFallback.handOff
+                        ? { summaryHandOff: attempt.summaryFallback.handOff }
+                        : {}),
+                    }
+                  : {}),
               }),
             }
           : {}),

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, vi } from "vitest";
 import { resetMessageToolSendSuppressionForTest } from "../src/agents/tools/message-tool-execution.send-suppression.js";
-import { useRemovedDatabaseCleanup } from "./setup-removed-databases.js";
+import { drainTestDatabases, useRemovedDatabaseCleanup } from "./setup-removed-databases.js";
 import { installSharedTestSetup } from "./setup.shared.js";
 
 const codexAppServerTestPattern = /\/extensions\/codex\/src\/app-server\/.*\.test\.ts$/;
@@ -97,14 +97,10 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  const { drainAgentDatabaseResources } = await vi.importActual<
-    typeof import("../src/state/openclaw-agent-db-resources.js")
-  >("../src/state/openclaw-agent-db-resources.js");
-  await drainAgentDatabaseResources({}, async () => {
-    const { drainGlobalSingletonLifecycleState } = await vi.importActual<
-      typeof import("../src/shared/global-singleton.js")
-    >("../src/shared/global-singleton.js");
-    await drainGlobalSingletonLifecycleState();
-    testEnv.cleanup();
-  });
+  try {
+    await drainTestDatabases("close", () => testEnv.cleanup());
+  } catch (error) {
+    testEnv.cleanup({ preserveHome: true });
+    throw error;
+  }
 });

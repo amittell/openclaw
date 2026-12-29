@@ -49,6 +49,7 @@ import {
 } from "../../daemon/systemd.js";
 import { loadDeviceIdentityIfPresentAsync } from "../../infra/device-identity-async.js";
 import { formatErrorMessage } from "../../infra/errors.js";
+import { resolveEnvironmentValue } from "../../infra/process-env.js";
 import { loadNodeHostConfig } from "../../node-host/config.js";
 import { canReuseNodeHostDeviceToken } from "../../node-host/gateway-auth.js";
 import { retainNodeHostCloudflareAccessEnv } from "../../node-host/gateway-cloudflare-access.js";
@@ -126,6 +127,26 @@ async function warnIfSystemdUserLingerDisabled(warn: (message: string) => void):
   warn(
     `Systemd lingering is disabled for ${status.user}. The node service will stop when you log out. Run: sudo loginctl enable-linger ${status.user}`,
   );
+}
+
+function formatGatewayEndpoint(args: readonly string[]) {
+  const run = args.findIndex((arg, index) => arg === "node" && args[index + 1] === "run");
+  if (run < 0) {
+    return undefined;
+  }
+  const endpoint: string[] = [];
+  for (let index = run + 2; index < args.length; index++) {
+    const arg = args[index]!;
+    if (/^--(?:host|port|context-path|tls-fingerprint)=/u.test(arg)) {
+      return undefined;
+    }
+    if (["--host", "--port", "--context-path", "--tls-fingerprint"].includes(arg)) {
+      endpoint.push(arg, args[++index] ?? "");
+    } else if (arg === "--tls" || arg === "--no-tls") {
+      endpoint.push(arg);
+    }
+  }
+  return endpoint.includes("--host") ? JSON.stringify(endpoint) : undefined;
 }
 
 function formatNodeStateSelectors(
@@ -409,13 +430,15 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
     warn,
     title: "Node daemon runtime",
   });
+  const shellCaEnv = omitProcessLocalServiceEnv(process.env);
+  const installedCaEnv = omitProcessLocalServiceEnv(existingManagedCommand?.environment ?? {});
   const environment = buildNodeServiceEnvironment({
     env: {
       ...installEnv,
-      NODE_EXTRA_CA_CERTS: resolveRetainedNodeExtraCaCerts(
-        omitProcessLocalServiceEnv(process.env),
-        omitProcessLocalServiceEnv(existingManagedCommand?.environment ?? {}),
-      ),
+      NODE_EXTRA_CA_CERTS: resolveRetainedNodeExtraCaCerts(shellCaEnv, installedCaEnv),
+      NODE_USE_SYSTEM_CA:
+        resolveEnvironmentValue(shellCaEnv, "NODE_USE_SYSTEM_CA") ??
+        resolveEnvironmentValue(installedCaEnv, "NODE_USE_SYSTEM_CA"),
       ...(wrapperPath?.trim() ? { OPENCLAW_WRAPPER: programArguments[0] } : {}),
     },
     execPath: restoreServiceCli?.executable,
@@ -445,6 +468,17 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
       delete environment.OPENCLAW_GATEWAY_PASSWORD;
     }
   }
+  const retainsPrivateWs =
+    process.env.OPENCLAW_ALLOW_INSECURE_PRIVATE_WS === undefined &&
+    existingManagedCommand?.environment?.OPENCLAW_ALLOW_INSECURE_PRIVATE_WS === "1" &&
+    formatGatewayEndpoint(programArguments) !== undefined &&
+    formatGatewayEndpoint(programArguments) ===
+      formatGatewayEndpoint(existingManagedCommand.programArguments);
+  if (retainsPrivateWs) {
+    environment.OPENCLAW_ALLOW_INSECURE_PRIVATE_WS = "1";
+  }
+  const installedPrivateWsSource =
+    existingManagedCommand?.environmentValueSources?.OPENCLAW_ALLOW_INSECURE_PRIVATE_WS ?? "inline";
   if (cloudflareAccess && existingManagedCommand) {
     retainNodeHostCloudflareAccessEnv({
       value: cloudflareAccess,
@@ -453,8 +487,16 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
       installed: existingManagedCommand,
     });
   }
-  const installedCaSource =
-    existingManagedCommand?.environmentValueSources?.NODE_EXTRA_CA_CERTS ?? "inline";
+  const installedCaSources = (["NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA"] as const).flatMap(
+    (key) => {
+      const source = existingManagedCommand?.environmentValueSources?.[key] ?? "inline";
+      return source !== "inline" &&
+        environment[key]?.trim() &&
+        environment[key] === existingManagedCommand?.environment?.[key]
+        ? [[key, source] as const]
+        : [];
+    },
+  );
   const updateSelectors =
     process.platform === "win32" ? [] : formatNodeStateSelectors(environment, shellState);
   const updateCommand = formatCliCommand("openclaw node install --force", installEnv).replace(
@@ -506,10 +548,9 @@ export async function runNodeDaemonInstall(opts: NodeDaemonInstallOptions) {
             workingDirectory,
             environment,
             environmentValueSources: {
-              ...(installedCaSource !== "inline" &&
-              environment.NODE_EXTRA_CA_CERTS ===
-                existingManagedCommand?.environment?.NODE_EXTRA_CA_CERTS
-                ? { NODE_EXTRA_CA_CERTS: installedCaSource }
+              ...Object.fromEntries(installedCaSources),
+              ...(retainsPrivateWs && installedPrivateWsSource !== "inline"
+                ? { OPENCLAW_ALLOW_INSECURE_PRIVATE_WS: installedPrivateWsSource }
                 : {}),
               OPENCLAW_GATEWAY_TOKEN: "file",
               OPENCLAW_GATEWAY_PASSWORD: "file", // pragma: allowlist secret
