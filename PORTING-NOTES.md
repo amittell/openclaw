@@ -9181,3 +9181,12 @@ After a full rollback, LanceDB memories stored on 12.22 stay, because the databa
 
 **Database, config schema, Node and pnpm floors: unchanged** from 12.21 (agent 48, state 42). No launchd code changed. 12.21's
 first-start changes and its rollback limits still apply to a bot coming from 12.19.
+
+## 12.22 -> 12.23 (2026-12-29)
+
+- **Base:** tag `v2026.12.23` = `f21b3e01ff2d`, 209 commits over 12.22. Merged into the 12.22 carry `315862fd6fdf`, as every carry before it.
+- **Conflicts:** three, all in tests, both sides kept: `overflow-context-recovery.test.ts`, `test/setup.ts`, `test/setup.extensions.ts`. Both setup files now run upstream's database drain and the fork's send-suppression reset.
+- **Now upstream:** #228333. The merged files are identical to the tag's.
+- **Room facts:** 12.23 (#234111) fills a follow-up turn's `GroupSpace` and `GroupChannel` from the stored conversation. The fork's restored requester (#190472) overwrote them even when that turn had none, so a guild rule could be missed. The stored facts now stand in that case. `session-event-exec-requester.test.ts` has the case; it fails without the fix.
+- **Added:** upstream #235608 at `2c309c4e69a7`, still open. Since 12.21 a sub-agent that ran into its time limit was never reported (#235607). The PR's later head only changes the message and the docs, and does not apply to this tag.
+- **No change found** to database schemas or migrations between the tags, by file and constant name.
