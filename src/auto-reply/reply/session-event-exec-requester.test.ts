@@ -100,6 +100,8 @@ type Row = {
   /** Where the starting turn ran, when it is not this session's own conversation. */
   startTo?: string;
   revoke?: "sender" | "guild";
+  /** The requester turn had no guild facts; only the event carries them. */
+  eventGroup?: true;
   commandOwner?: true;
   outcome: "ran" | "refused";
 };
@@ -142,6 +144,15 @@ const rows: Row[] = [
     requester: REQUESTER,
     on: "guild",
     revoke: "guild",
+    outcome: "refused",
+  },
+  {
+    label: "guild deny when only the event names the guild",
+    start: "capture",
+    requester: REQUESTER,
+    on: "guild",
+    revoke: "guild",
+    eventGroup: true,
     outcome: "refused",
   },
 ];
@@ -369,7 +380,7 @@ it.for(rows)(
                     senderName: "Alice",
                     senderUsername: "alice",
                     chatType,
-                    ...group,
+                    ...(row.eventGroup ? {} : group),
                   },
                 }
               : {},
@@ -383,6 +394,7 @@ it.for(rows)(
             source: "exec",
             expectedTarget: target,
             deliveryContext: route,
+            ...(row.eventGroup ? group : {}),
             abortSignal: signal,
           });
         }
