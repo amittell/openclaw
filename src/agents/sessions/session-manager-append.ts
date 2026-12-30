@@ -43,10 +43,7 @@ import {
   sessionManagerPrepareCurrentTurnReplay,
 } from "./session-manager-current-turn.js";
 import { generateSessionEntryId } from "./session-manager-id.js";
-import {
-  captureSessionManagerIncognitoBinding,
-  prepareSessionManagerSync,
-} from "./session-manager-incognito-scope.js";
+import { prepareSessionManagerSync } from "./session-manager-incognito-scope.js";
 import { sessionManagerReadMessageAnchor } from "./session-manager-message-anchor.js";
 import {
   canonicalizeSessionEntry,
@@ -216,11 +213,9 @@ export class SessionManagerAppend extends SessionManagerSuffixPersistence {
           const failure = committed.viewFailure;
           if (
             canonical.type === "message" &&
-            canonical.message.role === "user" &&
-            committed.result?.appended === true &&
+            committed.result?.appended &&
             this.boundedContextLimits &&
             isRebuildingSessionTranscript(failure, target) &&
-            !captureSessionManagerIncognitoBinding(target, this) &&
             !this.hasNewerPublishedTranscriptView(committed.committedVersion)
           ) {
             return {

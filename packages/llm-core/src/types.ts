@@ -111,6 +111,7 @@ export interface ImagesOptions {
 export type ProviderImagesOptions = ImagesOptions & Record<string, unknown>;
 
 export interface SimpleStreamOptions extends StreamOptions {
+  openclawProviderRetryManaged?: boolean;
   serviceTier?: "default" | "priority";
   reasoning?: ModelThinkingLevel;
   thinkingBudgets?: ThinkingBudgets;
@@ -165,6 +166,7 @@ export interface ProviderReplayState {
   baseUrlHash?: string;
   sessionHash?: string;
   authProfileHash?: string;
+  resolvedModel?: string;
 }
 
 export interface ImageContent {
@@ -589,6 +591,7 @@ export interface VercelGatewayRouting {
 
 export interface Model<TApi extends Api = Api> {
   id: string;
+  wireModelId?: string;
   name: string;
   api: TApi;
   provider: Provider;

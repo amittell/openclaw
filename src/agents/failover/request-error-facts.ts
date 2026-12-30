@@ -1,7 +1,11 @@
 import { asDateTimestampMs } from "@openclaw/normalization-core/number-coercion";
+import { asOptionalRecord, readStringField } from "@openclaw/normalization-core/record-coerce";
+import { projectProviderError } from "../../../packages/ai/src/utils/provider-error.js";
+import { copyProviderFailure } from "../../../packages/ai/src/utils/provider-failure.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { classifyGatewayStorageFailure } from "../../infra/sqlite-error-diagnostics.js";
 import {
+  captureApiRejection,
   extractErrorHttpStatus,
   formatTransportErrorCopy,
   isPublicProviderFailureCode,
@@ -69,6 +73,7 @@ export function resolveReplyFailoverFacts(
     : undefined;
   const summary = describeFailoverError(error);
   const described = route ?? summary;
+  const provider = route?.rateLimitProvider ?? described.provider;
   const routeError = route?.code === MODEL_FALLBACK_SKIPPED_CODE ? undefined : route?.error;
   const rawError = routeError ?? summary.rawError ?? message;
   // Finished text is still useful for legacy copy, but cannot supply a new
@@ -78,6 +83,8 @@ export function resolveReplyFailoverFacts(
     : route.errorIsProviderDiagnostic
       ? routeError
       : undefined;
+  const source = route ? undefined : asOptionalRecord(error);
+  const body = readStringField(source, "errorBody");
   const diagnosticStatus = extractErrorHttpStatus(providerDiagnostic ?? "")?.code;
   const providerStatus = described.status ?? diagnosticStatus;
   const providerRuntimeFailureKind =
@@ -93,6 +100,10 @@ export function resolveReplyFailoverFacts(
     );
   const { status, reason, transportCopy } = resolveTransportFacts(rawError, described);
   const failedModels = transportCopy ? resolveConnectionFailureModels(error, described) : "";
+  const projection = reason === "format" && source ? projectProviderError(source) : undefined;
+  if (projection && source) {
+    copyProviderFailure(projection, source);
+  }
   const classification = reason ? ({ kind: "reason", reason } as const) : null;
   const storageCopy = renderAssistantRequestFailureCopy({
     storageFailure: classifyGatewayStorageFailure(error),
@@ -100,10 +111,10 @@ export function resolveReplyFailoverFacts(
   const providerDeadline = reason === "rate_limit" || reason === "overloaded";
   const nowMs = Date.now();
   const retryAfterMs =
-    providerDeadline && described.rateLimitResetAt === undefined
-      ? route
-        ? resolveRetryAfterMs(routeError, nowMs)
-        : resolveRetryAfterMs(rawError, nowMs, error)
+    providerDeadline &&
+    !(reason === "rate_limit" && failover?.attempts?.length) &&
+    described.rateLimitResetAt === undefined
+      ? resolveRetryAfterMs(route ? routeError : rawError, nowMs, route ? undefined : error)
       : undefined;
   const rateLimitResetAt = asDateTimestampMs(
     described.rateLimitResetAt ??
@@ -111,6 +122,7 @@ export function resolveReplyFailoverFacts(
   );
   const specificProviderAccessFailure = classifySpecificProviderAccessFailure({
     message: providerDiagnostic,
+    body,
     code: described.code,
     status: providerStatus,
   });
@@ -119,7 +131,7 @@ export function resolveReplyFailoverFacts(
     specificProviderAccessFailure,
     requestedAttempt: route,
     requestedAttemptObservation: route && {
-      provider: route.provider,
+      provider,
       model: route.model,
       failoverReason: route.reason,
       ...((providerRuntimeFailureKind === "connection" || providerRuntimeFailureKind === "dns") && {
@@ -133,7 +145,7 @@ export function resolveReplyFailoverFacts(
     },
     reason: reason || undefined,
     code: described.code,
-    provider: described.provider,
+    provider,
     model: described.model,
     status,
     authMode: described.authMode,
@@ -143,6 +155,7 @@ export function resolveReplyFailoverFacts(
       (providerDeadline
         ? renderRateLimitResetCopy({
             ...described,
+            provider,
             rateLimitResetAt,
             overloaded: reason === "overloaded",
             locale: config?.ui?.prefs?.locale,
@@ -152,13 +165,16 @@ export function resolveReplyFailoverFacts(
       (error instanceof AgentHarnessModelRequestPolicyError ? error.message : undefined) ??
       (reason === "format"
         ? renderAssistantFormatFailureCopy(
-            { errorMessage: rawError, errorCode: described.code },
+            { errorMessage: rawError, errorCode: described.code, errorBody: projection?.errorBody },
             reason,
+            projection && { failure: captureApiRejection(rawError, source, projection) },
           )
         : transportCopy
           ? `⚠️ ${failedModels ? `${failedModels} request failed: ` : ""}${transportCopy} Check the conversation for any completed work before trying again.`
           : undefined),
     providerRequestError: resolveProviderRequestFailureCopy({
+      rawError: route ? providerDiagnostic : rawError,
+      body,
       classification,
       facet: classifyProviderRequestFacets({
         status,

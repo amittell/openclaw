@@ -195,6 +195,7 @@ describe("update process state", () => {
   });
 
   it("keeps registry timeout status byte-identical, including file logs", async () => {
+    // Beta builds query both beta and latest; exercise a single registry lookup here.
     const { root } = await createStateFixture(
       "openclaw-status-timeout-",
       JSON.stringify({ update: { channel: "stable" } }),

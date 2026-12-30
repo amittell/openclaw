@@ -9,9 +9,11 @@ import {
 } from "openclaw/plugin-sdk/provider-stream";
 import { buildProviderStreamFamilyHooks } from "openclaw/plugin-sdk/provider-stream-family";
 import {
+  createAnthropicHostedWebSearchWrapper,
   createAnthropicThinkingPrefillPayloadWrapper,
   createOpenAIHostedWebSearchWrapper,
   inlineOpenAIResponsesAudio,
+  streamWithPayloadPatch,
   wrapProviderPayloadHook,
 } from "openclaw/plugin-sdk/provider-stream-shared";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
@@ -223,6 +225,27 @@ export function wrapClawRouterStream(
       headers,
       options,
     });
+    if (
+      model.api === "anthropic-messages" &&
+      model.id.startsWith("anthropic/") &&
+      preparedModel.id !== model.id
+    ) {
+      return streamWithPayloadPatch(
+        stream,
+        {
+          ...preparedModel,
+          id: model.id,
+          wireModelId: preparedModel.id,
+          params: { ...preparedModel.params, canonicalModelId: preparedModel.id },
+          headers,
+        },
+        context,
+        requestOptions,
+        (payload) => {
+          payload.model = preparedModel.id;
+        },
+      );
+    }
     const response = stream(
       { ...preparedModel, headers },
       context,
@@ -243,17 +266,28 @@ export function wrapClawRouterStream(
     }
     return restoreClawRouterResponseModel(response, model);
   };
-  return createOpenAIHostedWebSearchWrapper(
+  const canSearch = ({ model }: { model: Parameters<StreamFn>[0] }) =>
+    resolveNativeWebSearch({
+      config: ctx.config,
+      provider: model.provider,
+      modelId: model.id,
+      api: model.api,
+      baseUrl: model.baseUrl,
+      modelParams: model.params,
+    });
+  const messagesSearch = createAnthropicHostedWebSearchWrapper(
     routedStream,
-    ({ model }) =>
-      ctx.nativeWebSearchAllowedByToolPolicy !== false &&
-      resolveNativeWebSearch({
-        config: ctx.config,
-        provider: model.provider,
-        modelId: model.id,
-        api: model.api,
-        baseUrl: model.baseUrl,
-        modelParams: model.params,
-      }),
+    ctx.nativeWebSearchAllowedByToolPolicy,
+    canSearch,
   );
+  const responsesSearch = createOpenAIHostedWebSearchWrapper(
+    routedStream,
+    (input) => ctx.nativeWebSearchAllowedByToolPolicy !== false && canSearch(input),
+  );
+  return (model, context, options) =>
+    (model.api === "anthropic-messages" ? messagesSearch : responsesSearch)(
+      model,
+      context,
+      options,
+    );
 }

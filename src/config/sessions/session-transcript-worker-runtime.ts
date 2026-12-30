@@ -181,6 +181,7 @@ export function retainSessionHistoryWorkerDatabase(
         timeoutMs = 60_000,
         pointRead,
         diagnosticOperation,
+        onReadTiming,
       }: SessionHistoryWorkerRequestOptions = {},
     ) => {
       let retirement: Promise<void> | undefined;
@@ -392,6 +393,9 @@ export function retainSessionHistoryWorkerDatabase(
               readAdmissionOptions,
             );
           });
+          if (reply.readAt) {
+            onReadTiming?.(reply.readAt);
+          }
           await retirement;
           creationClaim?.assertCurrent();
           const received =

@@ -6,6 +6,7 @@ import {
   inspectPostgresGeneration,
   lockPostgresGeneration,
 } from "../../snapshot/postgres-generation.js";
+import { listDatabaseEngineStores } from "../database-engine/registry.js";
 import { materializeErrorStack } from "../error-graph-internal.js";
 import type { PostgresPoolEndpoint } from "./pool-state.js";
 import type { PostgresPoolSetup, PostgresPoolWorkerData } from "./pool.js";
@@ -46,6 +47,7 @@ function attachHost(host: MessagePort) {
 const STATEMENT_LIMIT = 256;
 const CACHED_PLAN_RESULT_CHANGED = "0A000";
 const TRANSPORT_TIMEOUT_MS = 10_000;
+const BUSY_SERVER_EXTENSION_MS = 30_000;
 // Lets the server end sessions of a vanished Gateway in about 3 minutes. A server
 // reports 0 for an option its platform cannot set and logs an error when asked to
 // set it, so such options stay 0.
@@ -61,6 +63,12 @@ const SERVER_KEEPALIVES = (
       `set_config('${name}', CASE current_setting('${name}') WHEN '0' THEN '0' ELSE '${value}' END, false)`,
   )
   .join(", ");
+
+function applicationName(namespace: string) {
+  const family = /^[a-z_][a-z0-9_]{0,26}_([a-z-]+)_[0-9a-f]{16}$/u.exec(namespace)?.[1];
+  const store = listDatabaseEngineStores().find(({ id, postgres }) => postgres && id === family);
+  return `openclaw:${store?.id ?? "other"}:${process.pid}`;
+}
 
 function createStatementCache(client: pg.Client) {
   // SAFETY: pinned pg 8.23.1 records each ParseComplete name here; the PostgreSQL test proves it.
@@ -141,6 +149,8 @@ function createStatementCache(client: pg.Client) {
 function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
   const { port, signal, url, connectTimeoutMs, lockTimeoutMs, statementTimeoutMs } = data;
   let schema = data.schema;
+  let generatedName: string | null = null;
+  let backendPid: number | undefined;
   const control = new Int32Array(signal);
   let client: pg.Client;
   let statements: ReturnType<typeof createStatementCache>;
@@ -159,12 +169,46 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
     Atomics.notify(control, 0);
   }
 
+  async function configureSchema(namespace: string, initial = false) {
+    const settings = {
+      text:
+        "SELECT set_config('search_path', $1, false), " +
+        "CASE WHEN current_setting('application_name') = $2 " +
+        "THEN set_config('application_name', $3, false) END AS generated_name, " +
+        "pg_backend_pid() AS backend_pid" +
+        (initial
+          ? ", set_config('lock_timeout', $4, false), set_config('statement_timeout', $5, false), " +
+            SERVER_KEEPALIVES
+          : ""),
+      values: [
+        `"${namespace.replaceAll('"', '""')}"`,
+        initial ? "" : generatedName,
+        applicationName(namespace),
+        ...(initial ? [`${lockTimeoutMs}ms`, `${statementTimeoutMs}ms`] : []),
+      ],
+      query_timeout: TRANSPORT_TIMEOUT_MS,
+    };
+    const result = await client.query<{ generated_name: string | null; backend_pid: number }>(
+      settings,
+    );
+    if (initial && data.readOnly) {
+      const readOnly = {
+        text: "SET default_transaction_read_only = on",
+        query_timeout: TRANSPORT_TIMEOUT_MS,
+      };
+      await client.query(readOnly);
+    }
+    generatedName = result.rows[0]?.generated_name ?? null;
+    backendPid = result.rows[0]?.backend_pid;
+    schema = namespace;
+  }
+
   async function connect(namespace: string) {
-    const searchPath = `"${namespace.replaceAll('"', '""')}"`;
     if (client) {
       await client.end().catch(() => {});
     }
     connectionError = undefined;
+    backendPid = undefined;
     client = new pg.Client({
       connectionString: url,
       connectionTimeoutMillis: connectTimeoutMs,
@@ -183,23 +227,7 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
       connectionError = error;
     });
     await client.connect();
-    const setup = {
-      text:
-        "SELECT set_config('lock_timeout', $1, false), " +
-        "set_config('statement_timeout', $2, false), set_config('search_path', $3, false), " +
-        SERVER_KEEPALIVES,
-      values: [`${lockTimeoutMs}ms`, `${statementTimeoutMs}ms`, searchPath],
-      query_timeout: TRANSPORT_TIMEOUT_MS,
-    };
-    await client.query(setup);
-    if (data.readOnly) {
-      const readOnly = {
-        text: "SET default_transaction_read_only = on",
-        query_timeout: TRANSPORT_TIMEOUT_MS,
-      };
-      await client.query(readOnly);
-    }
-    schema = namespace;
+    await configureSchema(namespace, true);
   }
 
   async function useSchema(namespace: string, reconnectIfIdle: boolean, validateIfIdle: boolean) {
@@ -210,20 +238,20 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
       await connect(namespace);
       return;
     }
-    if (schema === namespace && !validateIfIdle) {
+    const switching = schema !== namespace;
+    if (!switching && !validateIfIdle) {
       return;
     }
     if (client.getTransactionStatus() !== "I") {
       throw new Error("Cannot switch PostgreSQL schemas inside a transaction");
     }
     try {
-      const validation = {
-        text: schema === namespace ? "SELECT 1" : "SELECT set_config('search_path', $1, false)",
-        values: schema === namespace ? [] : [`"${namespace.replaceAll('"', '""')}"`],
-        query_timeout: TRANSPORT_TIMEOUT_MS,
-      };
-      await client.query(validation);
-      schema = namespace;
+      if (switching) {
+        await configureSchema(namespace);
+      } else {
+        const validation = { text: "SELECT 1", query_timeout: TRANSPORT_TIMEOUT_MS };
+        await client.query(validation);
+      }
     } catch {
       await connect(namespace);
     }
@@ -253,12 +281,74 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
     }
   }
 
+  async function isBackendWorking(pid: number) {
+    let probe: pg.Client;
+    try {
+      probe = new pg.Client({ connectionString: url });
+    } catch {
+      return false;
+    }
+    probe.on("error", () => {});
+    let answered = false;
+    const check = async () => {
+      await probe.connect();
+      const { rows } = await probe.query<{ working: boolean }>(
+        "SELECT state = 'active' AND wait_event_type IS DISTINCT FROM 'Client' AS working " +
+          "FROM pg_stat_activity WHERE pid = $1",
+        [pid],
+      );
+      answered = true;
+      return rows[0]?.working === true;
+    };
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        check().catch(() => false),
+        new Promise<false>((resolve) => {
+          bound = setTimeout(() => resolve(false), TRANSPORT_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(bound);
+      if (answered) {
+        void probe.end().catch(() => {});
+      } else {
+        probe.connection.stream.destroy();
+      }
+    }
+  }
+
   async function handleRequest(request: BridgeRequest) {
     let reply: BridgeReply;
-    const cutoff =
-      request.operation === "query" || request.operation === "recovery-generation"
-        ? setTimeout(() => void client.end().catch(() => {}), request.deadlineMs - 20_000)
-        : undefined;
+    let cutoff: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    if (request.operation === "query" || request.operation === "recovery-generation") {
+      const cutoffAt = performance.now() + request.deadlineMs - 20_000;
+      let extendedMs = 0;
+      const arm = () => {
+        cutoff = setTimeout(
+          () => void expire(),
+          Math.max(0, cutoffAt + extendedMs - performance.now()),
+        );
+      };
+      const expire = async () => {
+        const pid = backendPid;
+        if (
+          pid !== undefined &&
+          extendedMs < (request.busyServerGraceMs ?? 0) &&
+          (await isBackendWorking(pid))
+        ) {
+          if (!settled) {
+            extendedMs += BUSY_SERVER_EXTENSION_MS;
+            Atomics.store(control, 1, extendedMs);
+            arm();
+          }
+        } else if (!settled) {
+          await client.end().catch(() => {});
+        }
+      };
+      arm();
+    }
     try {
       if (request.operation === "connect") {
         await connect(request.schema);
@@ -368,6 +458,7 @@ function attachConnection(data: BridgeWorkerData, clients: Set<() => void>) {
       }
       reply = { id: request.id, error: details };
     }
+    settled = true;
     clearTimeout(cutoff);
     send(reply);
     if (

@@ -2,7 +2,10 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { SUPPORTED_NODE_VERSIONS } from "../../../node-version.mjs";
-import { resolveNodeStartupTlsEnvironment } from "../../bootstrap/node-startup-env.js";
+import {
+  anchorShellNodeExtraCaCerts,
+  resolveNodeStartupTlsEnvironment,
+} from "../../bootstrap/node-startup-env.js";
 import { buildGatewayInstallPlan } from "../../commands/daemon-install-helpers.js";
 import {
   resolveGatewayDaemonRuntime,
@@ -35,6 +38,7 @@ import { readEmbeddedGatewayToken } from "../../daemon/service-audit.js";
 import { mergeGatewayServiceEnv } from "../../daemon/service-env-merge.js";
 import {
   sanitizeServiceInspectionError,
+  ServiceInspectionError,
   ServiceStartRefusalError,
 } from "../../daemon/service-inspection-error.js";
 import { resolveServiceEntrypoint } from "../../daemon/service-layout.js";
@@ -59,6 +63,7 @@ import {
   type GatewayServiceCommandConfig,
 } from "../../daemon/service.js";
 import { isNonFatalSystemdInstallProbeError } from "../../daemon/systemd-exec.js";
+import { renderSystemdUnavailableHints } from "../../daemon/systemd-hints.js";
 import { installGatewayTerminalCli } from "../../daemon/terminal-cli.js";
 import { resolveGatewayAuth } from "../../gateway/auth.js";
 import {
@@ -75,6 +80,7 @@ import {
 } from "../../infra/host-env-security.js";
 import { resolveOpenClawPackageRoot } from "../../infra/openclaw-root.js";
 import { parseTcpPort, parseTcpPortFromArgs } from "../../infra/tcp-port.js";
+import { isWSL } from "../../infra/wsl.js";
 import { defaultRuntime } from "../../runtime.js";
 import { createLazyPromise } from "../../shared/lazy-promise.js";
 import { formatCliCommand } from "../command-format.js";
@@ -87,6 +93,7 @@ import type { DaemonInstallOptions } from "./types.js";
 export function mergeInstallInvocationEnv(params: {
   env: NodeJS.ProcessEnv;
   existingServiceEnv?: Record<string, string>;
+  shellExtraCaCerts?: string;
 }): NodeJS.ProcessEnv {
   const platform = process.platform;
   const normalizeInstallEnvKey = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
@@ -100,8 +107,9 @@ export function mergeInstallInvocationEnv(params: {
     }
     currentEnv[normalizeInstallEnvKey(key)] = rawValue;
   }
+  const shellEnv = anchorShellNodeExtraCaCerts(currentEnv, params.shellExtraCaCerts);
   if (!params.existingServiceEnv || Object.keys(params.existingServiceEnv).length === 0) {
-    return currentEnv;
+    return shellEnv;
   }
   const preservedServiceEnv: NodeJS.ProcessEnv = {};
   for (const [rawKey, rawValue] of Object.entries(
@@ -145,7 +153,7 @@ export function mergeInstallInvocationEnv(params: {
   }
   return {
     ...preservedServiceEnv,
-    ...currentEnv,
+    ...shellEnv,
   };
 }
 
@@ -195,10 +203,15 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
     });
   } catch (error) {
     const message = sanitizeServiceInspectionError(error).message;
+    const hints =
+      error instanceof ServiceInspectionError && error.reason === "service-manager-unavailable"
+        ? renderSystemdUnavailableHints({ wsl: await isWSL(), kind: "generic_unavailable" })
+        : undefined;
     fail(
       error instanceof ServiceStartRefusalError
         ? `SERVICE_DEFINITION_UNKNOWN: ${message}`
         : message,
+      hints,
     );
     return;
   }
@@ -223,6 +236,7 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
   const installEnv = mergeInstallInvocationEnv({
     env: process.env,
     existingServiceEnv,
+    shellExtraCaCerts: opts.shellExtraCaCerts,
   });
   const containerBlock = existingManagedCommand
     ? undefined

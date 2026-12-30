@@ -811,6 +811,7 @@ async function prepareCliRunContextWithinReadFence(
       : undefined;
   params.assertCurrent?.();
   const scopedMcpTools = {
+    observeMemoryImport: memoryScribe?.observe,
     ...(skillLibraryAuthoring ? { skillLibraryAuthoring } : {}),
     ...(loopbackBundleMcp ? { bundledTools: loopbackBundleMcp.tools } : {}),
   };
@@ -884,7 +885,7 @@ async function prepareCliRunContextWithinReadFence(
     hookFilteredProjectedTools,
     params.cliToolAvailability?.openClaw,
   );
-  params = withCliToolSearch(params, backendResolved.nativeToolSearch);
+  params = withCliToolSearch(params, backendResolved.nativeToolSearch, sessionAgentId);
   const projectedToolNames = projectedTools.map((tool) => tool.name);
   const projectedToolAuthorities = new Set(projectedTools.flatMap(toolPolicyNames));
   const hasFileWriteAuthority = (names: Iterable<string>) =>
@@ -1039,7 +1040,6 @@ async function prepareCliRunContextWithinReadFence(
           bindQuestionAnswerAuthorityForSession(projection.context.sessionKey, assertActive),
         ...scopedMcpTools,
         toolAuth: mcpToolAuth,
-        observeMemoryImport: memoryScribe?.observe,
         turnAudience: mcpProjection.grantAudience,
       },
     );
@@ -1604,10 +1604,11 @@ async function prepareCliRunContextWithinReadFence(
           forkRequesterUserEntryId: cliHistoryAdmission?.forkRequesterUserEntryId,
           liveForkRequester: cliHistoryAdmission?.liveForkRequester,
           recoverForkImages:
-            Boolean(forkSource) &&
-            !reusableCliSessionId &&
-            !cliHistoryAdmission?.forkRequesterUserEntryId &&
-            privateContext,
+            (Boolean(forkSource) &&
+              !reusableCliSessionId &&
+              !cliHistoryAdmission?.forkRequesterUserEntryId &&
+              privateContext) ||
+            (freshFork && executionTarget.kind === "process"),
           forkImageInput:
             (freshFork ||
               params.forkCliSessionOnResume ||
@@ -1847,6 +1848,7 @@ async function prepareCliRunContextWithinReadFence(
       params: preparedParams,
       ...(contextHandoff && { contextHandoff }),
       memoryScribe,
+      memoryImportTools: memoryScribe?.sources ? projectedTools : undefined,
       bindQuestionAnswerAuthority,
       sessionEventSourcePolicy,
       effectiveAuthProfileId,

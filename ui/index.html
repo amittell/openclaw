@@ -157,6 +157,7 @@
             };
             if (custom) {
               palette.id = "openclaw-boot-theme";
+              palette.dataset.base = bootBase;
               palette.themeKey = settingsKey;
               palette.settings = s;
               palette.src = bootBase + "/theme-boot.js";
@@ -201,6 +202,8 @@
       }
 
       html[data-theme^="custom"] {
+        --chat-composer-surface: var(--popover);
+        --sidebar-rail-surface: var(--bg);
         background: var(--bg);
       }
 
@@ -1548,6 +1551,7 @@
               <div class="skeleton loading-skeleton__composer">
                 <textarea
                   id="openclaw-boot-composer"
+                  name="openclaw-route-composer"
                   rows="1"
                   dir="auto"
                   enterkeyhint="enter"

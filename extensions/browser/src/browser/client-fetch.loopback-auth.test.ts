@@ -61,10 +61,6 @@ const retry = "Retry the browser tool once";
 const noRestart = "Restart the OpenClaw gateway";
 const external = "browser profile is external to OpenClaw";
 const retryOnce = [retry, "If the same error persists"];
-const timeoutAdvice = [
-  "Check the page state before repeating it",
-  "If every browser request times out:",
-];
 const externalProfile = [external, "Restarting the OpenClaw gateway will not launch it"];
 
 const okDispatchResponse: BrowserDispatchResponse = { status: 200, body: { ok: true } };
@@ -219,20 +215,13 @@ describe("fetchBrowserJson loopback auth", () => {
     expect(mocks.getBridgeAuthForPort).toHaveBeenCalledWith(18888);
   });
 
-  it("preserves dispatcher timeout context with conditional operator advice", async () => {
+  it("preserves dispatcher timeout context with retry-once hint", async () => {
     mocks.dispatch.mockRejectedValueOnce(new Error("Chrome CDP handshake timeout"));
 
     await expectThrownBrowserFetchError("/tabs", {
-      contains: ["Chrome CDP handshake timeout", "openclaw browser doctor", ...timeoutAdvice],
+      contains: ["Chrome CDP handshake timeout", "openclaw browser doctor", ...retryOnce],
       omits: ["Can't reach the OpenClaw browser control service", noRetry],
     });
-  });
-
-  it("does not append advice to a relayed dispatcher deadline notice", async () => {
-    const message =
-      "The operation may still be running or may have finished. Check the page state before repeating it. If the action accepts timeoutMs, increase it to allow a longer wait.";
-    mocks.dispatch.mockRejectedValueOnce(new Error(message));
-    await expect(fetchBrowserJson("/tabs")).rejects.toMatchObject({ message });
   });
 
   it("avoids restart-gateway guidance for existing-session dispatcher timeouts", async () => {
@@ -255,7 +244,7 @@ describe("fetchBrowserJson loopback auth", () => {
     mocks.dispatch.mockRejectedValueOnce(new Error("timed out"));
 
     await expectThrownBrowserFetchError("/tabs?profile=remote", {
-      contains: ["timed out", ...externalProfile, ...timeoutAdvice],
+      contains: ["timed out", ...externalProfile, ...retryOnce],
       omits: [noRestart, noRetry],
     });
   });
@@ -267,7 +256,7 @@ describe("fetchBrowserJson loopback auth", () => {
     mocks.dispatch.mockRejectedValueOnce(new Error("Chrome CDP handshake timeout"));
 
     await expectThrownBrowserFetchError("/tabs?profile=manual", {
-      contains: ["Chrome CDP handshake timeout", "openclaw browser doctor", ...timeoutAdvice],
+      contains: ["Chrome CDP handshake timeout", "openclaw browser doctor", ...retryOnce],
       omits: [external, noRetry],
     });
   });
@@ -396,7 +385,7 @@ describe("fetchBrowserJson loopback auth", () => {
       name: "non-finite timeout",
       error: new Error("timed out"),
       options: { timeoutMs: Number.NaN },
-      contains: ["timed out after 5000ms", ...timeoutAdvice],
+      contains: ["timed out after 5000ms", ...retryOnce],
       omits: ["NaNms", noRetry],
     },
     {

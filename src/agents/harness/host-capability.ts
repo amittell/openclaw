@@ -728,7 +728,7 @@ export function createAgentHarnessHostCapabilities(params: AgentHarnessHostCapab
         return undefined;
       }
       await workspaceReadiness.capability?.waitUntilReady();
-      return await withCaller(() =>
+      const loopback = await withCaller(() =>
         openHarnessToolLoopback({
           attempt: loopbackAttempt,
           config,
@@ -742,6 +742,10 @@ export function createAgentHarnessHostCapabilities(params: AgentHarnessHostCapab
           options,
         }),
       );
+      if (loopback && conversationScribe) {
+        conversationScribe.explicitPages = true;
+      }
+      return loopback;
     },
     prepareMutableFileApproval: async (request) => {
       assertActive();

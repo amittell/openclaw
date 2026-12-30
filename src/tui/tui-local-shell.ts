@@ -30,8 +30,13 @@ export function createLocalShellRunner(deps: LocalShellDeps) {
   const maxChars = 40_000;
 
   const ensureLocalExecAllowed = async (): Promise<boolean> => {
-    if (closing || permission !== "unasked") {
-      return permission === "allowed" && !closing;
+    if (permission === "denied") {
+      deps.chatLog.addSystem("local shell: not enabled for this session");
+      deps.tui.requestRender();
+      return false;
+    }
+    if (closing || permission === "allowed") {
+      return !closing;
     }
     permission = "denied";
 
@@ -80,12 +85,6 @@ export function createLocalShellRunner(deps: LocalShellDeps) {
   const runLocalShellLine = async (line: string) => {
     const cmd = line.slice(1);
     if (cmd === "") {
-      return;
-    }
-
-    if (permission === "denied") {
-      deps.chatLog.addSystem("local shell: not enabled for this session");
-      deps.tui.requestRender();
       return;
     }
 
@@ -172,5 +171,5 @@ export function createLocalShellRunner(deps: LocalShellDeps) {
       await cleanupScope();
     })());
 
-  return { runLocalShellLine, shutdown };
+  return { ensureLocalExecAllowed, runLocalShellLine, shutdown };
 }

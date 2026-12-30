@@ -321,6 +321,29 @@ it("strips attachment capabilities even after another field changed", () => {
   );
 });
 
+it("removes Claude Code signatures from thinking blocks only", () => {
+  expectSanitized(
+    assistant(
+      [
+        { type: "thinking", thinking: "Check the date.", signature: "opaque" },
+        { type: "reasoning", text: "Check the time.", signature: "opaque", data: "opaque" },
+        { type: "redacted_thinking", data: "opaque" },
+        { type: "custom", signature: "kept", data: "kept" },
+      ],
+      {},
+    ),
+    assistant(
+      [
+        { type: "thinking", thinking: "Check the date." },
+        { type: "reasoning", text: "Check the time." },
+        { type: "redacted_thinking" },
+        { type: "custom", signature: "kept", data: "kept" },
+      ],
+      {},
+    ),
+  );
+});
+
 it("normalizes context markers independently from assistant billing", () => {
   const usage = { input: 6, output: 77, cacheRead: 54_631, totalTokens: 54_714 };
   const marker = { state: "available", promptTokens: 27_378, totalTokens: 27_379 };
@@ -630,7 +653,7 @@ it("keeps the local exec destination through history projection but not for pend
     toolName: "exec",
     toolCallId: status,
     content: [text("output")],
-    details: { status, host: "gateway" },
+    details: { status, host: "gateway", approvalNote: { decision: "deny", text: "Old note" } },
   });
   const [failed, pending, bound] = projectStable([
     row("failed"),
@@ -642,7 +665,7 @@ it("keeps the local exec destination through history projection but not for pend
     },
   ]);
   expect(bound?.details).toMatchObject({ nodeId: "ssh:Lab" });
-  expect(failed?.details).toMatchObject({ host: "gateway" });
+  expect(failed?.details).toEqual({ host: "gateway", status: "failed" });
   expect(pending?.details).toBeUndefined();
 });
 

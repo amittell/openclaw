@@ -1,5 +1,7 @@
 import type { SerializedJsonArrayIndex } from "../../gateway/serialized-json.js";
 import type {
+  ArtifactSummaryExternalSeed,
+  ArtifactSummarySyncPayload,
   SessionArtifactReadQuery,
   SessionArtifactReadResult,
 } from "../../gateway/session-artifact-read.js";
@@ -258,7 +260,12 @@ export type SessionHistoryWorkerRequest =
     }
   | {
       kind: "artifacts";
-      params: { target: SessionTranscriptReadScope; query: SessionArtifactReadQuery };
+      params: {
+        target: SessionTranscriptReadScope;
+        query: SessionArtifactReadQuery;
+        summarySeed?: ArtifactSummaryExternalSeed;
+        assistantFallback?: boolean;
+      };
     }
   | {
       kind: "message-page";
@@ -337,7 +344,11 @@ export type SessionHistoryWorkerResult =
   | { kind: "reactions"; result: Record<string, StoredMessageReactionSummary[]> }
   | { kind: "conversation-binding"; result: SessionConversationBinding | null }
   | { kind: "compaction-shadow"; result: SessionTranscriptCompactionShadowPage | undefined }
-  | { kind: "artifacts"; result: SessionArtifactReadResult }
+  | {
+      kind: "artifacts";
+      result: SessionArtifactReadResult;
+      summarySync?: ArtifactSummarySyncPayload;
+    }
   | { kind: "message-page" | "recent-page"; result: ReadRecentSessionMessagesResult }
   | { kind: "around-id"; result: ReadSessionMessagesAroundIdResult }
   | { kind: "source-messages"; result: ReadSessionMessagesResult }

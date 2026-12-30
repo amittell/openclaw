@@ -9,7 +9,7 @@ import { readSessionTranscriptBoundedActiveContextCore } from "./session-accesso
 import { writeSessionEntry } from "./session-accessor.sqlite-entry-store.js";
 import { appendTranscriptEventsInTransaction } from "./session-accessor.sqlite-transcript-store.js";
 
-describe.skipIf(!mixedAgentConnection)("PostgreSQL model context copies", () => {
+describe.skipIf(!mixedAgentConnection)("PostgreSQL bounded active context", () => {
   useMixedAgentPair("postgres", "postgres");
 
   it("finds a pending background result when the entry list exceeds query memory", () => {

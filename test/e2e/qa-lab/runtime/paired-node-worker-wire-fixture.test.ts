@@ -356,6 +356,7 @@ it("settles plugin requests during shutdown and dispatches recovery on the repla
     setLocalMcpAllowed: vi.fn(),
     cancelAll: vi.fn(async () => {}),
     tryPauseForUpdate: vi.fn(async () => true),
+    localAgentSessionConfig: () => undefined,
     resumeAfterUpdate: vi.fn(),
     updateGatewayConnection: vi.fn(),
     close: vi.fn(async () => {}),

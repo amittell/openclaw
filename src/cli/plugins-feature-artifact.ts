@@ -50,9 +50,6 @@ async function readSkillPackageScope(source: Root, directory: string) {
 }
 
 async function packFeaturePlugin(opts: PluginsPackOptions) {
-  if (opts.root === "") {
-    throwExpectedCliError("--root must not be empty.");
-  }
   const rootDir = await fs.realpath(path.resolve(opts.root ?? process.cwd()));
   const validation = await collectPluginsValidationResult({ root: rootDir });
   if (!validation.valid) {

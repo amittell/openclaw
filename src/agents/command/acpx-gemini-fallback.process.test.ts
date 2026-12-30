@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it as baseIt } from "vitest";
+import { expect, it } from "vitest";
 import { readAgentRunTerminalOutcome } from "../../channels/turn/agent-run-terminal-outcome.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
@@ -18,7 +18,6 @@ import { acpxGeminiFallbackEntrypoints } from "./acpx-gemini-fallback-runtime.te
 import type { AgentCommandOpts } from "./types.js";
 
 const {
-  acquireAgentRunPreparedModelRuntime,
   agentCommandFromSystem,
   getSessionEntryAsync,
   readVisibleSessionTranscriptMessageEntries,
@@ -29,7 +28,7 @@ const {
   fileURLToPath(resolveRuntimeWorkerUrl(acpxGeminiFallbackEntrypoints.host)),
 ) as typeof import("./acpx-gemini-fallback-host.test-support.js");
 
-const fixture = useNativeProcessFixture();
+useNativeProcessFixture();
 
 const geminiModel = "gemini-3.1-pro-preview";
 const nativeGeminiId = "fixture-existing-gemini";
@@ -60,15 +59,10 @@ async function runCommand(cfg: OpenClawConfig, opts: AgentCommandOpts) {
   return result;
 }
 
-type ModelProfile = "auto" | "openclaw/gpt-5";
-const it = baseIt.extend<{
-  scenario: {
-    prepare: () => Promise<void>;
-    seed: () => Promise<void>;
-    fallback: (modelProfile: ModelProfile) => Promise<void>;
-  };
-}>({
-  scenario: async ({ signal }, use) => {
+it.for(["auto", "openclaw/gpt-5"] as const)(
+  "keeps %s, native bindings and compaction separate across ACP to Gemini fallback",
+  { timeout: 60_000 },
+  async (modelProfile, { signal }) => {
     await withOpenClawTestState(
       { label: "acpx-gemini-fallback", env: { OPENCLAW_SKIP_ACPX_RUNTIME_PROBE: "1" } },
       async (state) => {
@@ -112,8 +106,6 @@ const it = baseIt.extend<{
             },
           },
           plugins: {
-            allow: ["acpx", "google"],
-            slots: { memory: "none" },
             entries: {
               acpx: {
                 enabled: true,
@@ -217,28 +209,13 @@ for (const item of [
             PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
           },
           async () => {
-            const prepare = async () => {
-              setRuntimeConfigSnapshot(cfg);
-              const lease = await acquireAgentRunPreparedModelRuntime(
-                {
-                  config: cfg,
-                  agentId: target.agentId,
-                  agentDir: state.agentDir(),
-                  workspaceDir: state.workspaceDir,
-                },
-                { abortSignal: signal },
-              );
-              await lease[Symbol.asyncDispose]();
-            };
-            const seed = async () => {
+            try {
               const initial = await runCommand(cfg, options("Establish Gemini."));
               expect(readAgentRunTerminalOutcome(initial)).toBe("completed");
               expect(
                 (await getSessionEntryAsync(target))?.cliSessionBindings?.["google-gemini-cli"]
                   ?.sessionId,
               ).toBe(nativeGeminiId);
-            };
-            const checkFallback = async (modelProfile: ModelProfile) => {
               const selected: OpenClawConfig = {
                 ...cfg,
                 agents: { ...cfg.agents, entries: { main: { modelProfile } } },
@@ -380,9 +357,6 @@ for (const item of [
                 (await getSessionEntryAsync(target))?.cliSessionBindings?.["google-gemini-cli"]
                   ?.sessionId,
               ).toBe(nativeGeminiId);
-            };
-            try {
-              await use({ prepare, seed, fallback: checkFallback });
             } finally {
               await retirePreparedModelRuntimeAgent({
                 agentId: "main",
@@ -393,23 +367,5 @@ for (const item of [
         );
       },
     );
-  },
-});
-
-// Prepare the same runtime as the local command before timing the real Gemini
-// seed. Release the lease so each turn still acquires its own runtime.
-it.beforeEach(async ({ scenario }) => {
-  await fixture.track(scenario.prepare());
-}, 60_000);
-
-it.beforeEach(async ({ scenario }) => {
-  await fixture.track(scenario.seed());
-}, 60_000);
-
-it.for(["auto", "openclaw/gpt-5"] as const)(
-  "keeps %s, native bindings and compaction separate across ACP to Gemini fallback",
-  { timeout: 60_000 },
-  async (modelProfile, { scenario }) => {
-    await fixture.track(scenario.fallback(modelProfile));
   },
 );

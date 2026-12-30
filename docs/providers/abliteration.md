@@ -52,8 +52,6 @@ includes reasoning tokens. Prices are USD per million tokens.
 
 ## Thinking levels
 
-OpenClaw sends the native mode in the Chat Completions `reasoning_effort` field:
-
 | Model                                                        | OpenClaw level → native effort                                                                                               |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | Arlen-1, Abliterated Large Flash, Abliterated Large Flash v2 | `off` → `none`, `low` → `low`, `high` → `high`, `max` → `max`                                                                |
@@ -62,7 +60,7 @@ OpenClaw sends the native mode in the Chat Completions `reasoning_effort` field:
 | Abliterated Large                                            | `off` → `none`, `high` → `high`, `max` → `max`                                                                               |
 
 Large v2 cannot disable reasoning: `off`, and any level missing from its map
-(such as `medium`), sends `reasoning_effort: "low"`. Reasoning uses the output
+(such as `medium`), sends `low`. Reasoning uses the output
 budget before the visible answer; if you get no answer or an output-limit stop,
 raise the output budget or pick a lower level. See
 [Thinking modes](/tools/thinking) and the vendor
@@ -70,11 +68,7 @@ raise the output budget or pick a lower level. See
 
 ## Caching, images, and tools
 
-- Prompt caching is automatic and best-effort. OpenClaw sends
-  `prompt_cache_key` as a routing hint; a hit is not guaranteed.
-  `prompt_cache_retention` is not supported. Requests are stateless (no
-  `store`). Streaming usage includes cached input and reasoning tokens when
-  reported. See the
+- Prompt caching is automatic and best-effort. `prompt_cache_retention` is not supported. See the
   [prompt-caching guide](https://docs.abliteration.ai/capabilities/prompt-caching.md).
 - Arlen-1, both Large Flash models, and Abliterated Model accept images. Count
   and size limits depend on your plan. See

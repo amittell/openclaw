@@ -33,7 +33,9 @@ import { copyToolGrant } from "../../tool-policy-shared.js";
 import { resolveLiveToolResultMaxChars } from "../../tool-result-limits.js";
 import { createToolTerminalObserver } from "../../tool-terminal-outcome.js";
 import { preparePluginHarnessWorkspace, resolveHarnessWorkspace } from "../../workspace-sandbox.js";
+import { appendRecreatedNotice, settleRecreatedNotice } from "../../worktrees/recreated-notice.js";
 import { log } from "../logger.js";
+import { beginThinkingAttempt } from "../provider-prompt-state.js";
 import { remapExplicitSkillSelectionPath, remapSkillReferencePaths } from "../sandbox-skills.js";
 import { preparePluginHarnessSkills } from "../skill-runtime.js";
 import { prepareEmbeddedThinking } from "../utils.js";
@@ -97,6 +99,9 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     resolveRunAttemptAuthProfileStore,
   } = preparedRuntime;
   const runtime = preparedRuntime.snapshot();
+  if (runtime.thinking.kind === "resolved" && !runtime.pluginHarnessOwnsTransport) {
+    beginThinkingAttempt(params.runId, runtime.attemptedThinking, runtime.thinking.level);
+  }
   const ceiling = runAdmission.readRunOperatorAuthority(params)?.participationCeiling;
   assertParticipationRuntime(ceiling, runtime.agentHarness.id);
   const effectiveModel = attachModelProviderRuntimePluginHandle(
@@ -105,7 +110,6 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
   );
 
   const { preserveActiveTurn, afterRepetition } = sessionPromptState.activePrompt;
-  delete sessionPromptState.activePrompt.preserveActiveTurn;
   delete sessionPromptState.activePrompt.afterRepetition;
 
   if (!input.startupStagesEmitted) {
@@ -312,6 +316,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
   assertRequiredPlacementSandbox(sessionId, Boolean(nativePlacement?.sandbox));
   assertActiveRun();
   const pluginWorkspace = placement?.workspace;
+  const runtimeContextFragments = appendRecreatedNotice(params, pluginWorkspace?.workspaceNotice);
   const continuationRetryCount = createAttemptContinuationRetryCount(
     params,
     runtime,
@@ -451,7 +456,6 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
           assertCurrent: preparedSessionTargetScope.assertCurrent,
         }
       : undefined;
-  const memoryScribe = terminalRetryState.completionCheck?.memoryScribe;
   // Fork carry: a send that may have landed is recorded when it fails, before a later tool
   // error in this attempt can replace it.
   const messageSendLanding = createMessageSendLandingRecorder(
@@ -507,13 +511,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     gatewayUiCommandTarget: params.gatewayUiCommandTarget,
     mcpRequesterProfileId: params.mcpRequesterProfileId,
     pinnedWidgetAuthoring: params.pinnedWidgetAuthoring,
-    toolBindings: memoryScribe
-      ? {
-          ...params.toolBindings,
-          knowledge_memory_import_progress: memoryScribe.observe,
-          knowledge_memory_import_report: memoryScribe.formatReport,
-        }
-      : params.toolBindings,
+    toolBindings: params.toolBindings,
     chatType: params.chatType,
     agentAccountId: params.agentAccountId,
     conversationRoutePeerId: params.conversationRoutePeerId,
@@ -590,6 +588,8 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     images: promptMedia.images,
     imageOrder: promptMedia.imageOrder,
     media: promptMedia.media,
+    clientConversation:
+      runtime.pluginHarnessOwnsTransport || fallbackActive ? undefined : params.clientConversation,
     clientTools: params.clientTools,
     disableTools: params.disableTools,
     provider,
@@ -690,7 +690,14 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     deferTerminalLifecycle: params.deferTerminalLifecycle ?? params.deferTerminalLifecycleEnd,
     onDeferredLifecycleOwner: params.onDeferredLifecycleOwner,
     onDeferredLifecycleAbort: params.onDeferredLifecycleAbort,
-    onExecutionPhase: params.onExecutionPhase,
+    onExecutionPhase: pluginWorkspace
+      ? (info) => {
+          if (info.phase === "turn_accepted" || info.phase === "model_call_started") {
+            settleRecreatedNotice(params.sessionKey, { ...params, runtimeContextFragments });
+          }
+          params.onExecutionPhase?.(info);
+        }
+      : params.onExecutionPhase,
     ...promptAdditions,
     extraSystemPromptTurnContext: params.extraSystemPromptTurnContext,
     preparedTtsPreferences: params.preparedTtsPreferences,
@@ -749,7 +756,7 @@ export async function prepareAndDispatchEmbeddedRunAttempt(
     forceMessageTool: params.forceMessageTool,
     requireExplicitMessageTarget: params.requireExplicitMessageTarget,
     internalEvents: params.internalEvents,
-    runtimeContextFragments: params.runtimeContextFragments,
+    runtimeContextFragments,
     bootstrapPromptWarningSignaturesSeen: input.bootstrapPromptWarningSignaturesSeen,
     bootstrapPromptWarningSignature: input.bootstrapPromptWarningSignaturesSeen.at(-1),
     suppressNextUserMessagePersistence,

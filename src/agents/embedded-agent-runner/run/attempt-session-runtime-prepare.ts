@@ -85,6 +85,8 @@ type EmbeddedAttemptSessionRuntimeState = {
   promptCache: EmbeddedRunAttemptResult["promptCache"];
   systemPromptText: string;
   systemPromptSeries?: ReturnType<typeof prepareSessionSystemPrompt>["seriesStatus"];
+  /** Saved tool definitions that this turn reuses unchanged. */
+  restoredTools?: { names: ReadonlySet<string>; savedAt?: string };
 };
 
 export async function prepareEmbeddedAttemptSessionRuntime(input: {
@@ -177,23 +179,22 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
             "exact-grant"
           : "direct";
   const offersProjectMove = effectiveTools.some((tool) => tool.name === "session_project");
-  // A saved coordinator chat may still list sessions_send without revisionOf.
-  const offersWorkerRevision = uncompactedEffectiveTools.some(
+  const ownerWorkerTools = uncompactedEffectiveTools.some(
     (tool) =>
-      tool.name === "sessions_send" &&
+      (tool.name === "sessions_send" || tool.name === "sessions_create") &&
       "properties" in tool.parameters &&
       isRecord(tool.parameters.properties) &&
-      Object.hasOwn(tool.parameters.properties, "revisionOf"),
+      !Object.hasOwn(tool.parameters.properties, "user"),
   );
   const promptRouteKey = buildSystemPromptRouteKey({
     provider: attempt.provider,
     model: attempt.modelId,
-    wireModel: attempt.model.id,
+    wireModel: attempt.model.wireModelId ?? attempt.model.id,
     api: attempt.model.api,
     baseUrl: attempt.model.baseUrl,
     personalProfile: attempt.sessionUserProfileId,
     harness: attempt.agentHarnessRuntimeOverride ?? attempt.agentHarnessId ?? "openclaw",
-    surface: `${toolSurface}${offersProjectMove ? ":project-move" : ""}${offersWorkerRevision ? ":worker-review" : ""}`,
+    surface: `${toolSurface}${offersProjectMove ? ":project-move" : ""}${ownerWorkerTools ? ":worker-owner" : ""}`,
   });
   const rankingEnabled =
     usesSystemPromptSeries &&
@@ -488,6 +489,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
               sessionAgentId,
               toolSearchCatalogRef,
               toolSearchConfig,
+              toolSearchEnabledOverride: toolBase.toolSearchEnabledOverride,
               toolSearchProfileDefaults,
               toolSearchRuntimeConfig,
               uncompactedEffectiveTools,
@@ -517,6 +519,14 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
   installSettledFinalizationToolCallStop(activeSession.agent, attempt);
   // Replay authority follows live delivery's trust set; refreshTools updates it in place.
   sessionManager.setTrustedLocalMediaToolNames?.(preparedAgentSession.trustedLocalMediaToolNames);
+  if (!sessionPromptState.pendingToolSurface && sessionPromptState.toolSurface?.tools) {
+    state.restoredTools = {
+      names: new Set(sessionPromptState.toolSurface.tools.map(({ name }) => name)),
+      savedAt: promptSeriesInput().entries.findLast(
+        (entry) => entry.type === "custom" && entry.customType === "openclaw.system-prompt",
+      )?.timestamp,
+    };
+  }
   const recordCurrentTurnImageFailure = (count: number) => {
     state.currentTurnImageFailureCount = Math.max(state.currentTurnImageFailureCount, count);
   };
@@ -535,6 +545,7 @@ export async function prepareEmbeddedAttemptSessionRuntime(input: {
             transcriptPolicy.preserveSignedThinkingBeforeCompaction,
           abortSignal: runAbortSignal,
           activeSession,
+          historyGuard: preparedAgentSession.historyGuard,
           attempt,
           ...preparedSessionManager.userMessageBoundary,
           isRawModelRun: input.isRawModelRun,

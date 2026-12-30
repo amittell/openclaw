@@ -209,6 +209,15 @@ jobs:
       cross_os_suite_filter: ${{ steps.filters.outputs.cross_os_suite_filter }}
       candidate_required: ${{ steps.candidate_request.outputs.required }}
       target_version: ${{ steps.release_inputs.outputs.target_version }}
+      hosted_watchers: >-
+        ${{ github.repository == 'openclaw/openclaw' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release-ci/') &&
+        (inputs.target_context_ref == 'release/2026.12.24' || inputs.target_context_ref == 'refs/heads/release/2026.12.24') &&
+        ((inputs.release_profile == 'beta' && steps.resolve.outputs.sha == github.sha &&
+        (steps.release_inputs.outputs.target_version == '2026.12.24-beta.2' || steps.release_inputs.outputs.target_version == '2026.12.24-beta.3')) ||
+        (inputs.release_profile == 'stable' && steps.release_inputs.outputs.target_version == '2026.12.24' &&
+        inputs.expected_sha != '' && steps.resolve.outputs.sha == inputs.expected_sha &&
+        steps.publication_dispatch.outputs.qualification_admission_json != '' && steps.tooling_identity.outcome == 'success' &&
+        fromJSON(steps.tooling_identity.outputs.json).sha == github.sha && fromJSON(steps.tooling_identity.outputs.json).fullRef == github.ref)) }}
       coverage_policy: ${{ steps.release_inputs.outputs.coverage_policy }}
       ci_release_scope: ${{ steps.release_inputs.outputs.ci_release_scope }}
       skip_package_telegram_e2e: ${{ steps.release_inputs.outputs.skip_package_telegram_e2e }}
@@ -1730,9 +1739,6 @@ jobs:
               ;;
             npm-telegram)
               args=(-f package_spec="$PACKAGE_SPEC" -f harness_ref="$TARGET_SHA" -f provider_mode="$PROVIDER_MODE")
-              if [[ "${BETA2_HOSTED:-false}" == true ]]; then
-                args+=(-f beta2_hosted=true)
-              fi
               if [[ -n "${SCENARIO// }" ]]; then
                 args+=(-f scenario="$SCENARIO")
               fi
@@ -1970,7 +1976,6 @@ jobs:
         id: dispatch
         env:
           GH_TOKEN: ${{ github.token }}
-          BETA2_HOSTED: ${{ github.repository == 'openclaw/openclaw' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release-ci/') && (inputs.target_context_ref == 'release/2026.12.21' || inputs.target_context_ref == 'refs/heads/release/2026.12.21') && needs.resolve_target.outputs.sha == github.sha && ((inputs.release_profile == 'beta' && (needs.resolve_target.outputs.target_version == '2026.12.21-beta.2' || needs.resolve_target.outputs.target_version == '2026.12.21-beta.3')) || (inputs.release_profile == 'stable' && needs.resolve_target.outputs.target_version == '2026.12.21')) }}
           CHILD_WORKFLOW_KIND: npm-telegram
           CHILD_WORKFLOW_REF: ${{ github.ref_name }}
           PARENT_WORKFLOW_SHA: ${{ github.sha }}
@@ -2871,7 +2876,7 @@ jobs:
     with:
       mode: decision
       source_admitted: ${{ needs.resolve_target.result == 'success' }}
-      runner_label: ubuntu-24.04
+      runner_label: ${{ needs.resolve_target.outputs.hosted_watchers == 'true' && 'ubuntu-24.04' || 'boat' }}
       fail_fast: ${{ inputs.fail_fast }}
       release_profile: ${{ inputs.release_profile }}
       rerun_group: ${{ inputs.rerun_group }}
@@ -2881,6 +2886,9 @@ jobs:
       npm_qualification_result: ${{ needs.qualify_npm_package.result }}
       plugin_npm_preparation_result: ${{ needs.prepare_plugin_npm.result }}
       docker_preparation_result: ${{ needs.prepare_docker_release.result }}
+    secrets:
+      BOAT_API_KEY: ${{ needs.resolve_target.outputs.hosted_watchers != 'true' && secrets.BOAT_API_KEY || '' }}
+      BOAT_RUNNER_APP_PRIVATE_KEY: ${{ needs.resolve_target.outputs.hosted_watchers != 'true' && secrets.BOAT_RUNNER_APP_PRIVATE_KEY || '' }}
 
   diagnostic_drain:
     name: Diagnostic Drain
@@ -2899,7 +2907,7 @@ jobs:
     with:
       mode: drain
       source_admitted: ${{ needs.resolve_target.result == 'success' }}
-      runner_label: ubuntu-24.04
+      runner_label: ${{ needs.resolve_target.outputs.hosted_watchers == 'true' && 'ubuntu-24.04' || 'boat' }}
       fail_fast: ${{ inputs.fail_fast }}
       release_profile: ${{ inputs.release_profile }}
       rerun_group: ${{ inputs.rerun_group }}
@@ -2909,6 +2917,9 @@ jobs:
       npm_qualification_result: ${{ needs.qualify_npm_package.result }}
       plugin_npm_preparation_result: ${{ needs.prepare_plugin_npm.result }}
       docker_preparation_result: ${{ needs.prepare_docker_release.result }}
+    secrets:
+      BOAT_API_KEY: ${{ needs.resolve_target.outputs.hosted_watchers != 'true' && secrets.BOAT_API_KEY || '' }}
+      BOAT_RUNNER_APP_PRIVATE_KEY: ${{ needs.resolve_target.outputs.hosted_watchers != 'true' && secrets.BOAT_RUNNER_APP_PRIVATE_KEY || '' }}
 
   summary:
     name: Verify full validation

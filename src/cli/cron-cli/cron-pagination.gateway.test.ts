@@ -168,6 +168,8 @@ async function runJson(args: string[], root = "cron"): Promise<void> {
 }
 
 beforeEach(() => {
+  vi.stubEnv("OPENCLAW_PROFILE", undefined);
+  vi.stubEnv("OPENCLAW_CONTAINER_HINT", undefined);
   vi.clearAllMocks();
   rpc
     .mockReset()
@@ -176,6 +178,7 @@ beforeEach(() => {
     );
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (stderrIsTTY) {
     Object.defineProperty(process.stderr, "isTTY", stderrIsTTY);
   } else {
@@ -504,6 +507,7 @@ it("does not scan after transport errors", async () => {
   await expectFailure(["show", "job-000", "--json"], "Gateway transport is unavailable");
   expect(listRequests()).toHaveLength(0);
 });
+
 it.each([true, false])("shows upcoming runs only when scheduling, enabled=%s", async (enabled) => {
   installGateway([createJob(0, { state: { nextRunAtMs: Date.now() + 75 * 60_000 } })], {
     schedulerEnabled: enabled,
@@ -539,6 +543,19 @@ it.each([
   expect(output("log").includes("job-000")).toBe(!cancel);
   expect(output("log").includes("in 1h")).toBe(!cancel);
   expect(runtime.error).not.toHaveBeenCalled();
+});
+
+it("keeps the selected profile in the commands after disabling an automation", async () => {
+  Object.defineProperty(process.stderr, "isTTY", { value: true, configurable: true });
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  vi.stubEnv("OPENCLAW_PROFILE", "work");
+  await runCron(["disable", "job-1"]);
+  expectIncludes(
+    stderr.mock.calls.flat().join(" "),
+    "'openclaw --profile work cron list'",
+    "openclaw --profile work cron list --all",
+    "openclaw --profile work cron enable <id>",
+  );
 });
 
 it("reports visibility and scheduler hints when toggling jobs", async () => {

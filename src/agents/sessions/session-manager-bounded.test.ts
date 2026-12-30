@@ -39,7 +39,6 @@ import { isRecordedModelFallbackStop } from "../model-fallback-stop.js";
 import { expectedCompactionSummary } from "../test-helpers/compaction-checkpoint.js";
 import { createZeroUsageFixture } from "../test-helpers/usage-fixtures.js";
 import { sessionScope } from "./session-manager-fixtures.test-support.js";
-import * as persistenceErrors from "./session-manager-persistence-error.js";
 import { withSelectedTranscriptReader } from "./session-manager-reader.test-support.js";
 import * as reloads from "./session-manager-reload.js";
 import {
@@ -884,7 +883,7 @@ it.each(["worker", "actor"] as const)(
   "adopts one committed %s message when the branch projection rebuilds",
   async (owner) => {
     const { manager, root, scope } = await prepareBoundedBranch();
-    const reply = makeUserMessage("replacement", 3);
+    const reply = owner === "actor" ? toolResult("result") : buildAssistantMessage("replacement");
     const append = () => manager.appendMessageWithTranscriptAnchorAsync(reply);
     const result =
       owner === "actor" ? await withSelectedTranscriptReader(scope, append, true) : await append();
@@ -894,37 +893,6 @@ it.each(["worker", "actor"] as const)(
     expect(stored.getBranch()).toEqual(manager.getBranch());
     expect(stored.getEntries()).toHaveLength(4);
     expect(stored.getEntry(result.entryId)).toMatchObject({ message: reply, parentId: root });
-  },
-);
-
-it.each(["window-changed", "other-session", "ordinary", "assistant", "toolResult"] as const)(
-  "does not recover a %s committed append",
-  async (kind) => {
-    const { manager, scope } = await prepareBoundedBranch();
-    const cause =
-      kind === "ordinary"
-        ? new Error("View failed")
-        : new SessionTranscriptProjectionUnavailableError(
-            kind === "other-session" ? "other" : scope.sessionId,
-            kind === "window-changed" ? kind : "rebuilding",
-          );
-    using viewError = vi
-      .spyOn(persistenceErrors, "committedTranscriptViewError")
-      .mockReturnValueOnce(cause);
-    using reload = vi.spyOn(reloads, "readCommittedSessionManagerReload");
-    const message =
-      kind === "assistant"
-        ? buildAssistantMessage("replacement")
-        : kind === "toolResult"
-          ? toolResult("result")
-          : makeUserMessage("replacement", 3);
-    const failure = await manager.appendMessageAsync(message).catch((error: unknown) => error);
-    expect(viewError).toHaveBeenCalledOnce();
-    expect(reload).not.toHaveBeenCalled();
-    expect(failure).toMatchObject({ name: "SessionMessageCommittedError", cause });
-    expect(isRecordedModelFallbackStop(failure)).toBe(true);
-    expect(() => manager.getEntries()).toThrow("Session entry committed");
-    expect((await SessionManager.openAsync(scope)).getEntries()).toHaveLength(4);
   },
 );
 
@@ -945,7 +913,6 @@ it("adopts a staged user message under its stored ID when the branch projection 
     expect(result.appended).toBe(true);
     expect(manager.getBranch().map((entry) => entry.id)).toEqual([root, result.entryId]);
     const stored = await SessionManager.openAsync(scope);
-    expect(stored.getEntries()).toHaveLength(4);
     expect(stored.getEntry(result.entryId)).toMatchObject({
       message: { content: "one more thing" },
       parentId: root,
@@ -967,7 +934,7 @@ it("preserves a newer published branch while recovering a committed message", as
       return read(...args);
     });
   const result = await manager.appendMessageWithTranscriptAnchorAsync(
-    makeUserMessage("replacement", 3),
+    buildAssistantMessage("replacement"),
   );
   expect(result.viewWasSuperseded).toBe(true);
   const reopened = await SessionManager.openAsync(scope);
@@ -1023,7 +990,7 @@ it.each([
       : { ...scope, expectedWriterRunId: "first" };
   const append = withSelectedTranscriptReader(
     target,
-    () => manager.appendMessageWithTranscriptAnchorAsync(makeUserMessage("replacement", 3)),
+    () => manager.appendMessageWithTranscriptAnchorAsync(toolResult("result")),
     true,
   );
   if (claim === "replaced") {
@@ -1062,7 +1029,7 @@ it.each(["stopped", "stale", "missing"] as const)(
       const failure = await withSessionManagerWriteAssertion(
         manager,
         () => controller.signal.throwIfAborted(),
-        () => manager.appendMessageAsync(makeUserMessage("replacement", 3)),
+        () => manager.appendMessageAsync(buildAssistantMessage("replacement")),
       ).catch((error: unknown) => error);
       expect(reload).toHaveBeenCalledTimes(1);
       expect(failure).toMatchObject({

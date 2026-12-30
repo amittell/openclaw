@@ -208,7 +208,7 @@ export function mergeProviderModels(
       configuredRoute,
       options?.owners,
     );
-    const alias = catalogRoute.api === "openai-completions" && resolveVendorAlias(id);
+    const alias = resolveVendorAlias(id, catalogRoute);
     const samePhysicalRoute = modelTransportRoutesPhysicallyMatch(catalogRoute, configuredRoute);
     const useListing = alias && samePhysicalRoute;
     const inherited = samePhysicalRoute ? implicitModel : withoutRouteAudio(implicitModel);

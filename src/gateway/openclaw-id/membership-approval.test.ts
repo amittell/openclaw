@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   bytesToBase64url,
   canonicalize,
@@ -11,7 +11,9 @@ import {
 import { advance } from "./client-recovery-operations.js";
 import { prepareClientRecovery } from "./client-recovery.js";
 import type { ClientTrust } from "./client-trust.js";
-import { createMembershipApprovals } from "./membership-approval.js";
+import { createMembershipApprovals, MembershipApprovalExpired } from "./membership-approval.js";
+
+afterEach(() => vi.useRealTimers());
 
 const digest = () => bytesToBase64url(randomBytes(32));
 
@@ -104,8 +106,7 @@ it("requires a fresh signature for the same waiting device after membership chan
   trust = await advance(trust, f.binding, trust.subjects);
   await expect(approvals.consume(f.actor, method, params, stale)).rejects.toThrow();
   const fresh = await f.sign(approvals, method, params);
-  const guard = await approvals.consume(f.actor, method, params, fresh);
-  guard();
+  (await approvals.consume(f.actor, method, params, fresh)).assertCurrent();
 });
 
 it("requires both enrolled signatures for the exact current action, consumes once and rechecks at write admission", async () => {
@@ -119,8 +120,13 @@ it("requires both enrolled signatures for the exact current action, consumes onc
   const consume = (auth: unknown) => approvals.consume(actor, method, params, auth);
   const signed = await sign();
   trust = { ...trust, activity: { [peerKey]: 3600 } };
-  const guard = await consume(signed);
+  const { assertCurrent: guard, expiresAtMs } = await consume(signed);
   guard();
+  vi.useFakeTimers({ toFake: ["Date"], now: expiresAtMs - 1 });
+  guard();
+  vi.setSystemTime(expiresAtMs);
+  expect(guard).toThrow(MembershipApprovalExpired);
+  vi.useRealTimers();
   await expect(consume(signed)).rejects.toThrow();
   await expect(
     approvals.consume(actor, method, { ...params, accountId: "carol" }, await sign()),

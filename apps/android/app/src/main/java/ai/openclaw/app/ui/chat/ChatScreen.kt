@@ -1,12 +1,12 @@
 package ai.openclaw.app.ui.chat
 
+import ai.openclaw.app.DesktopCommandPresentation
 import ai.openclaw.app.GatewayAgentSummary
 import ai.openclaw.app.GatewayApprovalKind
 import ai.openclaw.app.GatewayModelSummary
 import ai.openclaw.app.GatewayModelUnavailableReason
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.NodeApp
-import ai.openclaw.app.NodeRuntime
 import ai.openclaw.app.PendingAssistantAutoSend
 import ai.openclaw.app.ProviderAuthController
 import ai.openclaw.app.R
@@ -18,6 +18,7 @@ import ai.openclaw.app.chat.ChatComposerOwner
 import ai.openclaw.app.chat.ChatController
 import ai.openclaw.app.chat.ChatDiffStat
 import ai.openclaw.app.chat.ChatFastMode
+import ai.openclaw.app.chat.ChatHistoryAccess
 import ai.openclaw.app.chat.ChatHistoryPaging
 import ai.openclaw.app.chat.ChatMessage
 import ai.openclaw.app.chat.ChatMessageContent
@@ -206,6 +207,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -311,6 +313,8 @@ internal fun resolveChatComposerPrimaryAction(
 
 private enum class ChatComposerPickerPage { Models, Permissions }
 
+private const val PRIMARY_ACTION_REPEAT_TAP_WINDOW_MS = 700L
+
 internal object ChatUserMessageDisclosurePolicy {
   const val collapsedLineLimit = 12
   const val collapsedCharacterLimit = 700
@@ -402,6 +406,7 @@ internal fun ChatScreen(
   val sourcePreviewConfig by viewModel.gatewaySourcePreviewConfig.collectAsState()
   val transcriptAnchor by viewModel.chatTranscriptAnchor.collectAsState()
   val historyLoading by viewModel.chatHistoryLoading.collectAsState()
+  val historyAccess by viewModel.chatHistoryAccess.collectAsState()
   val historyPaging by viewModel.chatHistoryPaging.collectAsState()
   val sessionCreating by viewModel.chatSessionCreating.collectAsState()
   val errorText by viewModel.chatError.collectAsState()
@@ -581,7 +586,7 @@ internal fun ChatScreen(
   val canPresentDesktop = foreground && composerOwnerReady && allowDesktopHandoffPresentation && !talkStarting && liveCameraTarget == null
   val acceptsDesktopCommand = composerOwnerReady && allowDesktopHandoffPresentation && gatewayConnectionDisplay.isConnected
   var presentedDesktopCommand by remember(composerOwner, controlPage, selectionGeneration, acceptsDesktopCommand) {
-    mutableStateOf<NodeRuntime.DesktopCommandPresentation?>(null)
+    mutableStateOf<DesktopCommandPresentation?>(null)
   }
   LaunchedEffect(composerOwner, controlPage, desktopQuestions, canPresentDesktop) {
     val owners = desktopQuestions.map { it.promptOwner }.toSet()
@@ -655,7 +660,6 @@ internal fun ChatScreen(
     rememberSaveable(saver = ChatComposerMediaCheckpoint.Saver) { ChatComposerMediaCheckpoint() }
   val voiceNoteCommitCheckpoint = remember { ChatComposerMediaCheckpoint() }
   val captureCamera = rememberChatCameraCapture(viewModel, composerOwner, mainSessionKey)
-  val input = inputDrafts[composerOwner]
   val attachmentsByOwner by composerState.attachments.collectAsState()
   val attachments = attachmentsByOwner[composerOwner].orEmpty()
   val sendStates by composerState.sendStates.collectAsState()
@@ -908,7 +912,7 @@ internal fun ChatScreen(
               parts =
                 listOf(
                   chatOutboxQueueFailureText(),
-                  verbatimText("${input.length}/$CHAT_COMPOSER_MAX_SEND_CHARS"),
+                  verbatimText("${inputDrafts[composerOwner].length}/$CHAT_COMPOSER_MAX_SEND_CHARS"),
                 ),
             )
           }
@@ -1139,7 +1143,9 @@ internal fun ChatScreen(
       },
     transcriptAnchor = transcriptAnchor,
     historyLoading = historyLoading,
+    historyAccess = historyAccess,
     historyPaging = historyPaging,
+    onRefresh = refreshChat,
     onLoadHistoryPage = { older ->
       if (viewModel.isCurrentChatSelection(composerOwner, selectionGeneration)) viewModel.loadChatHistoryPage(older)
     },
@@ -1214,6 +1220,7 @@ internal fun ChatScreen(
     },
   ) { onJumpToLatest, compactHeight, tabletop ->
     ChatComposer(
+      owner = composerOwner,
       onInputPositioned = { composerAnchor = it },
       agentName = viewModel.chatComposerAgentName(composerOwner),
       ownerReady = composerOwnerReady,
@@ -1231,7 +1238,7 @@ internal fun ChatScreen(
         }
       },
       progressCard = progressCard,
-      value = input,
+      readValue = { inputDrafts[composerOwner] },
       onValueChange = {
         if (!viewModel.isCurrentChatComposerOwner(composerOwner)) return@ChatComposer
         sendMessageTooLong = false
@@ -1914,7 +1921,9 @@ private fun ChatMessageList(
   onReact: ((String, String, Boolean) -> Unit)?,
   transcriptAnchor: ChatTranscriptAnchorState?,
   historyLoading: Boolean,
+  historyAccess: ChatHistoryAccess,
   historyPaging: ChatHistoryPaging,
+  onRefresh: () -> Unit,
   onLoadHistoryPage: (Boolean) -> Unit,
   localSendAdmission: String?,
   activeRunCount: Int,
@@ -2229,16 +2238,12 @@ private fun ChatMessageList(
             }
 
             if (timeline.items.isEmpty() && !historyPaging.hasOlder && !historyPaging.hasNewer) {
-              if (showChatLoadingPlaceholder(historyLoading = historyLoading, healthOk = healthOk, gatewayOffline = gatewayOffline)) {
-                ClawLoadingState(title = nativeString("Loading thread"), modifier = Modifier.align(Alignment.Center))
-              } else {
-                EmptyChatHint(
-                  healthOk = healthOk,
-                  gatewayOffline = gatewayOffline,
-                  onStarterPrompt = onStarterPrompt,
-                  modifier = Modifier.align(Alignment.Center),
-                )
-              }
+              EmptyChatBody(
+                state = emptyChatState(historyLoading = historyLoading, historyAccess = historyAccess, healthOk = healthOk, gatewayOffline = gatewayOffline),
+                onStarterPrompt = onStarterPrompt,
+                onRefresh = onRefresh,
+                modifier = Modifier.align(Alignment.Center),
+              )
             }
           }
         }
@@ -2319,24 +2324,55 @@ internal class ChatWorkingRunTracker(
   }
 }
 
-internal fun showChatLoadingPlaceholder(
+internal enum class EmptyChatState { Loading, Ready, HistoryUnavailable, GatewayOffline, NotReady }
+
+internal fun emptyChatState(
   historyLoading: Boolean,
+  historyAccess: ChatHistoryAccess,
   healthOk: Boolean,
   gatewayOffline: Boolean,
-): Boolean = historyLoading && !healthOk && !gatewayOffline
+): EmptyChatState =
+  when {
+    healthOk && historyAccess == ChatHistoryAccess.Loaded -> EmptyChatState.Ready
+    gatewayOffline -> EmptyChatState.GatewayOffline
+    historyLoading -> EmptyChatState.Loading
+    healthOk || historyAccess == ChatHistoryAccess.Refused -> EmptyChatState.HistoryUnavailable
+    else -> EmptyChatState.NotReady
+  }
 
 @Composable
-private fun EmptyChatHint(
-  healthOk: Boolean,
-  gatewayOffline: Boolean,
+private fun EmptyChatBody(
+  state: EmptyChatState,
   onStarterPrompt: (String) -> Unit,
+  onRefresh: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val (title, body) =
-    when {
-      healthOk -> nativeString("Ready when you are") to nativeString("Start with a prompt, or use voice.")
-      gatewayOffline -> nativeString("Gateway offline") to nativeString("Use the recovery options below to reconnect.")
-      else -> nativeString("Chat not ready") to nativeString("Use Refresh chat to check Gateway health.")
+    when (state) {
+      EmptyChatState.Loading -> {
+        ClawLoadingState(title = nativeString("Loading thread"), modifier = modifier)
+        return
+      }
+
+      EmptyChatState.HistoryUnavailable -> {
+        Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text(nativeString("Could not load messages. Try again."), style = ClawTheme.type.body, color = ClawTheme.colors.text)
+          ClawSecondaryButton(text = nativeString("Refresh chat"), onClick = onRefresh)
+        }
+        return
+      }
+
+      EmptyChatState.Ready -> {
+        nativeString("Ready when you are") to nativeString("Start with a prompt, or use voice.")
+      }
+
+      EmptyChatState.GatewayOffline -> {
+        nativeString("Gateway offline") to nativeString("Use the recovery options below to reconnect.")
+      }
+
+      EmptyChatState.NotReady -> {
+        nativeString("Chat not ready") to nativeString("Use Refresh chat to check Gateway health.")
+      }
     }
   Column(
     modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -2356,7 +2392,7 @@ private fun EmptyChatHint(
         textAlign = TextAlign.Center,
       )
     }
-    if (healthOk) {
+    if (state == EmptyChatState.Ready) {
       StarterPromptList(onStarterPrompt = onStarterPrompt)
     }
   }
@@ -3455,6 +3491,7 @@ private fun minimumChatInputHeight(): Dp {
 
 @Composable
 private fun ChatComposer(
+  owner: ChatComposerOwner,
   onInputPositioned: (LayoutCoordinates) -> Unit,
   agentName: String?,
   ownerReady: Boolean,
@@ -3464,7 +3501,7 @@ private fun ChatComposer(
   conversationHeader: @Composable (() -> Unit) -> Unit,
   composerNotices: @Composable () -> Unit,
   progressCard: ChatProgressCard?,
-  value: String,
+  readValue: () -> String,
   onValueChange: (String) -> Unit,
   attachments: List<PendingAttachment>,
   thinkingLevel: String,
@@ -3509,6 +3546,9 @@ private fun ChatComposer(
   onAbort: () -> Unit,
   onSend: () -> Unit,
 ) {
+  val value = readValue()
+  val lastPrimaryActionTap = remember(owner) { mutableLongStateOf(-PRIMARY_ACTION_REPEAT_TAP_WINDOW_MS) }
+  val replacementActionReady = { SystemClock.uptimeMillis() - lastPrimaryActionTap.longValue >= PRIMARY_ACTION_REPEAT_TAP_WINDOW_MS }
   val slashCommands =
     remember(value, commands) {
       matchingSlashCommands(input = value, commands = commands)
@@ -3745,10 +3785,32 @@ private fun ChatComposer(
                 }
               }
               when (primaryAction) {
-                ChatComposerPrimaryAction.Send -> SendButton(enabled = inputEnabled && sendEnabled, onClick = onSend)
-                ChatComposerPrimaryAction.Stop -> StopButton(onClick = onAbort)
-                ChatComposerPrimaryAction.Talk -> LiveTalkButton(active = false, starting = talkStarting, enabled = inputEnabled && !dictationState.isActive && !talkStarting, onClick = { if (ownerReady) onToggleTalk() })
-                ChatComposerPrimaryAction.None -> Unit
+                ChatComposerPrimaryAction.Send -> {
+                  SendButton(enabled = inputEnabled && sendEnabled, onClick = {
+                    lastPrimaryActionTap.longValue = SystemClock.uptimeMillis()
+                    onSend()
+                  })
+                }
+
+                ChatComposerPrimaryAction.Stop -> {
+                  StopButton(onClick = {
+                    if (replacementActionReady()) {
+                      lastPrimaryActionTap.longValue = SystemClock.uptimeMillis()
+                      onAbort()
+                    }
+                  })
+                }
+
+                ChatComposerPrimaryAction.Talk -> {
+                  LiveTalkButton(
+                    active = false,
+                    starting = talkStarting,
+                    enabled = inputEnabled && !dictationState.isActive && !talkStarting,
+                    onClick = { if (ownerReady && replacementActionReady()) onToggleTalk() },
+                  )
+                }
+
+                ChatComposerPrimaryAction.None -> {}
               }
             }
           }

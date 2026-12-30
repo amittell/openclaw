@@ -4,6 +4,8 @@ import { expect, it, vi } from "vitest";
 import { createDeferredCore } from "../../../../src/shared/deferred.ts";
 import type { GatewaySessionRow, SessionsListResult } from "../../api/types.ts";
 import type { ApplicationContext } from "../../app/context-types.ts";
+import type { SidebarInboxEntry } from "../../components/sidebar-attention-entries.ts";
+import { registerSidebarAttentionEnglish } from "../../i18n/locales/en-sidebar-attention.ts";
 import { ApplicationProvider } from "../../lib/reactive/context.ts";
 import {
   createTestSessionCapability,
@@ -43,6 +45,7 @@ function roster(rows: GatewaySessionRow[], revision = 1) {
 function signedInWelcome(params: {
   shared: boolean;
   personal?: (agentId: unknown) => Promise<SessionsListResult> | SessionsListResult;
+  inbox?: readonly SidebarInboxEntry[];
 }) {
   const request = vi.fn(async (_method: string, query?: unknown) => {
     const { involvingMe, agentId } = (query ?? {}) as Record<string, unknown>;
@@ -63,6 +66,7 @@ function signedInWelcome(params: {
   const application = {
     gateway: harness.gateway,
     sessions,
+    sidebarAttention: { entries: params.inbox ?? [], subscribe: () => () => {} },
   } as unknown as ApplicationContext;
   const [options, setOptions] = createSignal<Parameters<typeof DraftWelcome>[0]["options"]>({
     assistantName: "Val",
@@ -266,4 +270,46 @@ it("keeps every recent session while one person uses the Gateway", async () => {
     "sessions.list",
     expect.objectContaining({ involvingMe: true }),
   );
+});
+
+it("marks unread sessions and names who mentioned the viewer", async () => {
+  registerSidebarAttentionEnglish();
+  const mentioned = row("mentioned", "Review the layout", 2);
+  const welcome = signedInWelcome({
+    shared: true,
+    personal: () => sessionsResult([{ ...mentioned, unread: true }, row("read", "Notes", 1)]),
+    inbox: [
+      {
+        type: "mention",
+        category: "mentions",
+        dismissal: null,
+        requiresAction: true,
+        severity: "neutral",
+        mention: {
+          id: "mention-1",
+          senderProfileId: "maya",
+          senderLabel: "Maya",
+          sessionKey: mentioned.key,
+          agentId: "main",
+          sessionTitle: "Review the layout",
+          messageId: "message-1",
+          createdAt: 1,
+          expiresAt: 2,
+        },
+      },
+    ],
+  });
+  welcome.publish({ selfUser: { id: "alice" } });
+  const container = welcome.mount();
+  await waitForSolid(() => expect(recentNames(container)).toEqual(["Review the layout", "Notes"]));
+  const rows = [...container.querySelectorAll(".agent-chat__recent")];
+  expect(
+    rows.map((entry) => [
+      entry.querySelector(".agent-chat__recent-sub")?.textContent,
+      Boolean(entry.querySelector('[aria-label="Unread"]')),
+    ]),
+  ).toEqual([
+    ["Maya mentioned you", true],
+    [undefined, false],
+  ]);
 });

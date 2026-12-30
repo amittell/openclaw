@@ -178,6 +178,7 @@ packages/openclaw-id-protocol/src/statements/validate.ts
 packages/openclaw-id-protocol/src/v2/generation.ts
 packages/openclaw-id-protocol/src/version.ts
 packages/plugin-package-contract/package.json
+packages/plugin-package-contract/src/capabilities.ts
 packages/plugin-package-contract/src/categories.ts
 packages/plugin-package-contract/src/index.ts
 packages/plugin-package-contract/src/recommended-prompts.ts
@@ -552,6 +553,7 @@ src/agents/worktrees/run-lease-store.kernel.ts
 src/agents/worktrees/run-lease-store.ts
 src/agents/worktrees/run-lease.ts
 src/agents/worktrees/service-preparation.ts
+src/agents/worktrees/source-inspection-failures.ts
 src/agents/worktrees/storage-root.ts
 src/agents/worktrees/snapshot-exact-state.ts
 src/agents/worktrees/snapshot-index-objects.ts
@@ -861,6 +863,7 @@ src/config/sessions/session-entry-state-format.ts
 src/config/sessions/transcript-append-parent.ts
 src/config/sessions/session-entry-window.types.ts
 src/config/sessions/types.ts
+src/config/sessions/session-history-read-spans.ts
 src/config/sessions/session-history-worker-errors.ts
 src/acp/runtime/session-meta-worker-mutation.ts
 src/acp/runtime/session-control-owner.ts
@@ -1286,6 +1289,7 @@ src/infra/non-fatal-cleanup.ts
 src/infra/npm-error.ts
 src/infra/npm-registry-spec.ts
 src/infra/openclaw-exec-env.ts
+src/infra/openclaw-path-lookup.ts
 src/infra/openclaw-process-census.ts
 src/infra/openclaw-root.fs.runtime.ts
 src/infra/openclaw-root.ts
@@ -2818,12 +2822,16 @@ packages/ai/src/providers/openai-responses-terminal-usage.ts
 packages/ai/src/providers/simple-options.ts
 packages/ai/src/providers/tool-result-text.ts
 packages/ai/src/providers/transform-messages.ts
+packages/ai/src/providers/web-citation-link.ts
 packages/ai/src/replay-turn-classification.ts
 packages/ai/src/session-resources.ts
 packages/ai/src/stream.ts
 packages/ai/src/tool-arguments-replay.ts
 packages/ai/src/transcript-transform.ts
+packages/ai/src/transports/anthropic-endpoint.ts
+packages/ai/src/transports/anthropic-messages-api.ts
 packages/ai/src/transports/anthropic-prewarm.ts
+packages/ai/src/transports/anthropic-search-replay.ts
 packages/ai/src/transports/host-policy.ts
 packages/ai/src/transports/json-unsafe-integers.ts
 packages/ai/src/transports/model-request-body.ts
@@ -2837,6 +2845,7 @@ packages/ai/src/transports/openai-responses-endpoint.ts
 packages/ai/src/transports/openai-responses-payload-policy.ts
 packages/ai/src/transports/openai-responses-service-tier.ts
 packages/ai/src/transports/openai-responses-stream-errors.ts
+packages/ai/src/transports/provider-replay-context.ts
 packages/ai/src/transports/transport-stream-shared.ts
 packages/ai/src/types.ts
 packages/ai/src/utils/compaction-threshold.ts
@@ -2854,6 +2863,7 @@ packages/ai/src/utils/oauth/openai-chatgpt-jwt.ts
 packages/ai/src/utils/overflow.ts
 packages/ai/src/utils/prompt-cache-stability.ts
 packages/ai/src/utils/provider-error.ts
+packages/ai/src/utils/provider-failure.ts
 packages/ai/src/utils/reasoning-tag-text-partitioner.ts
 packages/ai/src/utils/retryable-network-errors.ts
 packages/ai/src/utils/sanitize-unicode.ts
@@ -2908,6 +2918,7 @@ packages/media-core/src/inline-image-data-url.ts
 packages/memory-host-sdk/src/host/session-entry-projection.ts
 packages/memory-host-sdk/src/host/session-reset-recall.ts
 packages/memory-host-sdk/src/host/session-transcript-corpus-policy.ts
+packages/normalization-core/src/markdown-escape.ts
 packages/normalization-core/src/markdown-plain-text.ts
 packages/tool-call-repair/src/attempt.ts
 packages/tool-call-repair/src/contracts.ts
@@ -2924,6 +2935,7 @@ src/agents/bash-tools.exec-output.ts
 src/agents/bash-tools.process-actions.ts
 src/agents/embedded-agent-helpers/image-errors.ts
 src/agents/embedded-agent-helpers/sanitize-user-facing-text.ts
+src/agents/embedded-agent-helpers/thinking-rejection.ts
 src/agents/embedded-agent-helpers/user-facing-text.ts
 src/agents/embedded-agent-runner/cache-ttl-checkpoint.ts
 src/agents/exec-approval-result.ts
@@ -2958,6 +2970,7 @@ src/boards/board-store.ts
 src/boards/board-website.ts
 src/boards/github-actions-capability.ts
 src/boards/session-actor-board-memory.ts
+src/chat/external-reply.ts
 src/chat/sender-identity.ts
 src/chat/sender-identity-normalization.ts
 src/chat/transcript-display-position.ts
@@ -3104,6 +3117,7 @@ src/shared/automation-creation.ts
 src/shared/automation-saved-definition.ts
 src/shared/chat-content.ts
 src/shared/chat-envelope.ts
+src/shared/claude-cli-usage-limit.ts
 src/shared/failure-causes.ts
 src/shared/keyboard-shortcuts.generated.ts
 src/shared/keyboard-shortcuts.ts
@@ -3219,6 +3233,9 @@ src/tui/tui-history-full-text.ts
 packages/gateway-client/src/request-error.ts
 packages/gateway-client/src/protocol-request.ts
 packages/gateway-protocol/src/connect-error-details.ts
+packages/gateway-protocol/src/node-permissions.ts
+packages/gateway-protocol/src/node-presence.ts
+packages/gateway-protocol/src/schema/nodes.ts
 packages/gateway-protocol/src/startup-unavailable.ts
 src/agents/agent-bundle-mcp-manager-catalog.ts
 src/agents/agent-bundle-mcp-runtime-owner.ts

@@ -160,20 +160,16 @@ it.each([
   expect(line).toBe(`Usage: 1.5m in / 0 out · cache 0 cached / 3 new${cost}`);
 });
 
-it("shows a lower bound when one call in a completed turn has a partial cost", async () => {
-  const partial = normalizeUsage({
-    input: 10,
-    output: 2,
-    cost: { total: 0.25, status: "partial" },
-  });
+it("shows a lower bound when one call in a completed turn has an unpriced search", async () => {
+  const search = normalizeUsage({ input: 10, output: 2, cost: { total: 0.25, status: "partial" } });
   const priced = normalizeUsage({
     input: 10,
     output: 2,
     cost: { total: 0.5, totalOrigin: "provider-billed" },
   });
   for (const calls of [
-    [partial, priced],
-    [priced, partial],
+    [search, priced],
+    [priced, search],
   ]) {
     const usage = createUsageAccumulator();
     const diagnosticUsage = createUsageAccumulator();

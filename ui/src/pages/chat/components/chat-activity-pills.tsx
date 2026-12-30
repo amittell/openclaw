@@ -8,7 +8,7 @@ import { fnv1aUtf16 } from "../../../../../src/shared/fnv1a.js";
 import { observeScrollState } from "../../../components/scroll-state-observer.ts";
 import { progressCardPresentation } from "../../../components/session-progress-card.ts";
 import { BrandIcon, Icon, type IconName } from "../../../components/solid/icon.tsx";
-import { registerChatGoalsEnglish } from "../../../i18n/locales/en-chat-goals.ts";
+import { registerChatGoalsOptionalEnglish } from "../../../i18n/locales/en-chat-goals-optional.ts";
 import { registerChatSessionOptionalEnglish } from "../../../i18n/locales/en-chat-session-optional.ts";
 import { registerGitHubEnglish } from "../../../i18n/locales/en-github.ts";
 import { openExternalUrlSafe } from "../../../lib/open-external-url.ts";
@@ -19,6 +19,7 @@ import { listen } from "../../../lib/reactive/listener.ts";
 import { observeIntersection } from "../../../lib/reactive/observers.ts";
 import { createScrollStateRef } from "../../../lib/reactive/scroll-state.ts";
 import type { GitHubPublicationView } from "../../../lib/sessions/github-publication-owner.ts";
+import { formatGoalRunStateLabel } from "../chat-goals.ts";
 import { projectProgressCardRuntime } from "../chat-progress-card-runtime.ts";
 import type { ChatActivityPillsProps } from "./chat-activity-pills-types.ts";
 import { visibleChatActivityPills } from "./chat-activity-pills-visibility.ts";
@@ -27,7 +28,7 @@ import "./chat-activity-pills.css";
 
 registerEnglishCatalog(registerChatSessionOptionalEnglish);
 
-registerEnglishCatalog(registerChatGoalsEnglish);
+registerEnglishCatalog(registerChatGoalsOptionalEnglish);
 registerEnglishCatalog(registerGitHubEnglish);
 
 type OpenActivity = NonNullable<ChatActivityPillsProps["subagents"]>["onOpen"];
@@ -107,12 +108,10 @@ function goalView(input: NonNullable<ChatActivityPillsProps["goal"]>): PillView 
   switch (goal.status) {
     case "active":
       return {
-        label: input.executionConfirmed
-          ? t("chat.activityPills.goal.pursuing")
-          : t("chat.activityPills.goal.active"),
+        label: formatGoalRunStateLabel(input.goalRunState),
         icon: "goal",
         tone: "ok",
-        shine: input.executionConfirmed,
+        shine: input.goalRunState === "continuing",
       };
     case "paused":
       return { label: t("chat.activityPills.goal.paused"), icon: "pause", tone: "muted" };
@@ -174,8 +173,6 @@ function progressView(input: NonNullable<ChatActivityPillsProps["progress"]>): P
     };
   } else if (!view.counts) {
     return { label: t("sessionProgressCard.composerTitle"), icon: "listChecks" };
-  } else if (view.hasCurrentRunActivity) {
-    status = { icon: "spinner", tone: "normal", label: t("common.running") };
   } else if (view.complete) {
     status = { icon: "check", tone: "ok", label: t("common.completed") };
   } else if (view.effectiveSessionStatus === "timeout") {
@@ -192,8 +189,13 @@ function progressView(input: NonNullable<ChatActivityPillsProps["progress"]>): P
       tone: "danger",
       label: t("chat.activityPills.progress.stopped"),
     };
+  } else if (view.presentedCurrentStatus === "in_progress") {
+    status = { icon: "spinner", tone: "normal", label: t("common.running") };
   } else if (view.presentedCurrentStatus === "paused") {
-    status = { icon: "pause", tone: "warn", label: t("chat.activityPills.paused") };
+    status =
+      session?.status === "queued"
+        ? { icon: "clock", tone: "normal", label: t("sessionProgressCard.runtime.queuedSelf") }
+        : { icon: "pause", tone: "warn", label: t("chat.activityPills.paused") };
   } else {
     status = { icon: "clock", tone: "warn", label: t("chat.activityPills.pending") };
   }

@@ -148,7 +148,6 @@ export type WireNodeRead = {
   connected?: boolean;
   paired?: boolean;
   sessionHost?: boolean;
-  workerBundle?: { status: "installed"; version: string } | { status: "missing" };
 };
 export type PublishedWireWorkspace = {
   commit: string;
@@ -464,7 +463,6 @@ export type PairedNodeWorkerHost = {
   waitForInvokes(): Promise<void>;
   stopPluginCommands(): Promise<void>;
   waitForWorkersIdle(): Promise<void>;
-  installedBundleDirectory(bundleHash: string): Promise<string>;
   stop(): Promise<void>;
 };
 
@@ -889,25 +887,6 @@ export async function createPairedNodeWorkerHost(
           ? true
           : undefined;
       });
-    },
-    async installedBundleDirectory(bundleHash) {
-      const namespaces = await fs.readdir(nodeHostRoot, { withFileTypes: true });
-      const matches: string[] = [];
-      for (const entry of namespaces) {
-        if (!entry.isDirectory()) {
-          continue;
-        }
-        const candidate = path.join(nodeHostRoot, entry.name, "bundles", bundleHash);
-        try {
-          if ((await fs.stat(candidate)).isDirectory()) {
-            matches.push(candidate);
-          }
-        } catch {}
-      }
-      if (matches.length !== 1) {
-        throw new Error(`expected one proof-owned installed bundle, found ${matches.length}`);
-      }
-      return matches[0]!;
     },
     async stop() {
       closing = true;

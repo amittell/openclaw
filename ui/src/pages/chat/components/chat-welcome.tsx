@@ -156,6 +156,13 @@ export function ChatWelcome(
                         class="agent-chat__recent"
                         onClick={() => props.onOpenSession?.(row.key)}
                       >
+                        <Show when={row.unread}>
+                          <span
+                            class="session-unread-dot"
+                            role="img"
+                            aria-label={t("sessionsView.unread")}
+                          />
+                        </Show>
                         <span class="agent-chat__recent-name">{row.name}</span>
                         <Show when={row.subtitle}>
                           {(subtitle) => <span class="agent-chat__recent-sub">{subtitle()}</span>}

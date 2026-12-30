@@ -209,7 +209,6 @@ export function createGitHubPublishTool(
         return guidedResult(
           githubActionGuidance.readiness,
           readiness.custody.kind === "unbound_workspace" &&
-            readiness.remedies.length === 0 &&
             !input.publishingSessionKey &&
             publicationAvailable &&
             workspacePreparationAvailable

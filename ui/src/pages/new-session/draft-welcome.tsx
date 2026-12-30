@@ -7,6 +7,7 @@ import { useOptionalApplication } from "../../lib/reactive/context.ts";
 import { projectSessionList } from "../../lib/reactive/domain-capabilities.ts";
 import { i18nRevision } from "../../lib/reactive/i18n.ts";
 import { createParkedProjection } from "../../lib/reactive/parked-projection.ts";
+import { projectOwner } from "../../lib/reactive/projection.ts";
 import type { SessionCapability } from "../../lib/sessions/session-capability.ts";
 import {
   parseAgentSessionKey,
@@ -29,6 +30,8 @@ export function DraftWelcome(props: {
   const source = createMemo(() => props.sessions);
   const application = useOptionalApplication();
   const gateway = application && projectGateway(application.gateway);
+  const attention =
+    application && projectOwner(application.sidebarAttention, (owner) => owner.entries);
   const memberWelcome = createMemberWelcomeSlot(() => application);
   const options = () => memberWelcome.options(props.options);
   const scope = createMemo(
@@ -105,6 +108,7 @@ export function DraftWelcome(props: {
       (list ?? roster()?.read())?.result,
       selected.sessionKey,
       selected.defaultAgentId,
+      attention?.read(),
     );
   }, presented);
   return (

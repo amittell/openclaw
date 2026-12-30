@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { renderSolidColorPngBase64 } from "../../test/helpers/live-image-probe.js";
+import { renderMarkedColorPngBase64 } from "../../test/helpers/live-image-probe.js";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { resolveAgentDir } from "../agents/agent-scope.js";
 import { acquireAgentRunPreparedModelRuntime } from "../agents/prepared-model-runtime.js";
@@ -179,7 +179,10 @@ describe.skipIf(routes.length === 0)("registered Decision live flow", () => {
               expect(usage?.outputTokens).toBe(0);
               logUsage(scenario.route, model, usage);
             }
-            const png = Buffer.from(renderSolidColorPngBase64({ r: 255, g: 0, b: 0 }), "base64");
+            const png = Buffer.from(
+              renderMarkedColorPngBase64({ r: 255, g: 0, b: 0 }, { r: 0, g: 0, b: 255 }),
+              "base64",
+            );
             for (const format of ["png", "jpeg", "webp"] as const) {
               const image = await createImageProcessor().encode(png, { format });
               const batch: DecisionBatchV2 = {
@@ -220,20 +223,14 @@ describe.skipIf(routes.length === 0)("registered Decision live flow", () => {
               const { answers, usage, model } = outcome.result;
               expect(outcome.provenance.providerId).toBe(plugin);
               expect(model).toBe(modelId);
-              const { red, intensity, color } = answers;
-              const imageDetails = JSON.stringify({
-                format,
-                probabilityTrue: red?.type === "boolean" ? red.probabilityTrue : undefined,
-                score: intensity?.type === "score" ? intensity.score : undefined,
-                redChoiceProbability:
-                  color?.type === "choice" ? color.probabilities?.red : undefined,
-              });
-              expect(answers.color, imageDetails).toMatchObject({ type: "choice", choice: "red" });
+              expect(answers.color).toMatchObject({ type: "choice", choice: "red" });
+              const red = answers.red;
+              const intensity = answers.intensity;
               if (red?.type !== "boolean" || intensity?.type !== "score") {
                 throw new Error("Image Decision is missing its Boolean or Score answer");
               }
-              expect(red.probabilityTrue, imageDetails).toBeGreaterThan(0.5);
-              expect(intensity.score, imageDetails).toBeGreaterThan(1);
+              expect(red.probabilityTrue).toBeGreaterThan(0.5);
+              expect(intensity.score).toBeGreaterThan(1);
               expect(usage?.inputTokens).toBeGreaterThan(0);
               expect(usage?.outputTokens).toBe(0);
               logUsage(image.mimeType, model, usage);

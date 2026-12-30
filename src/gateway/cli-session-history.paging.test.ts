@@ -250,6 +250,34 @@ it.each([
   },
 );
 
+it("does not count empty Claude thinking steps towards a page or send their signatures", async () => {
+  await withPagingHistory("cli-empty-thinking", async (fixture) => {
+    const step = (uuid: string, ...content: Record<string, unknown>[]) =>
+      JSON.stringify({
+        type: "assistant",
+        uuid,
+        timestamp: new Date(1000).toISOString(),
+        message: { role: "assistant", content },
+      });
+    const rows = [
+      native("older"),
+      step("thought", { type: "thinking", thinking: "Check.", signature: "opaque" }),
+      step(
+        "empty",
+        { type: "thinking", thinking: "", signature: "opaque" },
+        { type: "redacted_thinking", data: "opaque" },
+      ),
+      native("answer", undefined, 2000),
+    ];
+    await fs.writeFile(fixture.filePath, rows.join("\n"));
+    const { messages } = await fixture.owner.run(fixture.target.database, () =>
+      readNativePage(historyParams(fixture, fixture.homeDir, 2), fixture.readers),
+    );
+    expect(messages.map(readChatHistoryMessageId)).toEqual(["thought", "empty", "answer"]);
+    expect(JSON.stringify(messages)).not.toContain("opaque");
+  });
+});
+
 it("pages past native interrupts without consuming an identical canonical human turn", async () => {
   await withPagingHistory("cli-interrupts", async (fixture) => {
     const { scope, entry, readers, filePath, homeDir } = fixture;
@@ -323,20 +351,6 @@ it("keeps unrelated local bodies out of the Claude index without losing shared t
     expect(index.count).toBe(3);
     const pageSize = Number(database.prepare("PRAGMA page_size").get()?.page_size);
     expect((pages() - initial) * pageSize).toBeLessThan(128 * 1024);
-  } finally {
-    index.close();
-  }
-});
-
-it("matches shared Claude turns when local rows arrive first", () => {
-  const index = new CliSessionHistoryIndex();
-  try {
-    const shared = { role: "assistant", content: "Shared answer", timestamp: 2 };
-    index.appendLocal([{ seq: 1, message: shared }]);
-    index.appendImported(shared);
-    index.finish();
-    expect(index.rows(0, 1).map((row) => row.local_seq)).toEqual([1]);
-    expect(index.count).toBe(1);
   } finally {
     index.close();
   }

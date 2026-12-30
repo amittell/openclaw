@@ -3093,6 +3093,7 @@ create_or_update_github_release() { record draft; }
 dispatch_workflow() { record "dispatch:$*"; printf '404\\n'; }
 wait_for_run() {
   record "wait:$1:\${4:-terminal}:\${5:-true}"
+  if [[ "\${6:-false}" == true ]]; then record "drain:$1"; fi
   local result=0
   case "$1" in
     plugin-npm-release.yml) result="\${MOCK_PLUGIN_NPM_RESULT:-0}" ;;
@@ -3640,7 +3641,6 @@ function runFullReleaseChildDispatch(
     ALLOW_UNRELEASED_CHANGELOG: "false",
     ARTIFACT_STAGE: child.kind.replace("artifact-", ""),
     ARTIFACT_DISPATCH_ID: `full-release-validation-77-2-${child.kind}`,
-    BETA2_HOSTED: "false",
     CANDIDATE_ARTIFACT_JSON: "",
     CANDIDATE_REQUEST_JSON: '{"targetSha":"' + "b".repeat(40) + '"}',
     CHILD_WORKFLOW_KIND: child.kind,
@@ -6845,6 +6845,8 @@ render_github_release_notes() { cp "$2" "$1"; printf '%s\\n' '{"verificationIncl
       const events = fixture.events();
       expect(events).toContain("wait:plugin-clawhub-release.yml:terminal:" + approve);
       expect(events).toContain("wait:plugin-clawhub-new.yml:terminal:" + approve);
+      expect(events.includes("drain:plugin-clawhub-release.yml")).toBe(!approve);
+      expect(events).not.toContain("drain:plugin-clawhub-new.yml");
       expect(events.some((event) => event.includes("openclaw-npm-release.yml"))).toBe(false);
       expect(events.some((event) => event.includes("plugin-npm-release.yml"))).toBe(false);
       expect(events.some((event) => event.startsWith("verify:"))).toBe(false);
@@ -9550,28 +9552,6 @@ test "$package_manager" = "pnpm@12.1.0"
       }
     }
   });
-
-  it.each(["", "release-runners"])(
-    "sizes npm dependency checks separately from the build (group=%s)",
-    (releaseRunnerGroup) => {
-      const dependencies = workflowJob(OPENCLAW_NPM_PREFLIGHT_WORKFLOW, "check_dependencies_npm");
-      const build = workflowJob(OPENCLAW_NPM_PREFLIGHT_WORKFLOW, "prepare_openclaw_npm");
-      const runner = (labels: string) =>
-        releaseRunnerGroup ? { group: releaseRunnerGroup, labels } : labels;
-      for (const [runnerBackend, useGithubHostedRunners, label] of [
-        ["boat", false, "boat-large"],
-        ["boat", true, "ubuntu-24.04"],
-        ["github", false, "ubuntu-24.04"],
-        ["blacksmith", false, "blacksmith-8vcpu-ubuntu-2404"],
-      ] as const) {
-        const context = { runnerBackend, releaseRunnerGroup, useGithubHostedRunners };
-        expect(evaluateWorkflowRunner(dependencies["runs-on"], context)).toEqual(runner(label));
-        expect(evaluateWorkflowRunner(build["runs-on"], context)).toEqual(
-          runner(label === "boat-large" ? "boat-xlarge" : label),
-        );
-      }
-    },
-  );
 
   it.each(["true", "false"])(
     "routes npm preflight runners per dispatch (hosted=%s) through declared artifact inputs",
@@ -14394,7 +14374,6 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
       '-f skip_package_telegram_e2e="$SKIP_PACKAGE_TELEGRAM_E2E"',
     );
     expect(dispatchStep.env).toEqual({
-      BETA2_HOSTED: expect.any(String),
       CHILD_WORKFLOW_KIND: "npm-telegram",
       CHILD_WORKFLOW_REF: "${{ github.ref_name }}",
       GH_TOKEN: "${{ github.token }}",

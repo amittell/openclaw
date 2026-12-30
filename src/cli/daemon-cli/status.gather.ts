@@ -480,8 +480,6 @@ async function gatherDaemonStatusImpl(
     !checkSchemaBeforeProbe &&
     publishedCrashes === undefined
   ) {
-    // The managed Gateway may still own offline maintenance before RPC comes up.
-    // Recheck ownership and repeat the full inspection within the original probe budget.
     if (
       opts.requireRpc &&
       serviceTargetsProbe &&

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GATEWAY_OWNER_PROFILE_ID } from "../../packages/gateway-protocol/src/schema/users.js";
 import type { AdmittedRunOperatorAuthority } from "../agents/admitted-run-context.js";
 import { createOperationalRunInstanceRef } from "../agents/operational-run-instance.js";
@@ -32,7 +32,7 @@ vi.mock("../config/sessions/session-delivery-generation.js", async (importOrigin
 }));
 
 const { admitScheduledOccurrence } = await import("./execution-context-admission.js");
-const { clearCronJobActive, markCronJobActive } = await import("./active-jobs.js");
+const { markCronJobActive, resetCronActiveJobs } = await import("./active-jobs.js");
 const { prepareCronRunAdmission } = await import("./run-admission.js");
 const { readScheduledMemoryParent, readScheduledToolTargets, resolveScheduledRunMemoryReceipt } =
   await import("./execution-context-registry.js");
@@ -88,6 +88,8 @@ beforeEach(() => {
   generationRelease.mockReset();
   generationAssert.mockReset();
 });
+
+afterEach(resetCronActiveJobs);
 
 const LINKED_JOB = {
   owner: { agentId: "main", sessionKey: PARENT_KEY, accountId: "default" },
@@ -270,13 +272,16 @@ describe("admitScheduledOccurrence", () => {
           trigger: "cron",
         });
         try {
-          expect((await occurrence.mint({ ...RUN, cfg: roles })).result).toMatchObject(expected);
-          if (expected.status !== "fail") {
+          const admitted = occurrence.admitRequester({ agentId: "main" });
+          if (expected.status === "fail") {
+            await expect(admitted).rejects.toThrow('agent "main"');
+          } else {
+            await expect(admitted).resolves.toBeUndefined();
             expect(marker?.operatorProfileId).toBe(profile.id);
           }
+          expect((await occurrence.mint({ ...RUN, cfg: roles })).result).toMatchObject(expected);
         } finally {
           occurrence.release();
-          clearCronJobActive(stored.id, marker);
         }
       }
     }));
@@ -352,7 +357,6 @@ describe("admitScheduledOccurrence", () => {
           }
         } finally {
           occurrence.release();
-          clearCronJobActive(stored.id, marker);
         }
       }
     }));
@@ -620,7 +624,7 @@ describe("occurrence pause", () => {
     expect(prepareSessionGenerationFacts).not.toHaveBeenCalled();
   });
 
-  it("pauses when the parent's bound worktree is gone", async () => {
+  it("binds a run to its parent when the worktree needs restoring", async () => {
     readSessionEntryInWorker.mockResolvedValue({
       sessionId: "parent-session",
       lifecycleRevision: "rev-1",
@@ -628,10 +632,10 @@ describe("occurrence pause", () => {
       spawnedCwd: "/nonexistent/openclaw-test-worktree",
     });
     const occurrence = await admit(linked);
-    expect(occurrence.pause).toEqual({
-      reason: "worktree-missing",
-      parentSessionKey: PARENT_KEY,
-      worktreePath: "/nonexistent/openclaw-test-worktree",
+    expect(occurrence.pause).toBeUndefined();
+    expect(occurrence.childParent?.binding).toMatchObject({
+      sessionKey: PARENT_KEY,
+      entry: { spawnedCwd: "/nonexistent/openclaw-test-worktree" },
     });
     occurrence.release();
   });

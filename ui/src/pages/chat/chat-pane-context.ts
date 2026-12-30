@@ -265,8 +265,8 @@ export abstract class ChatPaneContext extends ChatPaneLifecycle {
           : undefined,
       onApprovalDecision:
         overlays && visible
-          ? (approvalId: string, decision: ExecApprovalDecision, ...note: [string?]) =>
-              overlays.decideApproval(decision, approvalId, inlineApproval ?? undefined, ...note)
+          ? (approvalId: string, decision: ExecApprovalDecision) =>
+              overlays.decideApproval(decision, approvalId, inlineApproval ?? undefined)
           : undefined,
     };
   }
@@ -416,6 +416,7 @@ export abstract class ChatPaneContext extends ChatPaneLifecycle {
         state.chatSessionApprovalQueue = [];
         state.chatSessionApprovalReplay = undefined;
         state.guardianNotices = [];
+        state.pendingHistoryNotice = null;
         state.chatContextHandoff = null;
         state.providerPolicyNotice = null;
         this.resetSessionPullRequests();

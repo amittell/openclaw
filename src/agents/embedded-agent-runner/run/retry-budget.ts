@@ -1,3 +1,4 @@
+import type { ConversationScribeWork } from "../../knowledge-conversation-scribe.js";
 import type { EmbeddedRunFailureSignal } from "../result.types.js";
 
 export type RunRetryKind = "progress_continuation" | "recovery";
@@ -34,11 +35,12 @@ export function recordRunRetry(budget: RunRetryBudget, kind: RunRetryKind): void
 type CronExecExitReceipt = { readonly succeeded: boolean };
 
 export type RunModelWorkState = {
+  conversationScribe?: ConversationScribeWork;
   hasModelWork: boolean;
   // Only a typed cron denial survives model retries and fallback, not the attempt's other errors.
   pendingCronExecDenial?: EmbeddedRunFailureSignal;
   trackCronExecExit?: (id: string) => CronExecExitReceipt | undefined;
-  cronExecRecoverySessions?: Map<string, CronExecExitReceipt | undefined>;
+  cronExecRecoveryReceipts?: Set<CronExecExitReceipt>;
 };
 
 export type ProviderRetryState = RunModelWorkState & {

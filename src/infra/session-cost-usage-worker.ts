@@ -353,8 +353,12 @@ export async function executeUsageCostWorker(
       }),
     );
   const isCacheStore = (marker: SqliteSessionFileMarker) => {
-    const database = target(marker.agentId, marker.storePath);
-    return database.path === cacheDatabase.path && database.agentId === cacheDatabase.agentId;
+    const database = input.stores.find(
+      (entry) => entry.agentId === marker.agentId && entry.storePath === marker.storePath,
+    )?.database;
+    return (
+      database && database.path === cacheDatabase.path && database.agentId === cacheDatabase.agentId
+    );
   };
   if (operation.kind === "latency") {
     return readCacheOrEmpty(
@@ -591,11 +595,10 @@ export async function executeUsageCostWorker(
   );
   const supersededArchiveKey = archiveIndex?.currentKey;
   const archiveUpdates =
-    usesSqliteUsageTables && supersededArchiveKey
+    usesSqliteUsageTables && archiveIndex
       ? operation.sessionFiles
         ? await readCacheOrEmpty(
-            (db) =>
-              readSessionUsageArchiveUpdatesInDatabase(db, supersededArchiveKey, checkProgress),
+            (db) => readSessionUsageArchiveUpdatesInDatabase(db, archiveIndex, checkProgress),
             () => new Map<string, number>(),
           )
         : fullRefreshSqlite?.nonSqliteUpdates

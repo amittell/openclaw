@@ -38,7 +38,7 @@ import { CLI_STREAM_JSON_OUTPUT_LIMITS } from "../cli-output-stream-limits.js";
 import { createCliJsonlStreamingParser } from "../cli-output-stream.js";
 import { formatCliOutputError, parseCliOutput } from "../cli-output.js";
 import { EMBEDDED_RUN_LANE_TIMEOUT_GRACE_MS } from "../embedded-agent-runner/run/lane-runtime.js";
-import { FailoverError, resolveFailoverStatus } from "../failover-error.js";
+import type { FailoverError } from "../failover-error.js";
 import { classifyFailoverReason } from "../failover/classify.js";
 import { CLI_PARTIAL_OUTPUT_REJECTED_ERROR_CODE } from "../failover/error.js";
 import { applyPluginTextReplacements } from "../plugin-text-transforms.js";
@@ -57,6 +57,7 @@ import {
   resolveCliResumeAtError,
 } from "./exit-error.js";
 import { withCliExitUsage } from "./exit-usage.js";
+import { isBundledClaudeCliBackend } from "./helpers.js";
 import { cliBackendLog, formatCliBackendOutputDigest } from "./log.js";
 import type { createClaudeCliModelCallDiagnostics } from "./model-call-diagnostics.js";
 import { rememberNativeReplyPrompt } from "./native-session-system-prompt.js";
@@ -163,13 +164,7 @@ export async function executeCliProcess(params: {
       : reason === "context_overflow"
         ? "cli_context_overflow"
         : outputErrorContext.classifyErrorCode?.(output.errorText);
-    return new FailoverError(message, {
-      reason,
-      provider: outputErrorContext.provider,
-      model: outputErrorContext.model,
-      sessionId: outputErrorContext.sessionId,
-      lane: outputErrorContext.lane,
-      status: resolveFailoverStatus(reason),
+    return createCliFailoverError(message, reason, failoverContext, {
       code,
       rawError: output.errorText,
     });
@@ -430,7 +425,11 @@ export async function executeCliProcess(params: {
     });
   const onLaunch = runParams.beforePrompt ? signalSpawn : undefined;
   const assertLaunchCurrent = onLaunch ? runParams.assertCurrent : undefined;
-  if (!onLaunch) {
+  const signalOnActivation =
+    !onLaunch &&
+    params.useManagedClaudeLiveSession &&
+    isBundledClaudeCliBackend(context.backendResolved);
+  if (!onLaunch && !signalOnActivation) {
     signalSpawn();
   }
   const interruptedOutput = () => {
@@ -557,8 +556,11 @@ export async function executeCliProcess(params: {
           ? {
               liveSession: {
                 requiredGeneration: requiredLiveGeneration,
-                onProcessReused: () => {
-                  reusedLiveProcess = true;
+                onProcessActivated: (reused) => {
+                  reusedLiveProcess = reused;
+                  if (signalOnActivation) {
+                    signalSpawn();
+                  }
                 },
               },
             }

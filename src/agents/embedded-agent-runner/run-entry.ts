@@ -54,6 +54,7 @@ import {
   EMBEDDED_CYBER_FAILOVER_TRIGGER_CODE,
   isEmbeddedCyberFailoverTargetUsable,
   isReplaySafeEmbeddedOpenAiCyberRefusal,
+  isReplaySafeEmbeddedProviderRefusal,
   recordEmbeddedCyberFailoverTargetUnavailable,
   resolveEmbeddedCyberFailoverConfig,
 } from "./embedded-cyber-failover.js";
@@ -310,6 +311,15 @@ async function runEmbeddedAgentEntryInternal<T extends EmbeddedAgentRunResult>(
       : prepare());
     preparedHarnessRuntimes.add(key);
   };
+  const hasDeliveredOutput = () => {
+    const evidence = readChannelDeliveryEvidence?.();
+    return (
+      evidence !== undefined &&
+      (evidence.hasDirectlySentBlockReply ||
+        evidence.hasBlockReplyPipelineOutput ||
+        evidence.hasRetryBlockedDelivery)
+    );
+  };
   const canFallback = committedSideEffect
     ? () => !committedSideEffect()
     : readChannelDeliveryEvidence
@@ -328,12 +338,7 @@ async function runEmbeddedAgentEntryInternal<T extends EmbeddedAgentRunResult>(
           if (runContext?.transcriptContinuation) {
             return true;
           }
-          const evidence = readChannelDeliveryEvidence();
-          return (
-            !evidence.hasDirectlySentBlockReply &&
-            !evidence.hasBlockReplyPipelineOutput &&
-            !evidence.hasRetryBlockedDelivery
-          );
+          return !hasDeliveredOutput();
         }
       : undefined;
   const hasCommittedSideEffect = canFallback ? () => !canFallback() : undefined;
@@ -679,6 +684,14 @@ async function runEmbeddedAgentEntryInternal<T extends EmbeddedAgentRunResult>(
             }
             attempted = result.meta.providerStarted === false ? undefined : result.meta.agentMeta;
             completedCandidates.push(result.meta.agentMeta);
+            if (
+              runContext?.transcriptContinuation &&
+              result.meta.providerRefusalHandoff &&
+              isReplaySafeEmbeddedProviderRefusal(result) &&
+              !hasDeliveredOutput()
+            ) {
+              runContext.transcriptContinuation = undefined;
+            }
             const classification = classifyResult(result);
             if (classification) {
               candidateErrorTranscripts.set(result, assistantErrorTranscript.snapshot());

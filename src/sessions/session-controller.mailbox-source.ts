@@ -52,15 +52,17 @@ export function isSessionControllerSourceQueued(input: SessionControllerInput): 
   return input.phase === "preparing" || input.phase === "waiting" || input.phase === "injecting";
 }
 
-export function hasEarlierWaitingInput(input: SessionControllerInput): boolean {
+export function hasEarlierWaitingInput(input: SessionControllerInput, fromPerson = false): boolean {
   return input.mailbox.entries.some(
     (earlier) =>
       earlier.sequence < input.sequence &&
       isSessionControllerSourceQueued(earlier) &&
       !earlier.claim &&
+      !earlier.injection?.submitted &&
       !earlier.injection?.accepted &&
       !earlier.retirementRequested &&
-      !earlier.abortSignal.aborted,
+      !earlier.abortSignal.aborted &&
+      (!fromPerson || (earlier.fromPerson ?? earlier.phase !== "waiting")),
   );
 }
 
@@ -79,6 +81,33 @@ export function settleSessionControllerSourceInjectionOrder(
 ): void {
   input.injectionAttempted = true;
   input.injectionOrder.settle(consumed);
+}
+
+const publishedTurns = new WeakSet<SessionControllerInput>();
+
+export function publishSessionControllerTurn(
+  input: SessionControllerInput,
+  reason: "mailbox" | "agent.input.queued" = "mailbox",
+): void {
+  if (
+    input.sourceAdapter?.projectSessionActive === false ||
+    publishedTurns.has(input) ||
+    input.retirementRequested ||
+    input.abortSignal.aborted
+  ) {
+    return;
+  }
+  publishedTurns.add(input);
+  const publish = (reasonToPublish: string) =>
+    emitSessionLifecycleEvent({
+      sessionKey: input.mailbox.key,
+      agentId: input.target?.agentId,
+      reason: reasonToPublish,
+      scope: "runtime",
+    });
+  const settled = () => publish("mailbox");
+  void input.settlement.promise.then(settled, settled);
+  publish(reason);
 }
 
 export function notifySessionControllerInputSteering(input: SessionControllerInput): void {
@@ -279,6 +308,7 @@ export function beginSessionControllerSourceInjection(
     },
     submitted() {
       if (started && !finished && input.injection === pending) {
+        pending.submitted = true;
         input.injectionOrder.submit();
       }
     },
@@ -308,12 +338,7 @@ export function updateSessionControllerSourcePolicy(
   requestedPolicy: QueueSettings,
 ): void {
   const assertConfigurable = () => {
-    if (
-      input.phase === "consumed" ||
-      input.retirementRequested ||
-      input.injection ||
-      input.withdrawalHolds
-    ) {
+    if (input.phase === "consumed" || input.retirementRequested || input.injection) {
       throw new Error("Source policy is no longer configurable");
     }
     input.abortSignal.throwIfAborted();

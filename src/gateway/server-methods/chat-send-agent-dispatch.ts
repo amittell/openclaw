@@ -21,6 +21,7 @@ import {
   bindReplySourcePreparationRetry,
 } from "../../auto-reply/reply/reply-source-binding.js";
 import { isInternalSourceReplyChannel } from "../../auto-reply/reply/source-reply-delivery-mode.js";
+import { readMessageWorkContext } from "../../chat/work-context.js";
 import { amendSessionFailureNotice } from "../../config/sessions/session-run-failure-notice.js";
 import { describeTranscriptCorrectionFailure } from "../../config/sessions/session-transcript-cold-error.js";
 import { reserveAgentTerminalEvent } from "../../infra/agent-events.js";
@@ -42,6 +43,7 @@ import {
   isRpcSourceRegistered,
 } from "../../sessions/session-controller.rpc-sources.js";
 import { getOperationBackendRunIds } from "../../sessions/session-controller.state.js";
+import { isPersonInput } from "../../sessions/session-participant-input.js";
 import { getUserTurnTranscriptAdmissionOwner } from "../../sessions/user-turn-transcript-admission.js";
 import { withCurrentUserTurnInput } from "../../sessions/user-turn-transcript-runtime-context.js";
 import { extractTextFromChatContent } from "../../shared/chat-content.js";
@@ -59,7 +61,10 @@ import { broadcastChatDelta } from "./chat-broadcast.js";
 import { projectChatCommandDisplay } from "./chat-command-display.js";
 import type { StartChatDispatchParams } from "./chat-send-agent-dispatch.types.js";
 import { scheduleChatDashboardSessionTitle } from "./chat-send-background.js";
-import { readChatSendReplyPayload } from "./chat-send-command-replies.js";
+import {
+  readChatSendReplyPayload,
+  type DeliveredChatSendReply,
+} from "./chat-send-command-replies.js";
 import { bindChatSendCompletedTurn } from "./chat-send-completed-turn.js";
 import { createChatSendDashboardReadAdmission } from "./chat-send-dashboard-authority.js";
 import {
@@ -139,7 +144,7 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
   const { beginCapturedMessageInjection, replyContextFieldsPromise } = injection;
   let messageInjectionAttempt: Awaited<ReturnType<typeof beginCapturedMessageInjection>>;
 
-  const titleTurn = createDeferredCore();
+  const titleTurn = createDeferredCore<readonly DeliveredChatSendReply[]>();
 
   let agentRunStarted = false;
   let replyDispatchRun: ReplyDispatchRun | undefined;
@@ -340,9 +345,10 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
     assertDashboardReadCurrent,
   });
   const phase = diagnostics.scope("dispatch");
-  const titleScope = { agentId, cfg, context, sessionKey };
-  if (userTurn.titleInput) {
-    void userTurn.titleInput.then(({ anchor, message }) => {
+  const titleScope = { agentId, cfg, context, sessionKey, trackTitle: params.trackTitle };
+  const titleInput = userTurn.titleInput;
+  if (titleInput) {
+    void titleInput.then(({ anchor, message }) => {
       if (anchor.sessionKey !== sessionKey) {
         return;
       }
@@ -358,24 +364,29 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
           return attachment ? [{ mimeType: contentType, content: attachment.content }] : [];
         }) ?? [];
       const rawMessage =
+        readMessageWorkContext(message)?.text ??
         extractTextFromChatContent(message.content, {
           joinWith: "\n",
           normalizeText: (text) => text,
-        }) ?? "";
+        }) ??
+        "";
       scheduleChatDashboardSessionTitle(
         {
           ...titleScope,
           admittedSessionId: anchor.sessionId,
+          confirmedRecording: Boolean(message["__openclaw"]?.chatSendRuntime?.recordingRevision),
           storePath: anchor.storePath,
           request: { rawMessage, normalizedAttachments },
         },
         titleTurn.promise,
+        anchor,
       );
     });
-  } else {
+  } else if (titleInput !== null) {
     scheduleChatDashboardSessionTitle(
       { ...titleScope, admittedSessionId, storePath, request },
       titleTurn.promise,
+      userTurnRecorder.getAdmissionReceipt(),
     );
   }
   const dispatch = replyDispatch
@@ -492,7 +503,7 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
               !p.queueMode &&
               input.steer?.timing === "after-tool" &&
               input.policy.mode === "steer" &&
-              hasEarlierWaitingInput(input);
+              hasEarlierWaitingInput(input, isPersonInput(ctx));
             return dispatchInboundMessageWithProjectedDispatcher({
               ctx,
               cfg,
@@ -821,14 +832,6 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
               entry: {
                 ts: Date.now(),
                 ok: !hasTerminalAgentError,
-                ...(admission.sourceRef.adapter.workerAssignment &&
-                  agentRunStarted &&
-                  !runtimeFailed &&
-                  !runtimeCancelled &&
-                  !hasTerminalAgentError &&
-                  !queuedFollowup.isSteered() && {
-                    workerResult: admission.sourceRef.adapter.workerAssignment,
-                  }),
                 payload: hasTerminalAgentError
                   ? {
                       runId: clientRunId,
@@ -881,7 +884,7 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
     try {
       await dispatch;
     } finally {
-      titleTurn.resolve();
+      titleTurn.resolve(replyDispatch.deliveredReplies);
       await dispatchErrorLifecycle.finalize();
       emitSessionsChanged(
         context,

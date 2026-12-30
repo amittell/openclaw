@@ -10,7 +10,6 @@ export {
   safePathSegmentHashed,
 } from "@openclaw/fs-safe/advanced";
 
-// Both target discovery and the transaction can create the staging parent.
 export function describeInstallStagingOverlap(
   sourceDir: string | undefined,
   parent: string,
@@ -47,6 +46,8 @@ export function packageNameMatchesId(packageName: string, id: string): boolean {
 }
 
 export const INSTALL_TRANSACTION_DIR_PREFIX = ".openclaw-install-";
+export const INSTALL_STAGE_DIR_PREFIX = `${INSTALL_TRANSACTION_DIR_PREFIX}stage-`;
+export const INSTALL_ROLLBACK_DIR_PREFIX = `${INSTALL_TRANSACTION_DIR_PREFIX}rollback-`;
 
 export const INSTALL_BASE_CHANGED_ERROR_MESSAGE = "install base directory changed during install";
 

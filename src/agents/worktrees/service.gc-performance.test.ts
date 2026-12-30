@@ -871,10 +871,11 @@ describe("worktree Git maintenance", () => {
       expect(writes()).toBe(1);
       expect(await packNames(repo)).toEqual(original);
 
-      const other = await addPackGroup(repo, ["other-a", "other-b"], !promisor);
-      objects.push(...other.objects);
+      // Test fold deferral and retry independently of the per-pass retirement budget.
       using retirementClock = vi.spyOn(performance, "now");
       retirementClock.mockReturnValue(0);
+      const other = await addPackGroup(repo, ["other-a", "other-b"], !promisor);
+      objects.push(...other.objects);
       clock.mockReturnValue(now + WORKTREE_GC_INTERVAL_MS);
       await timer.advanceTo(WORKTREE_GC_INTERVAL_MS);
       await timer.advanceBy(0);
@@ -1007,10 +1008,15 @@ describe("worktree Git maintenance", () => {
       [ordinary, promisor].map(({ packs }) => packs.map((stem) => `${stem}.pack`).toSorted()),
     );
     expect(await packNames(repo)).toEqual(original);
-    using retirementClock = vi.spyOn(performance, "now");
-    retirementClock.mockReturnValue(0);
-    const retried = await maintenancePass(maintain, { retryDeferred: true });
-    expect(retried.issues).toEqual([]);
+    trackRetirement(repo);
+    // Each group can yield after retiring its first input, then resume on the next pass.
+    for (const pass of original.keys()) {
+      const retried = await maintenancePass(maintain, { retryDeferred: true });
+      expect(retried.issues, `retirement pass ${pass + 1}`).toEqual([]);
+      if (retried.gitMaintenance?.packsAfter === 2) {
+        break;
+      }
+    }
     expect(await packNames(repo)).toHaveLength(2);
     expect(await objectTypes(repo, [...ordinary.objects, ...promisor.objects])).toBe(
       "blob\nblob\nblob\nblob",

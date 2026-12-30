@@ -30,7 +30,6 @@ import {
 } from "../../../sessions/user-turn-transcript.js";
 import { readModelPromptProjection } from "../../../sessions/user-turn-transcript.message.js";
 import { CONTEXT_OVERFLOW_ERROR_MESSAGE } from "../../../shared/assistant-error-format.js";
-import { HISTORY_SUMMARY_FAILED_MESSAGE } from "../../../shared/run-failure-notice.js";
 import { loadBundledPluginFacade } from "../../../test-utils/bundled-plugin-public-surface.js";
 import {
   registerProviderPlugin,
@@ -409,6 +408,7 @@ async function fixture(
     replayCurrentTranscript?: true | "with_tool_failure_instruction";
     beforeBoundaryCompaction?: () => Promise<string>;
     projectedHistory?: true;
+    shortenedHistory?: true;
     onFallbackRequested?: Parameters<
       typeof createRequestBoundaryCompaction
     >[0]["onFallbackRequested"];
@@ -477,6 +477,7 @@ async function fixture(
   const withTranscriptWrite = <T>(write: () => Promise<T>) =>
     withSessionManagerWrite(sessionManager, write);
   const onCompacted = vi.fn();
+  const onHistoryOmitted = vi.fn(async () => {});
   const boundary = options.compactBeforeRequest
     ? options.compactBeforeRequest(session)
     : options.boundary === false
@@ -492,11 +493,13 @@ async function fixture(
           reserveTokens: settingsManager.getCompactionReserveTokens(),
           isToolBoundarySafe: options.isToolBoundarySafe ?? (() => options.toolSafe ?? true),
           projectedHistory: options.projectedHistory,
+          shortenedHistory: options.shortenedHistory,
           runId: "warm-run",
           timeoutMs: options.timeoutMs ?? 30_000,
           assertActive: () => {},
           withTranscriptWrite,
           onCompacted,
+          onHistoryOmitted,
           onFallbackRequested: options.onFallbackRequested,
           summaryHandOff: options.summaryHandOff,
           ...(options.beforeBoundaryCompaction
@@ -577,6 +580,7 @@ async function fixture(
     events,
     onModelRequest,
     onCompacted,
+    onHistoryOmitted,
     submit,
     prepareRequest,
   };
@@ -792,6 +796,7 @@ describe("history guard compaction at the request boundary", () => {
       const f = await run(history);
       for (let turn = 0; turn < 20; turn++) {
         await appendTurn(history, index++);
+        f.session.agent.state.messages = history.buildSessionContext().messages;
         try {
           await f.prepareRequest(100);
         } catch (error) {
@@ -803,7 +808,9 @@ describe("history guard compaction at the request boundary", () => {
       expect(completedCompactions(f.events)[0]).not.toHaveProperty("outcome.qualityDegraded");
       expect(requests).toHaveLength(slice + 1);
       for (let marker = firstMarker; marker < index; marker++) {
-        expect(JSON.stringify(requests[slice])).toContain(`rolling history marker ${marker}`);
+        expect(JSON.stringify(requests[slice]!.messages.slice(0, -1))).toContain(
+          `"rolling history marker ${marker}"`,
+        );
       }
       history = await open(scope);
       expect(
@@ -813,6 +820,82 @@ describe("history guard compaction at the request boundary", () => {
     }
     expect(requests).toHaveLength(3);
     expect(requests.every(isSummaryRequest)).toBe(true);
+  });
+
+  it("summarizes the live chat when only its stored size trips the guard", async () => {
+    const limits = { maxBytes: 65_536, maxEvents: 1_000 };
+    const { scope, writer } = await stored();
+    for (let i = 0; i < 4; i++) {
+      await appendTurn(writer, i);
+    }
+    await writer.appendMessageAsync({
+      role: "user",
+      content: [
+        { type: "text", text: "Look at this" },
+        { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+      ],
+      timestamp: 4,
+    });
+    await writer.appendMessageAsync(createAssistant(guardModel, "seen", "stop", 100));
+    await writer.appendCustomEntryAsync("large-metadata", { text: "x".repeat(56_000) });
+    const manager = await open(scope, limits);
+    expect(manager.getHistoryGuardPressure(limits)).toEqual({
+      shouldCompact: true,
+      historyDropped: false,
+    });
+    const f = await fixture({
+      history: manager,
+      initialHistoryGuard: true,
+      model: { ...guardModel, input: ["text", "image"] },
+      contextTokenBudget: 128_000,
+      settingsManager: settings(),
+    });
+    replies = ["summary", "done"];
+    await expect(f.prepareRequest(100)).rejects.toMatchObject({
+      name: "RequestBoundaryCompactedSignal",
+    });
+    expect(requests).toHaveLength(1);
+    const sent = expectDefined(requests[0], "summary request");
+    expect(isSummaryRequest(sent)).toBe(true);
+    expect(JSON.stringify(sent.messages)).toContain("aW1hZ2U=");
+    expect(JSON.stringify(sent.messages)).not.toContain("[image omitted");
+    expect(completedCompactions(f.events)).toMatchObject([{ reason: "history_guard" }]);
+    expect(completedCompactions(f.events)[0]).not.toHaveProperty("outcome.qualityDegraded");
+    expect((await open(scope, limits)).getHistoryGuardPressure(limits).shouldCompact).toBe(false);
+    await f.submit("continue");
+    expect(f.session.getLastAssistantText()).toBe("done");
+  });
+
+  it.each([
+    { cause: "a history limit shortened", shortenedHistory: true as const },
+    { cause: "a reload shortened" },
+  ])("rebuilds a guard summary from saved history when $cause the live chat", async (options) => {
+    const { scope, writer } = await stored();
+    for (let i = 0; i < 18; i++) {
+      await appendTurn(writer, i);
+    }
+    const history = await open(scope);
+    const f = await fixture({
+      history,
+      initialHistoryGuard: true,
+      shortenedHistory: options.shortenedHistory,
+      model: guardModel,
+      contextTokenBudget: 128_000,
+      settingsManager: settings(),
+    });
+    f.session.agent.state.messages = f.session.messages.slice(-4);
+    if (!options.shortenedHistory) {
+      vi.spyOn(history, "getHistoryGuardPressure").mockReturnValueOnce({
+        shouldCompact: true,
+        historyDropped: true,
+      });
+    }
+    replies = ["summary"];
+    await expect(f.prepareRequest(100)).rejects.toMatchObject({
+      name: "RequestBoundaryCompactedSignal",
+    });
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0])).toContain('"rolling history marker 0"');
   });
 
   it("counts stored UTF-8 bytes even when metadata is absent from model messages", async () => {
@@ -1091,7 +1174,7 @@ describe("history guard compaction at the request boundary", () => {
   });
 
   it.each([4, 5])(
-    "preserves saved history when the checkpoint cannot fit %s events",
+    "keeps replying with saved history intact when the checkpoint cannot fit %s events",
     async (maxEvents) => {
       const { scope, writer } = await stored();
       await appendTurn(writer, 0);
@@ -1100,9 +1183,7 @@ describe("history guard compaction at the request boundary", () => {
       const f = await run(manager);
       const before = (await SessionManager.openAsync(scope)).getEntries();
       replies = ["summary"];
-      await expect(f.prepareRequest(100)).rejects.toThrow(
-        "The checkpoint cannot fit within the stored history guard.",
-      );
+      await expect(f.prepareRequest(100)).resolves.toBeUndefined();
       expect(completedCompactions(f.events)).toHaveLength(0);
       const saved = await SessionManager.openAsync(scope);
       expect(saved.getEntries()).toEqual(before);
@@ -1115,34 +1196,32 @@ describe("history guard compaction at the request boundary", () => {
     safe?: boolean;
     contextTokens?: number;
     next?: Reply[];
-    message?: string;
     sent: number;
   }>([
     { name: "summarizes at a safe boundary", next: ["summary"], sent: 3 },
-    { name: "stops at an unsafe boundary", safe: false, sent: 2 },
-    { name: "stops there over the window too", safe: false, contextTokens: 130_000, sent: 2 },
-    { name: "stops after one refused round", next: ["too-long", "length"], sent: 4 },
+    { name: "continues at an unsafe boundary", safe: false, sent: 2 },
+    { name: "continues after one refused round", next: ["length", "length"], sent: 4 },
+    { name: "continues after an overload", next: ["length", "overloaded"], sent: 4 },
     {
-      name: "reports an overload after a refusal for length",
-      next: ["too-long", "overloaded"],
-      message: "Overloaded",
+      name: "continues after a billing failure",
+      next: ["billing-error", "billing-error"],
       sent: 4,
     },
     {
-      name: "reports a billing failure",
-      next: ["billing-error", "billing-error"],
-      message: "Insufficient Balance",
+      name: "continues when the chat no longer fits the window",
+      contextTokens: 130_000,
+      next: ["length", "length"],
       sent: 4,
+    },
+    {
+      name: "continues at an unsafe boundary over the window",
+      safe: false,
+      contextTokens: 130_000,
+      sent: 2,
     },
   ])(
     "at the history limit after a cut-off summary: $name",
-    async ({
-      safe = true,
-      contextTokens = 100,
-      next = [],
-      message = HISTORY_SUMMARY_FAILED_MESSAGE,
-      sent,
-    }) => {
+    async ({ safe = true, contextTokens = 100, next = [], sent }) => {
       const { scope, writer } = await stored();
       for (let i = 0; i < 14; i++) {
         await appendTurn(writer, i);
@@ -1158,32 +1237,121 @@ describe("history guard compaction at the request boundary", () => {
       }
       boundarySafe = safe;
       replies = [...next];
-      const error: unknown = await f.prepareRequest(contextTokens).catch((e: unknown) => e);
+      const overWindow = contextTokens > guardModel.contextWindow;
+      const outcome: unknown = await f.prepareRequest(contextTokens).catch((e: unknown) => e);
       expect(requests).toHaveLength(sent);
       expect(requests.every(isSummaryRequest)).toBe(true);
       if (next[0] === "summary") {
-        expect(error).toBeInstanceOf(RequestBoundaryCompactedSignal);
+        expect(outcome).toBeInstanceOf(RequestBoundaryCompactedSignal);
         expect(completedCompactions(f.events)).toMatchObject([{ reason: "history_guard" }]);
       } else {
-        expect(error).toMatchObject({ message: expect.stringContaining(message) });
+        expect(outcome).toEqual(
+          overWindow ? expect.objectContaining({ messages: expect.any(Array) }) : undefined,
+        );
+        boundarySafe = true;
+        replies = ["length", "length"];
+        await f.prepareRequest(contextTokens);
+        expect(requests).toHaveLength(safe ? sent : sent + 2);
       }
     },
   );
 
-  it("does not send a normal request when guard summarization fails", async () => {
+  it("tries a required summary once more when the chat outgrows the window in the same run", async () => {
     const { scope, writer } = await stored();
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 18; i++) {
       await appendTurn(writer, i);
     }
-    const manager = await open(scope);
-    const f = await run(manager);
-    replies = ["done", "done"];
-    await expect(f.prepareRequest(100)).rejects.toThrow(HISTORY_SUMMARY_FAILED_MESSAGE);
-    expect(manager.getEntries().some((entry) => entry.type === "compaction")).toBe(false);
-    expect(requests.every(isSummaryRequest)).toBe(true);
-    expect((await open(scope)).getEntries().some((entry) => entry.type === "compaction")).toBe(
-      false,
+    const f = await run(await open(scope));
+    replies = ["length", "length"];
+    await expect(f.prepareRequest(100)).resolves.toBeUndefined();
+    await expect(f.prepareRequest(100)).resolves.toBeUndefined();
+    expect(requests).toHaveLength(2);
+
+    replies = ["summary"];
+    await expect(f.prepareRequest(130_000)).rejects.toBeInstanceOf(RequestBoundaryCompactedSignal);
+    expect(requests).toHaveLength(3);
+    expect(completedCompactions(f.events)).toHaveLength(1);
+  });
+
+  it("sends a smaller rebuilt summary when the live one has no room and the first rebuild is refused", async () => {
+    const { scope, writer } = await stored();
+    for (let i = 0; i < 18; i++) {
+      await appendTurn(writer, i);
+    }
+    const f = await run(await open(scope));
+    replies = ["too-long", "summary"];
+    await expect(f.prepareRequest(guardModel.contextWindow - 100)).rejects.toBeInstanceOf(
+      RequestBoundaryCompactedSignal,
     );
+    expect(requests.map(isSummaryRequest)).toEqual([true, true]);
+    expect(JSON.stringify(requests[1]!.messages).length).toBeLessThan(
+      JSON.stringify(requests[0]!.messages).length,
+    );
+    expect(completedCompactions(f.events)).toMatchObject([{ reason: "history_guard" }]);
+  });
+
+  it("says once that older turns are missing when it replies without them", async () => {
+    const { scope, writer } = await stored();
+    for (let i = 0; i < 18; i++) {
+      await appendTurn(writer, i);
+    }
+    const history = await open(scope);
+    const f = await run(history);
+    vi.spyOn(history, "getHistoryGuardPressure").mockReturnValueOnce({
+      shouldCompact: true,
+      historyDropped: true,
+    });
+    replies = ["length", "length"];
+    await expect(f.prepareRequest(100)).resolves.toBeUndefined();
+    await expect(f.prepareRequest(100)).resolves.toBeUndefined();
+    expect(requests).toHaveLength(2);
+    expect(f.onHistoryOmitted).toHaveBeenCalledOnce();
+  });
+
+  it("still compacts for the window after a failed summary was handed back while the chat fit", async () => {
+    const { scope, writer } = await stored();
+    for (let i = 0; i < 18; i++) {
+      await appendTurn(writer, i);
+    }
+    const f = await fixture({
+      history: await open(scope),
+      initialHistoryGuard: true,
+      model: guardModel,
+      contextTokenBudget: 128_000,
+      settingsManager: settings(),
+      summaryHandOff: { failed: new FailoverError("Overloaded", { reason: "overloaded" }) },
+    });
+    await expect(f.prepareRequest(100)).resolves.toBeUndefined();
+    expect(requests).toHaveLength(0);
+
+    replies = ["summary"];
+    await expect(f.prepareRequest(130_000)).rejects.toBeInstanceOf(RequestBoundaryCompactedSignal);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("replies when every guard summary fails and tries again after the chat is reopened", async () => {
+    const limits = { maxBytes: 65_536, maxEvents: 60 };
+    const { scope, writer } = await stored();
+    for (let i = 0; i < 25; i++) {
+      await appendTurn(writer, i);
+    }
+    const f = await run(await open(scope, limits));
+    replies = ["length", "length", "done"];
+    await f.submit("keep going");
+    expect(requests.map(isSummaryRequest)).toEqual([true, true, false]);
+    expect(f.session.getLastAssistantText()).toBe("done");
+    expect(JSON.stringify(requests[2])).toContain('rolling history marker 0"');
+    f.session.dispose();
+
+    const reopened = await open(scope, limits);
+    expect(reopened.getEntries().some((entry) => entry.type === "compaction")).toBe(false);
+    const second = await run(reopened);
+    replies = ["summary", "done"];
+    await expect(second.prepareRequest(100)).rejects.toMatchObject({
+      name: "RequestBoundaryCompactedSignal",
+    });
+    await second.submit("and again");
+    expect(second.session.getLastAssistantText()).toBe("done");
   });
 });
 
@@ -1405,13 +1573,28 @@ describe("warm text compaction at the request boundary", () => {
     return f;
   }
 
-  it("reports the context limit when oversized history gets only invalid checkpoints", async () => {
+  it("replies with shortened history when a chat over the window gets no checkpoint", async () => {
     const f = await oversizedHistory();
-    replies = ["done", "done", "done", "done"];
+    const before = structuredClone(f.sessionManager.getBranch());
+    replies = ["length", "length", "done"];
 
-    await expect(f.prepareRequest()).rejects.toThrow(CONTEXT_OVERFLOW_ERROR_MESSAGE);
-    expect(requests.map(isSummaryRequest)).toEqual([true, true, true, true]);
+    await f.submit("still there?");
+
+    expect(requests.map(isSummaryRequest)).toEqual([true, true, false]);
+    const sent = JSON.stringify(requests[2]!.messages);
+    expect(sent).toContain("remember copper");
+    expect(sent).toContain("still there?");
+    expect(sent).toContain("characters omitted]");
+    expect(estimateJsonPayloadTokenPressure(requests[2]!.messages)).toBeLessThan(8_000);
+    expect(f.session.getLastAssistantText()).toBe("done");
+    expect(f.onHistoryOmitted).toHaveBeenCalledOnce();
+    expect(f.onModelRequest.mock.lastCall?.[1].messages).not.toEqual(f.session.messages);
     expect(completedCompactions(f.events)).toHaveLength(0);
+    expect(f.sessionManager.getBranch().slice(0, before.length)).toEqual(before);
+
+    replies = ["done"];
+    await f.prepareRequest();
+    expect(f.onHistoryOmitted).toHaveBeenCalledOnce();
   });
 
   it("preserves a billing failure on a rewrite even if later checkpoints are invalid", async () => {
@@ -1495,14 +1678,12 @@ describe("warm text compaction at the request boundary", () => {
 
       const result = f.prepareRequest();
 
-      if (need === "optional") {
+      if (need !== "required") {
         await expect(result).resolves.toBeUndefined();
         await expect(f.prepareRequest()).resolves.toBeUndefined();
-      } else if (need === "required") {
-        await expect(result).rejects.toBe(failed);
-        await expect(f.prepareRequest()).rejects.toThrow(CONTEXT_OVERFLOW_ERROR_MESSAGE);
       } else {
         await expect(result).rejects.toBe(failed);
+        await expect(f.prepareRequest()).resolves.toMatchObject({ messages: expect.any(Array) });
       }
       expect(requests).toEqual([]);
       expect(onFallbackRequested).not.toHaveBeenCalled();
@@ -1552,7 +1733,7 @@ describe("warm text compaction at the request boundary", () => {
     expect(requests).toHaveLength(2);
     selectedModel.contextWindow = 8_000;
 
-    await expect(f.prepareRequest()).rejects.toThrow("Context overflow");
+    await expect(f.prepareRequest()).resolves.toMatchObject({ messages: expect.any(Array) });
     expect(requests).toHaveLength(2);
     expect(completedCompactions(f.events)).toHaveLength(0);
   });
@@ -2039,11 +2220,12 @@ describe("warm text compaction at the request boundary", () => {
       expect(completedCompactions(f.events)).toHaveLength(1);
       const sent = expectDefined(requests[start], "checkpoint");
       expect(sent.max_tokens).toBe(2_000);
-      return JSON.stringify(sent.messages.slice(0, -1)).match(/turn \d+|last request/g);
+      return sent.messages.slice(0, -1);
     }
     const bounded = await summarize(26_000, 26_000);
-    expect(bounded).toContain("last request");
-    expect(bounded).not.toContain("turn 0");
+    const text = JSON.stringify(bounded);
+    expect(text.match(/turn \d+|last request/g)).toHaveLength(9);
+    expect(text).toContain("characters omitted]");
     expect.soft(await summarize(32_000, 26_000)).toEqual(bounded);
     expect.soft(await summarize(32_000, 26_000, true)).toEqual(bounded);
     expect.soft(await summarize(26_000, 32_000)).toEqual(bounded);
@@ -2252,11 +2434,27 @@ describe("warm text compaction at the request boundary", () => {
   it.each([
     { carrier: false, requested: 512, verified: undefined, defer: true, measured: true },
     { carrier: true, requested: 512, verified: 3_000, defer: true, measured: true },
+    {
+      carrier: false,
+      requested: 512,
+      verified: undefined,
+      defer: false,
+      measured: true,
+      clientHistoryTokens: 1_024,
+    },
+    {
+      carrier: false,
+      requested: 2_300,
+      verified: undefined,
+      defer: false,
+      measured: false,
+      clientHistoryTokens: 1_300,
+    },
     { carrier: false, requested: 2_048, verified: 512, defer: false, measured: true },
     { carrier: true, requested: 2_048, verified: 512, defer: false, measured: false },
   ])(
-    "uses the requested reply after tools (requested $requested, verified $verified, measured $measured)",
-    async ({ carrier, requested, verified, defer, measured }) => {
+    "reserves the requested reply and client history after tools ($requested, $verified, $measured, $defer)",
+    async ({ carrier, requested, verified, defer, measured, clientHistoryTokens }) => {
       const f = await fixture({ history: SessionManager.inMemory() });
       const compact = vi
         .spyOn(f.session, agentSessionRunWarmCompaction)
@@ -2280,7 +2478,8 @@ describe("warm text compaction at the request boundary", () => {
         return createRequestBoundaryCompaction({
           session: f.session,
           resolveOutputTokens: () => verified,
-          runId: "pr205959-check-" + String(carrier),
+          runId: `tool-retry-${String(carrier)}-${clientHistoryTokens ?? 0}`,
+          clientHistoryTokens,
           contextTokenBudget: 8_000,
           reserveTokens: 2_000,
           isToolBoundarySafe: () => true,
@@ -2291,7 +2490,12 @@ describe("warm text compaction at the request boundary", () => {
         })(
           f.session.agent.streamFn,
           { ...model, maxTokens: 4_096 },
-          { messages, systemPrompt: measured ? undefined : "Read a record. ".repeat(1_400) },
+          {
+            messages,
+            systemPrompt: measured
+              ? undefined
+              : "Read a record. ".repeat(clientHistoryTokens ? 1_000 : 1_400),
+          },
           { maxTokens: requested },
           measured
             ? { requestIndex: 1, messageCount: messages.length, contextTokens: 6_988 }
@@ -2890,6 +3094,7 @@ describe("idle summary held by keep-warm", () => {
     expect(heldFor(f.manager)).toBeUndefined();
     await expect(f.prepareRequest(100)).resolves.toBeUndefined();
     expect(compactionEntries(f.manager)).toHaveLength(1);
+    expect(compactionEntries(f.manager)[0]?.["__openclaw"]).not.toHaveProperty("idle");
   });
 
   it("commits a held summary on a cold return without a summary request", async () => {
@@ -2900,6 +3105,7 @@ describe("idle summary held by keep-warm", () => {
     expect(hookCalls).toEqual(["hooks:before", "post-compaction", "hooks:after"]);
     expect(f.manager.getEntries().findLast((entry) => entry.type === "compaction")).toMatchObject({
       summary: heldSummary,
+      __openclaw: { idle: true },
     });
     const retried = f.manager.buildSessionContext().messages.map((m) => JSON.stringify(m));
     expect(retried[0]).toContain(heldSummary);
@@ -3646,7 +3852,7 @@ describe("idle summary held by keep-warm", () => {
         });
       if (idleFailed) {
         compact.mockResolvedValueOnce(undefined);
-        await expect(f.prepareRequest()).rejects.toThrow("Context overflow");
+        await expect(f.prepareRequest()).resolves.toMatchObject({ messages: expect.any(Array) });
         expect(compact).toHaveBeenCalledTimes(2);
         expect(compactionEntries(manager)).toHaveLength(0);
         return;

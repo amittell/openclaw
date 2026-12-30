@@ -32,6 +32,7 @@ import {
   turnHoldsToolFailureInstruction,
 } from "../../tool-outcome-instructions.js";
 import { isResumingAlreadyPendingSessionsYieldResult } from "../../tools/sessions-yield-tool.js";
+import { isFailoverProviderRefusal } from "../embedded-cyber-failover.js";
 import { isZeroUsageEmptyStopAssistantTurn } from "../empty-assistant-turn.js";
 import { log } from "../logger.js";
 import { assessLastAssistantMessage } from "../thinking.js";
@@ -54,6 +55,7 @@ import {
   type IncompleteTurnAttempt,
 } from "./incomplete-turn-classification.js";
 import type { RunEmbeddedAgentInternalParams as TerminalRunParams } from "./internal-params.js";
+import { resolveProviderRefusal } from "./provider-refusal.js";
 import {
   isEmbeddedRunTerminalAbort,
   isEmbeddedRunTerminalTimeout,
@@ -114,6 +116,7 @@ export async function resolveReplyAfterFailedModelStep(
   attempt: Parameters<typeof resolveAttemptReplyCustody>[0] &
     Pick<EmbeddedRunAttemptResult, "assistantTexts" | "messagesSnapshot"> & {
       answerSegments?: readonly { messageEnd: number; textEnd?: number }[];
+      lastAssistantMessageStartIndex?: number;
       keptAnswer?: CompletedAssistantAnswer;
     },
   observer: ReplyDeliveryObserver | undefined,
@@ -122,22 +125,32 @@ export async function resolveReplyAfterFailedModelStep(
   if (custody !== "owed") {
     return custody;
   }
+  const lastMessage = attempt.messagesSnapshot.at(-1);
+  const refusedMessage =
+    lastMessage?.role === "assistant" &&
+    isFailoverProviderRefusal(resolveProviderRefusal(lastMessage))
+      ? lastMessage
+      : undefined;
   if (
     attempt.keptAnswer !== undefined ||
     hasComposedVisibleAnswerAfterSettledTools({
-      assistantTexts: attempt.assistantTexts
-        .slice(attempt.answerSegments?.at(-1)?.textEnd ?? 0)
-        .filter((text) => text.trim() !== REPETITIVE_OUTPUT_STOPPED_TEXT),
-      messagesSnapshot: attempt.messagesSnapshot.map((message) =>
-        message.role === "assistant" && message.errorCode === REPETITIVE_OUTPUT_ERROR_CODE
-          ? {
-              ...message,
-              content: message.content.filter(
-                (block) => block.type !== "text" || block.text !== REPETITIVE_OUTPUT_STOPPED_TEXT,
-              ),
-            }
-          : message,
-      ),
+      assistantTexts: refusedMessage
+        ? []
+        : attempt.assistantTexts
+            .slice(attempt.answerSegments?.at(-1)?.textEnd ?? 0)
+            .filter((text) => text.trim() !== REPETITIVE_OUTPUT_STOPPED_TEXT),
+      messagesSnapshot: attempt.messagesSnapshot
+        .map((message) =>
+          message.role === "assistant" && message.errorCode === REPETITIVE_OUTPUT_ERROR_CODE
+            ? {
+                ...message,
+                content: message.content.filter(
+                  (block) => block.type !== "text" || block.text !== REPETITIVE_OUTPUT_STOPPED_TEXT,
+                ),
+              }
+            : message,
+        )
+        .slice(0, refusedMessage ? -1 : undefined),
     })
   ) {
     return "composed";
@@ -149,6 +162,7 @@ export async function resolveReplyAfterFailedModelStep(
       log.warn(
         `reply delivery observation failed; retaining custody: ${formatErrorMessage(error)}`,
       ),
+    refusedMessage ? attempt.lastAssistantMessageStartIndex : undefined,
   );
   return resolveAttemptReplyCustody(attempt, delivery);
 }

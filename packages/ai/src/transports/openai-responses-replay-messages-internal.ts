@@ -341,7 +341,7 @@ function convertResponsesMessagesWithStyle(
   const replayContext = buildProviderReplayContext(model, {
     sessionId: options?.sessionId,
   });
-  const shouldNormalizeSameModelToolCallIds = model.provider === "github-copilot";
+  const isCopilot = model.provider === "github-copilot";
   const sanitizeIdPart = (part: string) => {
     const sanitized = part.replace(/[^a-zA-Z0-9_-]/g, "_");
     return providerStyle ? sanitized : sanitized.replace(/_+$/, "");
@@ -372,7 +372,7 @@ function convertResponsesMessagesWithStyle(
     const isForeignToolCall = source.provider !== model.provider || source.api !== model.api;
     let normalizedItemId = isForeignToolCall
       ? buildForeignResponsesItemId(itemId)
-      : model.provider === "github-copilot"
+      : isCopilot
         ? providerStyle
           ? normalizeIdPart(itemId)
           : buildSameProviderCopilotResponsesItemId(itemId)
@@ -396,7 +396,7 @@ function convertResponsesMessagesWithStyle(
       ? transformTranscriptMessages(source, model, normalizeToolCallId, undefined, "raw", immutable)
       : host.transformTransportMessages(source, model, normalizeToolCallId, {
           toolArgumentReplay: "raw",
-          normalizeSameModelToolCallIds: shouldNormalizeSameModelToolCallIds,
+          normalizeSameModelToolCallIds: isCopilot,
           preserveUnframedToolResults: preparedRequestSuffix.has(context),
         });
   const transformedMessages = orderResponsesAsyncToolResults(
@@ -505,7 +505,7 @@ function convertResponsesMessagesWithStyle(
             } else if (
               !replayItemIds ||
               (!providerStyle &&
-                model.provider === "github-copilot" &&
+                isCopilot &&
                 !isSafeResponsesReplayItemId(replayableReasoningItem.id))
             ) {
               continue;

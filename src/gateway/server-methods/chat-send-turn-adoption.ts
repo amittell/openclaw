@@ -95,10 +95,6 @@ export function createChatSendTurnAdoptionLifecycle(params: {
         entry: {
           ts: now,
           ok: !failed,
-          ...(completion.kind === "completed" &&
-            params.sourceRef.adapter.workerAssignment && {
-              workerResult: params.sourceRef.adapter.workerAssignment,
-            }),
           payload:
             completion.kind === "aborted"
               ? buildAbortedChatSendPayload({

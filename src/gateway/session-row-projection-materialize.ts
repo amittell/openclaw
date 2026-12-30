@@ -64,7 +64,11 @@ export function createSessionRowModelFactsReader(params: {
   >;
 }) {
   let searchVocabulary:
-    | { dependencies: unknown[]; matches: ReturnType<typeof prepareSessionRowModelSearch> }
+    | {
+        dependencies: unknown[];
+        subagentRevision: object;
+        matches: ReturnType<typeof prepareSessionRowModelSearch>;
+      }
     | undefined;
   params.onFactsChange((change) => {
     if (!searchVocabulary) {
@@ -182,14 +186,14 @@ export function createSessionRowModelFactsReader(params: {
   };
   return {
     modelFacts: read,
-    modelSearchMayMatch(search: string, mode?: "prepared-only") {
+    modelSearchMayMatch(search: string) {
       const state = params.state();
       const scope = getPluginRuntimeGatewayRequestScope();
       const registry = getPluginRuntimeGenerationRegistry() ?? getPluginRegistryForContext();
+      const { revision: subagentRevision, inputs: subagentInputs } = state.rowContext.subagentRuns;
       const dependencies = [
         state.cfg,
         state.modelCatalog,
-        state.rowContext.subagentRuns.revision,
         readPreparedGatewayModelMetadata(state.cfg),
         registry,
         registry && getProviderRegistryIndex(registry.providers),
@@ -198,16 +202,17 @@ export function createSessionRowModelFactsReader(params: {
       ];
       if (
         !searchVocabulary ||
-        dependencies.some((value, index) => value !== searchVocabulary!.dependencies[index])
+        dependencies.some((value, index) => value !== searchVocabulary!.dependencies[index]) ||
+        (searchVocabulary.subagentRevision !== subagentRevision &&
+          !searchVocabulary.matches.coversRuns(subagentInputs))
       ) {
-        if (mode === "prepared-only") {
-          return true;
-        }
         searchVocabulary = {
           dependencies,
+          subagentRevision,
           matches: prepareSessionRowModelSearch({ ...state, rows: params.rows.values() }),
         };
       }
+      searchVocabulary.subagentRevision = subagentRevision;
       return searchVocabulary.matches(search);
     },
   };
@@ -424,6 +429,7 @@ export function readResidentSessionRow(
   let read: ReturnType<typeof readSessionRowInputs>;
   try {
     read = readSessionRowInputs({
+      physicalPaths: params.physicalPaths,
       key: row.key,
       agentId: row.agentId,
       entry: row.entry,

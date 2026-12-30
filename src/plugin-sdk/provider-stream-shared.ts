@@ -1,3 +1,4 @@
+import { restorePausedSearchReplay } from "@openclaw/ai/internal/anthropic";
 import {
   normalizeOpenAIReasoningEffort,
   resolveOpenAIModelReasoningEfforts,
@@ -25,6 +26,7 @@ import {
   type PlainTextToolCallMessageNormalization,
   type PlainTextToolCallProtectedRangeResolver,
 } from "../../packages/tool-call-repair/src/index.js";
+import { supportsModelTools } from "../agents/model-tool-support.js";
 import type { StreamFn } from "../agents/runtime/index.js";
 import type { ThinkLevel } from "../auto-reply/thinking.js";
 import {
@@ -32,7 +34,11 @@ import {
   type GoogleThinkingInputLevel,
 } from "../llm/providers/stream-wrappers/google-thinking-payload.js";
 import { mapThinkingLevelToReasoningEffort } from "../llm/providers/stream-wrappers/reasoning-effort-utils.js";
-import { streamWithPayloadPatch } from "../llm/providers/stream-wrappers/stream-payload-utils.js";
+import {
+  REASONING_GENERATION_KEYS,
+  streamWithPayloadPatch,
+  streamWithPayloadPolicy,
+} from "../llm/providers/stream-wrappers/stream-payload-utils.js";
 import { streamSimple } from "../llm/stream.js";
 import type { AssistantMessage, Model } from "../llm/types.js";
 import { createAssistantMessageEventStream } from "../llm/utils/event-stream.js";
@@ -277,11 +283,46 @@ export function createPayloadPatchStreamWrapper(
   };
 }
 
+type HostedSearchPredicate = NonNullable<
+  NonNullable<Parameters<typeof createPayloadPatchStreamWrapper>[2]>["shouldPatch"]
+>;
+
+export function createAnthropicHostedWebSearchWrapper(
+  baseStreamFn: StreamFn | undefined,
+  admitted: boolean | undefined,
+  shouldPatch: HostedSearchPredicate,
+): StreamFn {
+  const underlying = baseStreamFn ?? streamSimple;
+  if (admitted !== true) {
+    return underlying;
+  }
+  const hostedType = "web_search_20250305";
+  return (
+    model,
+    context,
+    options?: Parameters<StreamFn>[2] &
+      Pick<OpenAIResponsesOptions, "openclawCodeModeAllowedHostedToolTypes">,
+  ) => {
+    if (!supportsModelTools(model) || !shouldPatch({ model, context, options })) {
+      return underlying(model, context, options);
+    }
+    return streamWithPayloadPatch(underlying, model, context, options, (payload) => {
+      options?.openclawCodeModeAllowedHostedToolTypes?.add(hostedType);
+      const tools: unknown[] = Array.isArray(payload.tools) ? payload.tools : [];
+      const search = tools
+        .map(asOptionalObjectRecord)
+        .find((tool) => tool?.name === "web_search" && tool.type === hostedType);
+      payload.tools = [
+        ...tools.filter((tool) => asOptionalObjectRecord(tool)?.name !== "web_search"),
+        search ?? { type: hostedType, name: "web_search" },
+      ];
+    });
+  };
+}
+
 export function createOpenAIHostedWebSearchWrapper(
   baseStreamFn: StreamFn | undefined,
-  shouldPatch: NonNullable<
-    NonNullable<Parameters<typeof createPayloadPatchStreamWrapper>[2]>["shouldPatch"]
-  >,
+  shouldPatch: HostedSearchPredicate,
 ): StreamFn {
   const underlying = baseStreamFn ?? streamSimple;
   return (
@@ -402,7 +443,10 @@ export function createAnthropicThinkingPrefillPayloadWrapper(
 ): StreamFn {
   return createPayloadPatchStreamWrapper(
     baseStreamFn,
-    ({ payload }) => {
+    ({ payload, model, context, options }) => {
+      if (restorePausedSearchReplay(context.messages?.at(-1), model, options)) {
+        return;
+      }
       const stripped = stripTrailingAnthropicAssistantPrefillWhenThinking(payload);
       if (stripped > 0) {
         onStripped?.(stripped);
@@ -433,9 +477,9 @@ export function retainOpenAICompatibleReasoningOptions(
   source: unknown = payload.reasoning,
 ) {
   const options = { ...asOptionalRecord(source) };
-  delete options.enabled;
-  delete options.effort;
-  delete options.max_tokens;
+  for (const key of REASONING_GENERATION_KEYS) {
+    delete options[key];
+  }
   if (Object.keys(options).length) {
     payload.reasoning = options;
   } else {
@@ -740,21 +784,26 @@ export function createDeepSeekV4OpenAICompatibleThinkingWrapper(params: {
       (typeof params.thinkingLevel === "function"
         ? params.thinkingLevel(model)
         : params.thinkingLevel);
-    return streamWithPayloadPatch(underlying, model, context, options, (payload) => {
-      if (isDisabledDeepSeekV4ThinkingLevel(thinkingLevel)) {
-        payload.thinking = { type: "disabled" };
-        delete payload.reasoning_effort;
-        delete payload.reasoning;
-        normalizeOpenAICompatibleReasoningReplay(payload, { thinkingEnabled: false });
-        return;
+    const enabled = !isDisabledDeepSeekV4ThinkingLevel(thinkingLevel);
+    const patchThinking = (payload: Record<string, unknown>, preserveClear = false) => {
+      payload.thinking = { type: enabled ? "enabled" : "disabled" };
+      if (!preserveClear) {
+        if (enabled) {
+          payload.reasoning_effort = resolveReasoningEffort(thinkingLevel);
+        } else {
+          delete payload.reasoning_effort;
+        }
       }
-
-      payload.thinking = { type: "enabled" };
-      payload.reasoning_effort = resolveReasoningEffort(thinkingLevel);
+      if (!enabled) {
+        delete payload.reasoning;
+      }
       normalizeOpenAICompatibleReasoningReplay(payload, {
-        thinkingEnabled: true,
+        thinkingEnabled: enabled,
         shouldBackfillAssistantMessage: params.shouldBackfillAssistantReasoningContent,
       });
+    };
+    return streamWithPayloadPolicy(underlying, model, context, options, patchThinking, undefined, {
+      reconcileCopy: (payload) => patchThinking(payload, true),
     });
   };
 }
@@ -895,6 +944,30 @@ export {
   resolveMoonshotThinkingType,
 } from "../llm/providers/stream-wrappers/moonshot-thinking.js";
 export { streamWithPayloadPatch };
+
+/** @internal Bundled reasoning wrappers reconcile edits and host-verified clears. Standalone replacements get the full patch. */
+export function streamWithOpenAICompatibleReasoningPatch(
+  underlying: StreamFn,
+  model: Parameters<StreamFn>[0],
+  context: Parameters<StreamFn>[1],
+  options: Parameters<StreamFn>[2],
+  patchPayload: (payload: Record<string, unknown>) => void,
+  reconcile: (
+    payload: Record<string, unknown>,
+    restore: () => void,
+    source: "edit" | "copy",
+  ) => void,
+): ReturnType<StreamFn> {
+  return streamWithPayloadPolicy(
+    underlying,
+    model,
+    context,
+    options,
+    patchPayload,
+    (payload, restore) => reconcile(payload, restore, "edit"),
+    { reconcileCopy: (payload, restore) => reconcile(payload, restore, "copy") },
+  );
+}
 /** @deprecated Bundled provider stream composition; not a third-party SDK contract. */
 export { wrapProviderPayloadHook } from "../llm/providers/stream-wrappers/stream-payload-utils.js";
 /** @deprecated Bundled provider stream composition; not a third-party SDK contract. */

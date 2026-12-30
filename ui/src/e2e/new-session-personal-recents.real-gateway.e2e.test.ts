@@ -163,6 +163,9 @@ suite.define(() => {
           await expect
             .poll(() => recents(alicePage))
             .toEqual(["Release planning", "Alice planning notes"]);
+          await expect
+            .poll(() => alicePage.locator(".agent-chat__recent-sub").allTextContents())
+            .toEqual(["Bob mentioned you"]);
           await capture(alicePage, "alice-mentioned");
         });
       });

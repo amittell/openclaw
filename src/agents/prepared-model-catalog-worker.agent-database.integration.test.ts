@@ -45,9 +45,9 @@ describe("Gateway catalog worker agent database readers", () => {
       agentId: fixture.agentIds[0]!,
       agentDirs: [path.dirname(deleted!)],
     });
-    // Drain fixture writer checkpoints before probing the catalog worker's retained readers.
-    await closeOpenClawAgentDatabasesAsync(fixture.root);
-    closeOpenClawAgentDatabasesForTest(fixture.root);
+    // Drain host writers before probing the readers still held by the shared catalog worker.
+    await closeOpenClawAgentDatabasesAsync();
+    closeOpenClawAgentDatabasesForTest();
 
     try {
       expect(() => leaveWalMode(deleted!)).toThrow(/locked/);

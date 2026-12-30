@@ -12,8 +12,7 @@ import {
   renderComposerFixture,
   resetComposerFixture,
 } from "./chat-composer.test-support.ts";
-import { ChatComposerContextPanel } from "./components/chat-composer-context-panel-lazy.ts";
-import { ContextNotice } from "./components/chat-composer-context.tsx";
+import { ChatComposerContextPanel, ContextNotice } from "./components/chat-composer-context.tsx";
 
 type ComposerOverrides = Parameters<typeof renderComposerFixture>[0];
 

@@ -713,6 +713,11 @@ async function initSessionStateAttemptLocked(
     sessionCtxForState.ConversationRouteContextObserved === true
       ? (conversationRouteContextFromMsgContext(sessionCtxForState) ?? null)
       : undefined;
+  let bindSessionCreation = params.bindSessionCreation;
+  if (entry && bindSessionCreation && params.adoptConcurrentSessionCreation) {
+    await params.adoptConcurrentSessionCreation();
+    bindSessionCreation = undefined;
+  }
   const committed = await measureDiagnosticsTimelineSpan("reply.session.commit", () => {
     if (
       entry &&
@@ -720,7 +725,7 @@ async function initSessionStateAttemptLocked(
       !previousSessionEntry &&
       !prepareParentFork &&
       !retiredLegacyMainDelivery &&
-      !params.bindSessionCreation &&
+      !bindSessionCreation &&
       routeContext === undefined &&
       !conversationIdentityFromSessionEntry(sessionEntry) &&
       // SAFETY: sessionEntry is assembled solely from SessionEntry fields.
@@ -741,7 +746,7 @@ async function initSessionStateAttemptLocked(
       return { ok: true as const, sessionEntry: entry, sessionStoreView };
     }
     return commitReplySessionInitialization({
-      bindCreation: params.bindSessionCreation,
+      bindCreation: bindSessionCreation,
       onCreated: params.onSessionCreated,
       ...sessionTarget,
       commitGuard: () => {

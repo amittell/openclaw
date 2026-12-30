@@ -208,9 +208,8 @@ export type CronRunOutcome = {
 };
 
 export type CronParentUnavailable = {
-  reason: "removed" | "archived" | "worktree-missing";
+  reason: "removed" | "archived";
   parentSessionKey: string;
-  worktreePath?: string;
 };
 
 export type CronRunDeliveryResult = {

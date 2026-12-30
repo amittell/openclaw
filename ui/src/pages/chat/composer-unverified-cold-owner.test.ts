@@ -1,18 +1,18 @@
 /* @vitest-environment jsdom */
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import * as drafts from "../../lib/chat/composer-draft-store.runtime.ts";
 import {
   openControlUiDatabase,
   requestResult,
 } from "../../lib/chat/control-ui-database.runtime.ts";
 import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
-import { restoreMocksAndGlobals } from "../../test-helpers/mock-cleanup.ts";
+import { useMockCleanup } from "../../test-helpers/mock-cleanup.ts";
 import { createStorageMock } from "../../test-helpers/storage.ts";
 import { createTestChatPane } from "./chat-pane.test-support.ts";
 import { loadChatComposerState, persistChatComposerState } from "./composer-draft-storage.ts";
 
-afterEach(restoreMocksAndGlobals);
+useMockCleanup({ unstubGlobals: true });
 
 it("binds a cold edit only to the first verified account, not the offline hint", async () => {
   vi.stubGlobal("sessionStorage", createStorageMock());

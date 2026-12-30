@@ -133,7 +133,6 @@ describe("transcript layout lifetime", () => {
     const obsolete = admitAndDispose();
     const control = new WeakRef({ unowned: true });
 
-    // A collected control does not guarantee the message was reclaimed in the same GC cycle.
     for (let pass = 0; pass < 3; pass++) {
       await collectGarbageForTest();
       if (!hasLiveTarget(control) && !hasLiveTarget(obsolete)) {

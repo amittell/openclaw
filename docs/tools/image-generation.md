@@ -10,10 +10,8 @@ sidebarTitle: "Image generation"
 
 The `image_generate` tool creates and edits images through your configured providers.
 
-In chat sessions it runs in the background: the tool returns a task id, and the agent
-replies with a caption and the images, or a failure message, when the provider finishes. If
-the session cannot be woken, OpenClaw sends the images directly. In cron runs, the tool waits
-and returns the images as its result.
+In chat, generation runs in the background, and the agent replies with the images or a failure
+message when it finishes. In cron runs, the tool waits and returns the images as its result.
 
 <Note>
 The tool only appears when at least one image-generation provider is available. If you do not
@@ -58,9 +56,7 @@ For OpenAI-compatible LAN endpoints such as LocalAI, keep the custom
 are blocked by default.
 </Warning>
 
-OpenAI-compatible endpoints, including LiteLLM, can return `b64_json` or `data[].url`. Image
-downloads obey the `agents.defaults.mediaMaxMb` size cap, and the server must return an image
-`Content-Type`. Provider credentials are not forwarded to image URLs.
+Image downloads obey the `agents.defaults.mediaMaxMb` size cap.
 
 ## Review before delivery
 
@@ -80,10 +76,9 @@ action for that task:
 | `action=deliver taskId="<task-id>"`   | Approve delivery. This is not a delivery confirmation, and the agent must not send the files itself.                                                                                                                                       |
 | `action=supersede taskId="<task-id>"` | Do not deliver this task's images. The files are kept. Generate a corrected version separately.                                                                                                                                            |
 
-Review mode needs a durable chat session. Cancelling the turn does not cancel an accepted
-generation. If the wake fails or the Gateway restarts, candidates stay held until a later
-`action=review`. Images whose delivery has started cannot be retracted. Keep a verified backup
-before you downgrade OpenClaw, because older releases may refuse newer state.
+Review mode needs a durable chat session. Cancelling the turn does not cancel a generation that has
+started. Images whose delivery has started cannot be retracted. Make a verified backup before you
+downgrade OpenClaw, because older releases may refuse newer state.
 
 ## Creative projects
 
@@ -104,7 +99,7 @@ it.
 | DeepInfra image generation                       | `deepinfra/black-forest-labs/FLUX-1-schnell`                                                        | `DEEPINFRA_API_KEY`                            |
 | fal Krea 2 expressive/style-directed generation  | `fal/krea/v2/medium/text-to-image`                                                                  | `FAL_KEY`                                      |
 | fal GPT Image 2.5                                | `fal/openai/gpt-image-2.5/flare/text-to-image` or `fal/openai/gpt-image-2.5/sunburst/text-to-image` | `FAL_KEY`                                      |
-| OpenRouter image generation                      | `openrouter/google/gemini-3.1-flash-image-preview`                                                  | `OPENROUTER_API_KEY`                           |
+| OpenRouter image generation                      | `openrouter/google/gemini-3.1-flash-image`                                                          | `OPENROUTER_API_KEY`                           |
 | LiteLLM image generation                         | `litellm/gpt-image-2`                                                                               | `LITELLM_API_KEY`                              |
 | Microsoft Foundry MAI image generation           | `microsoft-foundry/<deployment-name>`                                                               | `AZURE_OPENAI_API_KEY` or Entra ID             |
 | Google Gemini image generation                   | `google/gemini-nano-banana-2.1` (default), `google/gemini-nano-banana-3`                            | `GEMINI_API_KEY` or `GOOGLE_API_KEY`           |
@@ -150,9 +145,8 @@ otherwise. You can request any model the provider serves as `<provider>/<model i
 /tool image_generate action=status
 ```
 
-`status` shows the current session's active image task. Exact retries reuse an active or recently
-completed task. Changing references, model, delivery mode, or options starts new work. Task results list
-`referenceInputs` (SHA-256, byte count, and MIME type).
+`status` shows the current session's active image task. Repeating an identical request returns the
+active or recently completed task instead of starting a new one.
 
 If Google shows `configured: no` with a [Google AI Ultra plan](/providers/google#google-ai-ultra-plan),
 image generation needs a separately billed Gemini API key.
@@ -223,7 +217,7 @@ unsupported output hints and reports them in `ignoredOverrides`. Results show th
           primary: "openai/gpt-image-2",
           timeoutMs: 180000,
           fallbacks: [
-            "openrouter/google/gemini-3.1-flash-image-preview",
+            "openrouter/google/gemini-3.1-flash-image",
             "google/gemini-3.1-flash-image",
             "fal/fal-ai/flux/dev",
           ],
@@ -350,7 +344,7 @@ DeepInfra also supports editing.
 
   </Accordion>
   <Accordion title="OpenRouter image models">
-    Use the `openrouter/` prefix, for example `openrouter/google/gemini-3.1-flash-image-preview`. Built-in
+    Use the `openrouter/` prefix, for example `openrouter/google/gemini-3.1-flash-image`. Built-in
     shortcuts include `google/gemini-3.1-flash-image`, `google/gemini-3-pro-image`, and
     `openai/gpt-5.4-image-2`.
 

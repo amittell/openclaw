@@ -61,6 +61,7 @@ import {
   resolveTelegramCommandIngressAuthorization,
   resolveTelegramCommandText,
 } from "./ingress.js";
+import { isTelegramLinkStart } from "./link-code.js";
 import { emitTelegramLiveLocationMessageHook } from "./location-message-hook.js";
 import { isTelegramControlLaneText } from "./sequential-key.js";
 
@@ -207,7 +208,7 @@ export function createTelegramInboundPipeline({
         requireConfiguredGroup: isChannelPost,
         dmAccess: "challenge",
       });
-      if (!gate.allowed) {
+      if (!gate.allowed || (!isGroup && isTelegramLinkStart(normalizedMsg.text))) {
         return { kind: "ignored" };
       }
       const { effectiveDmAllow } = gate;
@@ -475,7 +476,8 @@ export function createTelegramInboundPipeline({
       ) {
         debounceEntry.hydrateMedia = hydrateMedia;
       } else {
-        const hydration = await hydrateMedia(resolveMediaRuntime());
+        using mediaRuntime = resolveMediaRuntime();
+        const hydration = await hydrateMedia(mediaRuntime);
         if (hydration.kind === "retry") {
           recordTelegramMessageProcessingResult({
             kind: "failed-retryable",

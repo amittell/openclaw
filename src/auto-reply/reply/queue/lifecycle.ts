@@ -215,7 +215,8 @@ export async function prepareFollowupRunOperatorAuthority(
     const session =
       sessionKey &&
       restore === restoreGatewayQueuedOperatorRecovery &&
-      (inputProvenance?.kind ?? "external_user") === "external_user" &&
+      ((inputProvenance?.kind ?? "external_user") === "external_user" ||
+        isExecCompletionInputProvenance(inputProvenance)) &&
       !(channelOwner || channelRecoverySource)
         ? { agentId, sessionKey }
         : undefined;
@@ -244,7 +245,8 @@ export async function prepareFollowupRunOperatorAuthority(
         throw error;
       }
       const retries = state.accessCheckRetries ?? 0;
-      undecided = retries < MAX_ACCESS_CHECK_RETRIES;
+      undecided =
+        !isExecCompletionInputProvenance(inputProvenance) && retries < MAX_ACCESS_CHECK_RETRIES;
       state.accessCheckRetries = undecided ? retries + 1 : 0;
       throw undecided ? error : new GatewayOperatorAccessUnavailableError();
     });

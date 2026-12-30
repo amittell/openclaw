@@ -124,13 +124,12 @@ export async function reclaimSqliteFreePages(
       diagnostics.checkpoint = result.checkpoint?.health;
       diagnostics.checkpointIncomplete ??= 0;
     }
-    const health = result.checkpoint?.health;
     if (!checkpointCompleted) {
       const budget = limits?.checkpointRetry;
       const waitMs = CHECKPOINT_RETRY_DELAYS_MS[retries];
       if (
         budget &&
-        health?.state === "blocked" &&
+        result.checkpoint?.health.state === "blocked" &&
         waitMs !== undefined &&
         waitMs <= budget.remainingMs
       ) {
@@ -147,7 +146,7 @@ export async function reclaimSqliteFreePages(
       return false;
     }
     retries = 0;
-    if (!result.checkpointCompleted && health?.state === "blocked") {
+    if (!result.checkpointCompleted && result.checkpoint?.health.state === "blocked") {
       gate.pagesBlockedBy = result.checkpoint;
       limits?.onCheckpointIncomplete?.(result.checkpoint);
       return true;
