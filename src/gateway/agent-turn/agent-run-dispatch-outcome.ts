@@ -1,7 +1,6 @@
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { AgentRunTerminalOutcome } from "../../agents/agent-run-terminal-outcome.js";
 import {
-  isAgentRunDeadlineError,
   isAgentRunDirectAbortReason,
   resolveAgentRunErrorLifecycleFields,
 } from "../../agents/run-termination.js";
@@ -59,7 +58,6 @@ function isGatewayAbortSignalReason(reason: unknown): boolean {
 export function isGatewayAgentAbortRejection(error: unknown, signal: AbortSignal): boolean {
   if (!signal.aborted) {
     return (
-      isAgentRunDeadlineError(error) ||
       isAgentRunDirectAbortReason(error) ||
       resolveAgentRunErrorLifecycleFields(error, undefined).stopReason === "restart"
     );

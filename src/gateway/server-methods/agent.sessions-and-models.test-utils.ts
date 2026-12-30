@@ -4,10 +4,7 @@ import { ErrorCodes } from "../../../packages/gateway-protocol/src/index.js";
 import { createDeferred } from "../../../test/helpers/promise.js";
 import { prepareAgentRunTerminalReply } from "../../agents/agent-run-terminal-reply.js";
 import { FailoverError } from "../../agents/failover-error.js";
-import {
-  createAgentRunDeadlineError,
-  createAgentRunRestartAbortError,
-} from "../../agents/run-termination.js";
+import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
 import type { AgentWaitResult } from "../../agents/run-wait.types.js";
 import { readSubagentRunAnnounceResult } from "../../agents/subagents/announce/subagent-announce-output.js";
 import { subagentRuns } from "../../agents/subagents/registry/subagent-registry-memory.js";
@@ -769,19 +766,17 @@ describe("gateway agent handler", () => {
     });
   });
 
-  it.each(["Gateway", "run"])("classifies %s deadline rejections as timed out", async (owner) => {
+  it("classifies timeout async gateway agent rejections as timed out", async () => {
     const root = sessionDirs.make();
     useTestStateDir(root);
     primeMainAgentRun();
-    const timeoutError =
-      owner === "run"
-        ? createAgentRunDeadlineError()
-        : new DOMException("chat run timed out", "TimeoutError");
+    const timeoutError = new Error("chat run timed out");
+    timeoutError.name = "TimeoutError";
     const context = makeContext();
     const runId = "gateway-agent-run-timeout-error";
     mocks.agentCommand.mockImplementationOnce(() => {
       const source = rpcSourceTesting.get(runId);
-      if (source && owner === "Gateway") {
+      if (source) {
         requestRpcSourceCancellation(source, timeoutError);
       }
       return Promise.reject(timeoutError);
