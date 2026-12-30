@@ -9198,7 +9198,7 @@ first-start changes and its rollback limits still apply to a bot coming from 12.
 - **Checked for losses:** every non-docs line the 12.23 carry added is still there, except the old #233164 variant below.
 - **Replaced:** the carried #233164 variant is reverted. In its place are the merged commits, in order: #235483 (`f14804c27c9`), #235581 (`3f03b183687`), #233164 (`d9f7b274457`). `embedded-agent-runner.compaction.test-support.ts` comes from `main` (#234190) because a #235483 test needs it.
 - **Added:** upstream #235804 at `3f2c6093d7af`, still open.
-- **Kept:** #235608 at `2c309c4e69a7`.
+- **Replaced:** the carried #235608 draft, by the merged commit (`70775baaac24`). A timed-out sub-agent now answers "Subagent run timed out" instead of "aborted". One conflict, a variable `main` renamed.
 - **Config counters:** core 2729, channel 4036, plugin 5674. The fork adds 6, 12 and 2 to the tag's counts, the same as on 12.23.
 - **Startup:** schemas stay at agent 48 and state 42. The one new first-start step moves two retired Discord files, `model-picker-preferences.json` and `thread-bindings.json`.
 - **Lockfile changed:** Vitest 5.1.2 and `acpx` 0.27.2.
