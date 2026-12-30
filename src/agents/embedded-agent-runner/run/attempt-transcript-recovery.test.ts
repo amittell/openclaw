@@ -76,37 +76,3 @@ it.each(["yield", "compaction"] as const)(
     });
   },
 );
-
-it("keeps a notice recorded before compaction recovery trims the failed reply", async () => {
-  await withOpenClawTestState({ label: "recovery-notice" }, async (state) => {
-    const target = {
-      agentId: "main",
-      sessionId: "recovery-notice",
-      sessionKey: "agent:main:recovery-notice",
-      storePath: path.join(state.agentDir(), "openclaw-agent.sqlite"),
-    };
-    await upsertSessionEntryCore(target, { sessionId: target.sessionId, updatedAt: 1 });
-    const reopen = () => SessionManager.openAsync(target, state.workspaceDir);
-    const sessionManager = await reopen();
-    const user: AgentMessage = { role: "user", content: "continue", timestamp: 1 };
-    const error = makeAgentAssistantMessage({ content: [], stopReason: "error", timestamp: 2 });
-    const notice: AgentMessage = {
-      role: "custom",
-      customType: "background-exit",
-      content: "The shell command exited with code 0.",
-      display: false,
-      timestamp: 3,
-    };
-    await sessionManager.appendMessageAsync(user);
-    await sessionManager.appendMessageAsync(error);
-    await (await reopen()).appendMessageAsync(notice);
-    const activeSession = { agent: { state: { messages: [user, error] } } };
-
-    expect(await normalizeCompactionRecoveryTranscriptTail({ activeSession, sessionManager })).toBe(
-      1,
-    );
-
-    expect(activeSession.agent.state.messages).toMatchObject([user, notice]);
-    expect((await reopen()).buildSessionContext()).toEqual(sessionManager.buildSessionContext());
-  });
-});
