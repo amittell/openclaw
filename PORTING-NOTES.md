@@ -9202,3 +9202,15 @@ first-start changes and its rollback limits still apply to a bot coming from 12.
 - **Config counters:** core 2729, channel 4036, plugin 5674. The fork adds 6, 12 and 2 to the tag's counts, the same as on 12.23.
 - **Startup:** schemas stay at agent 48 and state 42. The one new first-start step moves two retired Discord files, `model-picker-preferences.json` and `thread-bindings.json`.
 - **Lockfile changed:** Vitest 5.1.2 and `acpx` 0.27.2.
+
+## 12.24 -> 12.25 (2026-12-31)
+
+- **Base:** tag `v2026.12.25` = `9de52b02b32b`, 189 commits over 12.24, on the same release branch. Plain merge into the 12.24 carry `cbe8fa62b71a`.
+- **Conflicts:** five files, no product code. Telegram's `final-delivery-lifecycle` test keeps both sides. The compaction-timeout and yield tests take the tag's text. The worker inventory and one prompt snapshot were regenerated.
+- **Now upstream:** #235483, #235581, #233164 and #235608. Their files equal the tag's again. `embedded-agent-runner.compaction.test-support.ts` is gone, because the tag's test no longer needs it.
+- **Checked for losses:** in the 58 files both sides changed, every line the carry added is still there, except where the tag now has it.
+- **Replaced by the merged version:** #191857 (`07b766a5d0b7`). A private child result now reads `consumed_privately` only when the parent's turn is known to have sent nothing. The draft also said so when that was unknown. #210920 (`4d217e3080ba`) differed by one comment.
+- **Already equal to the merged version:** #235804.
+- **Left as carried:** #189956. The merged change (`9f71a59f81d8`) conflicts with the owner-only memory code. It hides two exact retry texts; the fork refuses every `[System]` turn at capture and recall.
+- **Not carried, before or now:** #228110, #228193, #234947, #236508, #207203. #228110 (`d9b942ff93b8`) conflicts in 13 files, also on the bare tag. The fork's #190472 variant stays until a tag has #228110.
+- **Config counters:** unchanged from the 12.24 carry. **Schemas:** agent 48, state 42, no new startup step. **Lockfile:** unchanged.
