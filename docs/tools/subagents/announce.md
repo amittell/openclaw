@@ -69,11 +69,6 @@ work. OpenClaw does not send the child result, the parent's final reply, or
 generated media to a channel. The parent can still send a message with its own
 permitted tools.
 
-Once the parent turn that processes the result finishes, the run records delivery
-as `delivered`. The parent's later runtime context and the `subagents` tool report
-it as `consumed_privately` instead, unless that turn's final reply reached the
-source conversation.
-
 The parent's final reply in a private turn stays on record, but OpenClaw leaves it
 out of the history it builds for later turns. They see the child result and the
 parent's tool calls. Runtimes that resume their own conversation, such as Codex,

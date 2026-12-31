@@ -18,7 +18,6 @@ import {
   transitionRequesterSettleWakeState,
   ensureDeliveryState,
   clearSubagentPendingDelivery,
-  recordPrivateConsumption,
   recordRequesterDelivery,
 } from "../registry/subagent-delivery-state.js";
 import { SUBAGENT_ENDED_REASON_KILLED } from "../registry/subagent-lifecycle-events.js";
@@ -128,15 +127,7 @@ function markDelivered(subagent: SubagentRunRecord, deliveredAt: number): void {
   clearSubagentPendingDelivery(subagent);
 }
 
-/**
- * A private parent result settled without a host-confirmed visible final is recorded as consumed
- * privately.
- */
-export function settleRequesterBatchMemberDelivery(
-  subagent: SubagentRunRecord,
-  at: number,
-  visibleFinalDelivered: boolean,
-): void {
+export function settleRequesterBatchMemberDelivery(subagent: SubagentRunRecord, at: number): void {
   if (
     !isSubagentPausedByYield(subagent) &&
     subagent.expectsCompletionMessage !== false &&
@@ -145,7 +136,6 @@ export function settleRequesterBatchMemberDelivery(
     )
   ) {
     markDelivered(subagent, at);
-    recordPrivateConsumption(subagent, visibleFinalDelivered);
   }
 }
 
@@ -165,8 +155,6 @@ function prepareHistorySettledCompletion(
     return undefined;
   }
   markDelivered(subagent, now);
-  // A history entry is a parent fact, not a user-visible final.
-  recordPrivateConsumption(subagent, false);
   Object.assign(ensureDeliveryState(subagent), { queueId: undefined });
   subagent.wakeOnDescendantSettle = undefined;
   // Disk decoding resets this flag, but the caller still owns its active cleanup.
@@ -273,7 +261,6 @@ function mutateRequesterBatch(
     settleRequesterBatchMemberDelivery(
       subagent,
       (params.outcome.delivered ? params.outcome.deliveredAt : undefined) ?? now,
-      params.outcome.delivered && params.outcome.requesterVisibleFinalDelivered === true,
     );
     return { subagent, retire: completeRequesterSettleWakeState(subagent) };
   });

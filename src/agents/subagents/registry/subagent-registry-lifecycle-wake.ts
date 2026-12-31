@@ -212,8 +212,7 @@ export async function retireSubagentObligationsInContext(
       }
       if (current.delivery && hasConsumedRequesterInput(current)) {
         next.delivery = { ...current.delivery };
-        // The stopped turn confirmed no visible final.
-        settleRequesterBatchMemberDelivery(next, Date.now(), false);
+        settleRequesterBatchMemberDelivery(next, Date.now());
       }
       const keepsCohort =
         !requesterNotified &&
