@@ -308,6 +308,9 @@ const repositoryScriptEntries = [
   "scripts/docker-e2e.mts!",
   // Its inline Node bootstrap imports the shared watchdog by a shell-computed path.
   "scripts/lib/docker-e2e-container.sh!",
+  // Its inline Node bootstrap imports the update server through a shell-supplied file URL.
+  "scripts/test-install-sh-docker.sh!",
+  "scripts/lib/static-directory-server.mjs!",
   // Docker and package-install harnesses invoke this verifier by path.
   "scripts/docker/verify-fs-safe-native.mjs!",
   // Docker runtime-assets assembles package-declared bootstrap files through this CLI.
@@ -701,6 +704,15 @@ function compileShellConsumers(source: string, filePath: string): string {
     )?.[1];
     return helper && name ? `import { ${name} } from ${JSON.stringify(`../${helper}`)};` : "";
   }
+  if (path.resolve(filePath) === path.resolve("scripts/test-install-sh-docker.sh")) {
+    const helper = source.match(
+      /"\$HARNESS_ROOT\/scripts\/(lib\/[^"\r\n]+\.mjs)" >"\$UPDATE_SERVER_LOG"/u,
+    )?.[1];
+    const names = source.match(
+      /\bconst\s*\{([^}]+)\}\s*=\s*await\s+import\(pathToFileURL\(serverModule\)\.href\)/u,
+    )?.[1];
+    return helper && names ? `import {${names}} from ${JSON.stringify(`./${helper}`)};` : "";
+  }
   if (path.resolve(filePath) === path.resolve("scripts/lib/docker-e2e-container.sh")) {
     const helper = source.match(
       /local helper_source="\$DOCKER_E2E_CONTAINER_LIB_DIR\/([^"\r\n]+\.mjs)"/u,
@@ -768,6 +780,7 @@ const rootEntries = [
   "node-runtime-recovery.mjs!",
   "src/index.ts!",
   "src/entry.ts!",
+  "src/cli/profile-launcher.ts!",
   // Inactive phase-owner API for the staged session caller cutover. Remove these
   // audit roots once accept-input, transcript, and delivery callers activate it.
   "src/config/sessions/session-actor-contract.ts!",

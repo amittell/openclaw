@@ -422,12 +422,13 @@ describeTelegramDispatch("dispatchTelegramMessage final-delivery-lifecycle", () 
     ]);
   });
 
-  it.each(["recording", "replacement", "second"] as const)(
+  it.each(["recording", "replacement", "edit", "second"] as const)(
     "preserves the accepted answer across a %s failure",
     async (failure) => {
       const { bot, messages, sendMessage, editMessageText } = await observeTransport();
       const status = createReactions();
       const { runtime, outcomeLines } = createLoggedRuntime();
+      const previewFailure = failure === "replacement" || failure === "edit";
       const first = "First accepted answer";
       const preview = "Answer in progress while checking the completed result";
       const final = "Complete answer already accepted by Telegram";
@@ -436,9 +437,23 @@ describeTelegramDispatch("dispatchTelegramMessage final-delivery-lifecycle", () 
       });
       resolveReply(
         async (_ctx, options) => {
-          if (failure === "replacement") {
-            sendMessage.mockRejectedValueOnce(new Error("replacement preview rejected"));
+          if (previewFailure) {
+            const [previewId] = messages.keys();
+            if (failure === "replacement") {
+              sendMessage.mockRejectedValueOnce(new Error("replacement preview rejected"));
+            } else {
+              editMessageText.mockRejectedValueOnce(new Error("preview edit rejected"));
+            }
             await toolStart(options, "read", "read-1");
+            await createDraftStream.mock.results[0]?.value?.flush();
+            expect([...messages.entries()]).toEqual([[previewId, preview]]);
+            if (failure === "edit") {
+              expect(editMessageText.mock.calls.map(([, id, text]) => [id, text])).toEqual([
+                [previewId, expect.stringContaining("Read")],
+              ]);
+            } else {
+              expect(sendMessage.mock.calls[1]?.[1]).toContain("Read");
+            }
           }
           return { text: final };
         },
@@ -461,12 +476,13 @@ describeTelegramDispatch("dispatchTelegramMessage final-delivery-lifecycle", () 
       const result = await dispatchTurn(bot, {
         status,
         runtime,
-        cfg:
-          failure === "replacement"
-            ? undefined
-            : { channels: { telegram: { botToken: "synthetic-test-token" } } },
-        retryDispatchErrors: failure === "replacement" ? undefined : true,
-        suppressFailureFallback: failure === "replacement" ? undefined : true,
+        // Partial progress edits the live answer. Block previews still rotate to a new message.
+        streamMode: failure === "replacement" ? "block" : "partial",
+        cfg: previewFailure
+          ? undefined
+          : { channels: { telegram: { botToken: "synthetic-test-token" } } },
+        retryDispatchErrors: previewFailure ? undefined : true,
+        suppressFailureFallback: previewFailure ? undefined : true,
         moduleMocks:
           failure === "recording"
             ? {
@@ -475,7 +491,7 @@ describeTelegramDispatch("dispatchTelegramMessage final-delivery-lifecycle", () 
               }
             : undefined,
       });
-      await vi.advanceTimersByTimeAsync(failure === "replacement" ? 10_000 : 5_000);
+      await vi.advanceTimersByTimeAsync(previewFailure ? 10_000 : 5_000);
       if (failure === "second") {
         const visible = [...messages.entries()];
         expect(visible[0]?.[1]).toBe(first);
@@ -502,6 +518,8 @@ describeTelegramDispatch("dispatchTelegramMessage final-delivery-lifecycle", () 
           expect(recordContext).toHaveBeenCalledWith(
             expect.objectContaining({ text: final, messageId: [...messages.keys()][0] }),
           );
+        } else if (failure === "edit") {
+          expect(sendMessage.mock.calls.map(([, text]) => text)).toEqual([preview, final]);
         } else {
           expect(sendMessage.mock.calls.map(([, text]) => text)).toEqual([
             preview,

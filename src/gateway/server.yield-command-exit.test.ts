@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { runQaGatewayFixture } from "../../test/helpers/qa-gateway-cleanup.js";
+import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { nodeCommand } from "../agents/bash-tools.lifecycle.test-support.js";
 import { loadTranscriptEvents } from "../config/sessions/session-accessor.js";
 import { resolveOpenClawAgentSqlitePath } from "../state/openclaw-agent-db.paths.js";
 import { createChatFixture } from "./gateway-chat-fixture.test-support.js";
 import { writeToolCall } from "./gateway-provider-fixture.test-support.js";
 import { waitForTestChatRun } from "./test-helpers.e2e.js";
+
+const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
 const hoisted = vi.hoisted(() => ({
   beforeCleanup: undefined as ((sessionId: string) => Promise<void>) | undefined,
@@ -42,6 +45,12 @@ it(
   "completes a yielded turn when its command exits before the cleanup",
   { timeout: 120_000 },
   async () => {
+    if (process.platform === "linux") {
+      // The Linux relay and anchor must own children without source-loader hooks.
+      const { prepareAndroidGatewayProcessOwner } =
+        await import("../../scripts/lib/android-release-process-owner.js");
+      await prepareAndroidGatewayProcessOwner(process.cwd(), tempDirs.make("yield-owner-"));
+    }
     let workspace = "";
     let sessionKey = "";
     let sessionId = "";
