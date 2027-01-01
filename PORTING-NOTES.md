@@ -9224,3 +9224,12 @@ first-start changes and its rollback limits still apply to a bot coming from 12.
 - **Still carried:** #191857. **Not carried:** #228110, #234947.
 - **Gateway:** `sessions_create` now needs an opt-in over `/tools/invoke` (#236499). The scheduler does not call it.
 - **Config counters:** unchanged. **Schemas:** agent 48, state 42. **Lockfile:** `tar` 8.1.12.
+
+## 12.26 -> 12.27 (2027-01-01)
+
+- **Base:** tag `v2026.12.27` = `b93f6a2acf78`, 101 commits over 12.26, on the same release branch. Plain merge into the 12.26 carry `95e60ff43330`.
+- **Conflicts:** none. In the 13 files both sides changed, every line the carry added or removed is still so.
+- **Now upstream:** nothing. No commit in 12.27 names a PR this carry records, and no carried code line appears in the tag's own changes.
+- **Same area, both kept:** the sub-agent wake passes upstream's `preserveRequesterSettleWake` and the fork's Gateway context. Upstream's new `awaiting_descendants` outcome stands beside the carried #191857. Upstream's empty-reply retries run before the fork's nudge after a silent stop.
+- **Still carried:** #191857. **Not carried:** #228110, #234947.
+- **Config counters:** unchanged. **Schemas:** agent 48, state 42. **Lockfile:** unchanged. The worker-access inventory was regenerated.
