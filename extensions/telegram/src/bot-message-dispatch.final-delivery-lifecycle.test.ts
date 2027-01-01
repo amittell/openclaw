@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Bot } from "grammy";
+import { Bot, GrammyError } from "grammy";
 import type { Message } from "grammy/types";
 import {
   createAcceptedChannelDeliveryResult,
@@ -528,6 +528,39 @@ describeTelegramDispatch("dispatchTelegramMessage final-delivery-lifecycle", () 
           ]);
         }
       }
+    },
+  );
+
+  it.each([
+    { mode: "off", refused: "Answer one" },
+    { mode: "off", refused: "Answer two" },
+    { mode: "partial", refused: "Answer one" },
+    { mode: "partial", refused: "Answer two" },
+  ] as const)(
+    "reports a refused reply next to a delivered one: $refused, streaming $mode",
+    async ({ mode, refused }) => {
+      const { bot, messages, sendMessage } = await observeTransport();
+      const send = sendMessage.getMockImplementation();
+      sendMessage.mockImplementation(async (...args) => {
+        if (args[1] === refused) {
+          throw new GrammyError(
+            "sendMessage failed",
+            { ok: false, error_code: 400, description: "Bad Request: message refused" },
+            "sendMessage",
+            {},
+          );
+        }
+        return await send!(...args);
+      });
+      const answers = ["Answer one", "Answer two"];
+      resolveReply(async () => answers.map((text) => ({ text })));
+
+      await dispatchTurn(bot, { streamMode: mode });
+
+      expect([...messages.values()]).toEqual([
+        ...answers.filter((text) => text !== refused),
+        "I couldn't deliver one of my replies. Please ask again.",
+      ]);
     },
   );
 

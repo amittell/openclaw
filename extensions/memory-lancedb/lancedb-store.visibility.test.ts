@@ -130,6 +130,8 @@ describe("memory visibility in the store", () => {
         expect(hits.map((hit) => hit.entry.text)).toEqual(["beta shared"]);
       }
       expect((await db.search("alpha", [1, 0], 5, 0, { visibilityScope: "team" })).length).toBe(0);
+      const teamRecall = { visibilityScope: "team", omitReplyRetries: true } as const;
+      await expect(db.search("alpha", [1, 0], 5, 0, teamRecall)).resolves.toEqual([]);
     } finally {
       await db.close();
     }

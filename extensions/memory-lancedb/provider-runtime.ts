@@ -168,7 +168,12 @@ export function createLanceDbMemoryProviderRuntime(
                 maxResults + PROVIDER_SEARCH_OVERFETCH_EXTRA,
                 minScore,
                 // resolveReadDenial admits only the operator or the owner-private audience.
-                { timeoutMs, beforeRead: assertReadAllowed, visibilityScope: "owner" },
+                {
+                  timeoutMs,
+                  beforeRead: assertReadAllowed,
+                  visibilityScope: "owner",
+                  omitReplyRetries: true,
+                },
               ),
           });
           let recall: Awaited<typeof recallOperation.result>;

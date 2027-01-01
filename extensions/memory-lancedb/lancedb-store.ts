@@ -18,6 +18,7 @@ import {
   type MemoryVisibility,
   type MemoryVisibilityScope,
   quoteLanceSqlString,
+  WITHOUT_REPLY_RETRIES_PREDICATE,
   type MemoryQueryColumn,
   type MemoryQueryFilter,
 } from "./lancedb-schema.js";
@@ -286,12 +287,14 @@ export class MemoryDB {
     vector: number[],
     limit = 5,
     minScore = 0.5,
-    options?: Pick<LanceDB.QueryExecutionOptions, "timeoutMs"> & MemoryReadGuard,
+    options?: Pick<LanceDB.QueryExecutionOptions, "timeoutMs"> &
+      MemoryReadGuard & { omitReplyRetries?: boolean },
   ): Promise<MemorySearchResult[]> {
     const deadlineAtMs =
       options?.timeoutMs === undefined ? undefined : performance.now() + options.timeoutMs;
     // LanceDB applies metadata predicates before vector ranking. Foreign rows, and
     // owner rows for a team-scoped read, must never enter the candidate set or top-K.
+    // Reply retries are left out here too, so they cannot take the place of real memories.
     const results = await this.useTable((table) => {
       options?.beforeRead?.();
       const timeoutMs =
@@ -303,7 +306,14 @@ export class MemoryDB {
       }
       return table
         .vectorSearch(vector)
-        .where(scopedPredicate(agentId, this.visibilityClause(options?.visibilityScope)))
+        .where(
+          [
+            scopedPredicate(agentId, this.visibilityClause(options?.visibilityScope)),
+            ...(options?.omitReplyRetries ? [WITHOUT_REPLY_RETRIES_PREDICATE] : []),
+          ]
+            .map((clause) => `(${clause})`)
+            .join(" AND "),
+        )
         .limit(limit)
         .toArray(timeoutMs === undefined ? undefined : { timeoutMs });
     });

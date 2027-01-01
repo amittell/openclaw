@@ -318,6 +318,7 @@ export default definePluginEntry({
             db.search(agentId, vector, limit + DEFAULT_TOOL_RECALL_OVERFETCH_EXTRA, 0.1, {
               timeoutMs,
               visibilityScope,
+              omitReplyRetries: true,
             }),
         });
         let recall: Awaited<typeof recallOperation.result>;
@@ -568,7 +569,10 @@ export default definePluginEntry({
             // The prompt hook carries no owner bit, so this keeps the store's default team
             // scope for every turn; the owner reads owner rows through memory_recall.
             search: (vector, timeoutMs) =>
-              db.search(agentId, vector, AUTO_RECALL_OVERFETCH_LIMIT, 0.3, { timeoutMs }),
+              db.search(agentId, vector, AUTO_RECALL_OVERFETCH_LIMIT, 0.3, {
+                timeoutMs,
+                omitReplyRetries: true,
+              }),
           });
           const recall = await recallOperation.result;
           toolAuthority.assertActive();

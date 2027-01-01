@@ -514,6 +514,7 @@ export async function deliverFinalAnswerText(
   onPlatformSendDispatch?: () => Promise<void>,
   assertPlatformSendAuthorized?: () => void,
   bindPendingFinalDelivery?: <T extends ReplyPayload>(payload: T) => T,
+  onPlatformSendRejected?: () => Promise<void>,
 ): Promise<LaneDeliveryResult> {
   turn.previewLifecycle.beginFinalDelivery();
   const transcriptFinal = await turn.resolveCurrentTurnTranscriptFinal();
@@ -578,6 +579,7 @@ export async function deliverFinalAnswerText(
               turn.answerLane.stream?.currentMessageSnapshot()?.replyToMessageId)),
       promptContextSequence,
       onPlatformSendDispatch,
+      onPlatformSendRejected,
       assertPlatformSendAuthorized,
       bindPendingFinalDelivery,
     });
