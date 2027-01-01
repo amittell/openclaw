@@ -34,7 +34,10 @@ import {
   withAgentTerminalPayloadSnapshot,
 } from "../../agent-terminal-snapshot.js";
 import type { AuthProfileFailureReason, AuthProfileStore } from "../../auth-profiles.js";
-import { buildAssistantFailoverSignal } from "../../embedded-agent-helpers/assistant-message-failures.js";
+import {
+  buildAssistantFailoverSignal,
+  classifyAssistantFailoverReason,
+} from "../../embedded-agent-helpers/assistant-message-failures.js";
 import { renderAgentHarnessPreflightUserMessage } from "../../embedded-agent-helpers/user-facing-text.js";
 import { isFailoverError, resolveFailoverReasonFromError } from "../../failover-error.js";
 import {
@@ -218,6 +221,9 @@ export async function resolveEmbeddedRunTerminal(input: {
   const continuationPending =
     hasPendingSessionToolHandoff(runParams.replyOperation) ||
     shouldContinueInteractiveAcceptedSessionSpawns({ attempt, run: runParams });
+  const toolUseWithoutCall =
+    input.attemptAssistant?.stopReason === "toolUse" &&
+    !input.attemptAssistant.content.some((block) => block.type === "toolCall");
   const replyRecoverySuppressed =
     continuationPending ||
     input.prepared.replyDeliveryState !== "missing" ||
@@ -225,7 +231,9 @@ export async function resolveEmbeddedRunTerminal(input: {
     (!authoredSilenceRequiresResult &&
       ((replyExpectation === "optional" &&
         !textToolCallAttempt &&
-        !isRejectedBeforeDispatch(attempt)) ||
+        !isRejectedBeforeDispatch(attempt) &&
+        !toolUseWithoutCall &&
+        retryState.emptyResponseAttempts === 0) ||
         emptyAssistantReplyIsSilent));
   const replyRecoveryAllowed = !replyRecoverySuppressed && !settledTurnFinalizationAttempted;
   const [nextReasoningOnlyRetryInstruction, nextEmptyResponseRetryInstruction] =
@@ -515,7 +523,15 @@ async function completeEmbeddedRun(
     input.prepared.terminalToolFailure
       ? undefined
       : (resolveFailoverReasonFromError(promptError, input.activeErrorContext.provider) ??
-        providerFailure?.reason);
+        providerFailure?.reason ??
+        // A terminal assistant can survive without its provider error payload. Never
+        // promote presentation text, historical turns, or unrelated prompt failures.
+        (promptError == null &&
+        !providerFailure &&
+        classifyAssistantFailoverReason(terminalAssistant, input.activeErrorContext) ===
+          "overloaded"
+          ? "overloaded"
+          : undefined));
   const errorRateLimitResetAt =
     errorReason === "rate_limit"
       ? ((isFailoverError(promptError) ? promptError.rateLimitResetAt : undefined) ??

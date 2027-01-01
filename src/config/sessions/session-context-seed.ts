@@ -59,6 +59,7 @@ export function readSessionContextSeed<T extends SessionTreeEntry>(
         tokens: estimateTokens(message),
       };
     },
+    { enforceTokenBudget: request.enforceTokenBudget },
   );
   const summary = history.findLast(({ message }) => message.role === "compactionSummary");
   return {
