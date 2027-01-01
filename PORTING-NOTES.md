@@ -9214,3 +9214,13 @@ first-start changes and its rollback limits still apply to a bot coming from 12.
 - **Left as carried:** #189956. The merged change (`9f71a59f81d8`) conflicts with the owner-only memory code. It hides two exact retry texts; the fork refuses every `[System]` turn at capture and recall.
 - **Not carried, before or now:** #228110, #228193, #234947, #236508, #207203. #228110 (`d9b942ff93b8`) conflicts in 13 files, also on the bare tag. The fork's #190472 variant stays until a tag has #228110.
 - **Config counters:** unchanged from the 12.24 carry. **Schemas:** agent 48, state 42, no new startup step. **Lockfile:** unchanged.
+
+## 12.25 -> 12.26 (2027-01-01)
+
+- **Base:** tag `v2026.12.26` = `2272609b4932`, 106 commits over 12.25, on the same release branch. Plain merge into the 12.25 carry `a013f91712d2`.
+- **Conflicts:** four files in `memory-lancedb` and two Telegram tests. Both tests keep both sides.
+- **Now upstream:** #210920, #235804, #236508, #189956 and #228193. The files of #210920 and #235804 equal the tag's, apart from other fork changes in the same files. #236508 and #228193 were not carried before.
+- **#189956, both kept:** upstream's search filter is in, together with the fork's owner-only filter. It keeps two exact retry texts out of the database search, so they no longer take the place of real memories. The fork's own rule stays too: no `[System]` turn is captured or recalled. Upstream captures them, and recalls every kind except those two texts. The fork sends more kinds: the nudge after a silent stop, notes on messages between sessions, and transcript follow-ups. Three upstream tests are adapted to that rule.
+- **Still carried:** #191857. **Not carried:** #228110, #234947.
+- **Gateway:** `sessions_create` now needs an opt-in over `/tools/invoke` (#236499). The scheduler does not call it.
+- **Config counters:** unchanged. **Schemas:** agent 48, state 42. **Lockfile:** `tar` 8.1.12.
